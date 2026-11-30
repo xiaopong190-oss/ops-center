@@ -13,7 +13,7 @@ import {
   FORMULA_VERSION,
   UNASSIGNED_WAREHOUSE_ID,
 
-  summarizeWarehouse, storageMarginMetrics, storageProfitTarget, getMonthDays,
+  sortInventoryRows, summarizeWarehouse, storageMarginMetrics, storageProfitTarget, getMonthDays,
   addDays,
 } from './warehouse-model.mjs';
 
@@ -338,6 +338,9 @@ function renderKpis() {
     },
     {
       alert: k.agedRatioPct >= 35,
+      href: './warehouse.html?' + new URLSearchParams({view:'inventory-age',month:s.period.month,sid:s.filters.sid,
+        warehouse:s.filters.warehouseId,age:s.filters.ageBucket,sku:state.filters.skuQuery}),
+      detail: '查看库龄分布与 SKU 明细 →',
       label: '期末可售库存 / 高库龄',
       tag: k.latestSnapshotDate || '待补',
       value: `${formatInt(k.endingUnits)} 件`,
@@ -1557,6 +1560,7 @@ function bindEvents() {
 
 async function init() {
   readUrlFilters();
+  if (new URLSearchParams(location.search).get("view") === "inventory-age") return showInventoryAge();
   if (new URLSearchParams(location.search).get("view") === "storage-margin") return showStorageMargin();
   if (new URLSearchParams(location.search).get("view") === "long-term-fees") return showFeeReview();
   const savedVersions = loadJsonStorage(STORAGE_KEYS.strategies, DEFAULT_STRATEGY_VERSIONS);
@@ -1833,4 +1837,108 @@ function renderStorageSeason(panel,row,{month,scope,ccy,ws,summarize,money}) {
     output.innerHTML=marginTable(['情景月份','预计销量','按平季费率利润','按旺季费率利润','旺季转盈销量','判断'],scenario);
   }
   form.oninput=update;input.oninput=update;update();
+}
+
+async function showInventoryAge() {
+  document.title='期末可售库存与库龄明细';
+  const back=new URL(location.href);
+  back.searchParams.delete('view');
+  const shell=document.querySelector('.wh-shell');
+  shell.innerHTML='<main id="mainContent" class="wh-card fee-review age-detail"><a href="'+escapeHtml(back.href)+'">← 仓库经营分析</a><h1>期末可售库存与库龄明细</h1><p role="status">正在读取库存快照…</p></main>';
+  const page=shell.firstElementChild, status=page.querySelector('[role=status]');
+  const facts=(await loadWorkspaceData()).warehouse;
+  if (!Array.isArray(facts?.inventorySnapshots)) {status.textContent='缺少仓储库存快照。';return;}
+  const f=state.filters;
+  const summary=summarizeWarehouse(facts,{sid:f.sid,warehouseId:f.warehouseId,month:f.month});
+  const source=summary.skuRows.filter(r=>r.snapshotDate).map(r=>({...r,...r.ageCounts,
+    agedRatioPct:r.availableUnits ? 100*r.agedUnits/r.availableUnits : null}));
+  const ageLabels={'ALL':'全部库龄','aged':'超过180天',...Object.fromEntries(AGE_BUCKETS.map(k=>[k,k==='365+'?'超过365天':k.replace('-','–')+'天']))};
+  status.textContent=[facts.sourceMode==='demo'?'演示数据':'工作区数据',summary.period.month+' · 截止 '+summary.period.cutoffDate,
+    facts.stores.find(s=>s.sid===f.sid)?.name||f.sid.replace(/^ALL$/,'全部店铺'),
+    facts.warehouses.find(w=>w.warehouseId===f.warehouseId)?.name||f.warehouseId.replace(/^ALL$/,'全部仓库')].join('　');
+  page.insertAdjacentHTML('beforeend','<div class="age-tools"><label>查看库龄 <select class="wh-select age-band"></select></label><label>查找 SKU、ASIN 或商品名 <input class="wh-input age-query" type="search"></label></div><p class="age-totals" aria-live="polite"></p><div class="age-distribution"></div><h2>SKU 分仓明细</h2><p>每行取该店铺、仓库、SKU 在截止日或之前的最新快照。筛选库龄后仅列出该段有货的行，并保留整行各段件数。预留和在途单列。</p><details><summary>自定义排序</summary><p>从上到下依次比较；可添加或移除条件，调整优先级。</p><div class="age-levels"></div><button type="button" class="wh-btn age-add">添加排序条件</button></details><p>点击表头切换升降序，Shift + 点击可追加排序。<button type="button" class="wh-btn age-reset">恢复默认排序</button></p><div class="wh-table-scroll"><table class="wh-table"><thead><tr></tr></thead><tbody></tbody></table></div>');
+  const band=page.querySelector('.age-band'), query=page.querySelector('.age-query');
+  Object.entries(ageLabels).forEach(([k,v])=>band.add(new Option(v,k)));
+  band.value=Object.hasOwn(ageLabels,f.ageBucket)?f.ageBucket:'ALL';
+  query.value=f.skuQuery;
+  const columns=[['storeName','店铺'],['warehouseName','仓库'],['sku','SKU'],['asin','ASIN'],['title','商品名'],
+    ['snapshotDate','快照日期'],['availableUnits','可售件数'],['agedUnits','超过180天'],['agedRatioPct','高库龄占比'],
+    ...AGE_BUCKETS.map(k=>[k,ageLabels[k]]),['reservedUnits','预留件数'],['inboundUnits','在途件数']];
+  const defaultLevels=()=>[{key:'agedUnits',descending:true}];
+  let levels=defaultLevels();
+  const numeric=key=>columns.findIndex(([k])=>k===key)>=6;
+  function render() {
+    const term=query.value.trim().toLowerCase();
+    const matched=source.filter(r=>[r.sku,r.asin,r.title].some(v=>String(v??'').toLowerCase().includes(term)));
+    const selected=band.value;
+    const rows=matched.filter(r=>selected==='ALL'||(selected==='aged'?r.agedUnits:r[selected])>0);
+    const sum=key=>rows.reduce((n,r)=>n+r[key],0);
+    const available=sum('availableUnits'), aged=sum('agedUnits');
+    const qty=selected==='ALL'?available:selected==='aged'?aged:sum(selected);
+    page.querySelector('.age-totals').textContent=ageLabels[selected]+'合计 '+formatInt(qty)+' 件 · '+rows.length+' 条分仓明细 · 所列行可售 '+formatInt(available)+' 件，其中超过180天 '+formatInt(aged)+' 件';
+    page.querySelector('.age-distribution').innerHTML=marginTable(['所列行的库龄分布',...AGE_BUCKETS.map(k=>ageLabels[k])],
+      [['可售件数',...AGE_BUCKETS.map(k=>formatInt(sum(k)))],['占可售库存',...AGE_BUCKETS.map(k=>available?(100*sum(k)/available).toFixed(2)+'%':'—')]]);
+    const head=page.querySelector('.age-detail > .wh-table-scroll thead tr');
+    head.replaceChildren();
+    for(const [key,label] of columns){
+      const th=document.createElement('th'), button=document.createElement('button');
+      const i=levels.findIndex(l=>l.key===key);
+      th.scope='col';
+      if(i===0) th.setAttribute('aria-sort',levels[i].descending?'descending':'ascending');
+      button.type='button';button.dataset.key=key;
+      button.textContent=label+(i<0?'':(levels[i].descending?' ↓':' ↑')+(levels.length>1?' '+(i+1):''));
+      button.onclick=e=>{
+        const rule={key,descending:i>=0?!levels[i].descending:false};
+        if(!e.shiftKey) levels=[rule]; else if(i<0) levels.push(rule); else levels[i]=rule;
+        render();
+        head.querySelector('[data-key="'+key+'"]').focus();
+      };
+      th.append(button);head.append(th);
+    }
+    const tbody=head.closest('table').tBodies[0];
+    tbody.replaceChildren();
+    for(const row of sortInventoryRows(rows,levels)){
+      const tr=tbody.insertRow();
+      for(const [key] of columns){
+        const value=row[key];
+        tr.insertCell().textContent=value==null||value===''?'—':key==='agedRatioPct'?value.toFixed(2)+'%':numeric(key)?formatInt(value):value;
+      }
+    }
+    if(!rows.length){const td=tbody.insertRow().insertCell();td.colSpan=columns.length;td.textContent='当前条件下没有库存明细。';}
+    renderLevels();
+  }
+  function renderLevels(){
+    const editor=page.querySelector('.age-levels');
+    editor.replaceChildren();
+    levels.forEach((rule,i)=>{
+      const line=document.createElement('div'), field=document.createElement('select'), order=document.createElement('select');
+      line.className='age-tools';
+      field.className=order.className='wh-select';
+      field.setAttribute('aria-label','第'+(i+1)+'排序列');order.setAttribute('aria-label','第'+(i+1)+'排序方向');
+      for(const [key,label] of columns) if(key===rule.key||!levels.some(l=>l.key===key))field.add(new Option(label,key));
+      field.value=rule.key;
+      const descriptions=numeric(rule.key)?['从小到大','从大到小']:rule.key==='snapshotDate'?['从旧到新','从新到旧']:['升序 A–Z','降序 Z–A'];
+      descriptions.forEach((v,j)=>order.add(new Option(v,String(j))));
+      order.value=rule.descending?'1':'0';
+      field.onchange=()=>{rule.key=field.value;render();};
+      order.onchange=()=>{rule.descending=order.value==='1';render();};
+      line.append('第 '+(i+1)+' 条',field,order);
+      function action(label,disabled,run){
+        const btn=document.createElement('button');btn.type='button';btn.className='wh-btn';btn.textContent=label;btn.disabled=disabled;
+        btn.onclick=()=>{run();render();};line.append(btn);
+      }
+      action('上移',i===0,()=>{[levels[i-1],levels[i]]=[levels[i],levels[i-1]];});
+      action('下移',i===levels.length-1,()=>{[levels[i+1],levels[i]]=[levels[i],levels[i+1]];});
+      action('移除',false,()=>levels.splice(i,1));
+      editor.append(line);
+    });
+    page.querySelector('.age-add').disabled=levels.length===columns.length;
+  }
+  page.querySelector('.age-add').onclick=()=>{
+    const [key]=columns.find(([k])=>!levels.some(l=>l.key===k));
+    levels.push({key,descending:false});render();
+  };
+  page.querySelector('.age-reset').onclick=()=>{levels=defaultLevels();render();};
+  band.onchange=query.oninput=render;
+  render();
 }

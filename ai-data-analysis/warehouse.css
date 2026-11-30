@@ -1151,3 +1151,9 @@ a.wh-kpi-card:hover, a.wh-kpi-card:focus-visible { outline:2px solid #38bdf8 }
 .fee-review .wh-table { width:100% }
 .fee-review td,.fee-review th { padding:.7em; text-align:start }
 .fee-review .analysis { white-space:pre-wrap; margin-top:1em }
+
+.age-tools { display:flex; flex-wrap:wrap; align-items:center; gap:.6rem; margin:.75rem 0 }
+.age-detail summary { cursor:pointer }
+.age-detail th button { font:inherit; color:inherit; background:transparent; border:0; cursor:pointer; white-space:nowrap; padding:.4rem }
+.age-detail th[aria-sort] button { color:#7dd3fc }
+.age-detail > .wh-table-scroll td { white-space:nowrap }

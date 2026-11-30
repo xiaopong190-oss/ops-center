@@ -1,4 +1,10 @@
 const globalPanel = document.getElementById('global-panel');
+if (!globalPanel.querySelector('a[href="./warehouse.html"]')) {
+  const warehouseLink = document.createElement('a');
+  warehouseLink.href = './warehouse.html';
+  warehouseLink.textContent = '仓库经营分析';
+  globalPanel.append(warehouseLink);
+}
 globalPanel.addEventListener('click', event => {
   const link = event.target.closest('a[href^="#"]');
   if (!link) return;

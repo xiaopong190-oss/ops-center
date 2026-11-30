@@ -1,0 +1,262 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>仓库经营分析大屏 · 跨境电商经营系统</title>
+  <link rel="stylesheet" href="./global-navigation.css" />
+  <link rel="stylesheet" href="./warehouse.css" />
+</head>
+<body class="wh-body">
+  <a class="sr-only sr-only-focusable" href="#mainContent">跳至主内容</a>
+
+  <nav class="global-nav" aria-label="全局导航">
+    <button id="global-trigger" class="global-trigger" type="button" popovertarget="global-panel">
+      <span aria-hidden="true">▦</span> 全局菜单
+    </button>
+    <div id="global-panel" popover>
+      <a href="./">经营首页</a>
+      <h2>业务模块</h2>
+      <a href="./Main.dc.html">运营成本复核</a>
+      <a href="./advertising.html">广告智控台</a>
+      <a href="./tracker.html">新品跟踪</a>
+      <a href="./logistics.html">领星物流履约与对账</a>
+      <a href="./warehouse.html" aria-current="page">仓库经营分析 <small>当前</small></a>
+    </div>
+  </nav>
+  <div class="wh-shell">
+    <!-- 顶部状态与筛选栏 -->
+    <header class="wh-topbar" role="banner">
+      <div class="wh-topbar__title-row">
+        <div class="wh-title-group">
+          <h1 class="wh-title">仓库经营分析大屏</h1>
+          <span class="wh-badge wh-badge--demo" id="sourceModeBadge">演示数据</span>
+          <span class="wh-meta-pill" id="periodRangeLabel">期间加载中…</span>
+          <span class="wh-meta-pill" id="snapshotDateLabel">快照：--</span>
+          <span class="wh-meta-pill" id="currencyFxLabel">币种：--</span>
+        </div>
+
+        <div class="wh-toolbar-actions" role="toolbar" aria-label="视图与无障碍控制">
+          <button type="button" class="wh-btn wh-btn--ghost" id="btnPauseAnim" aria-pressed="false" title="快捷键 Space">
+            暂停动画
+          </button>
+          <button type="button" class="wh-btn wh-btn--ghost" id="btnReduceMotion" aria-pressed="false">
+            减少动态效果
+          </button>
+          <button type="button" class="wh-btn wh-btn--ghost" id="btnToggleTableView" aria-pressed="false" title="快捷键 T">
+            表格视图
+          </button>
+          <button type="button" class="wh-btn wh-btn--accent" id="btnFullscreen" aria-pressed="false" title="按 Esc 退出全屏">
+            全屏大屏
+          </button>
+        </div>
+      </div>
+
+      <!-- 键盘友好筛选控件 -->
+      <form class="wh-filter-bar" id="filterForm" aria-label="仓库数据筛选">
+        <label class="wh-field">
+          <span class="wh-field__label">统计月份</span>
+          <select id="filterMonth" class="wh-select"></select>
+        </label>
+
+        <label class="wh-field">
+          <span class="wh-field__label">店铺 (SID)</span>
+          <select id="filterStore" class="wh-select"></select>
+        </label>
+
+        <label class="wh-field">
+          <span class="wh-field__label">仓库</span>
+          <select id="filterWarehouse" class="wh-select"></select>
+        </label>
+
+        <label class="wh-field">
+          <span class="wh-field__label">库龄段</span>
+          <select id="filterAgeBucket" class="wh-select">
+            <option value="ALL">全部库龄</option>
+            <option value="0-90">0-90天</option>
+            <option value="91-180">91-180天</option>
+            <option value="181-270">181-270天</option>
+            <option value="271-365">271-365天</option>
+            <option value="365+">365天以上</option>
+          </select>
+        </label>
+
+        <label class="wh-field wh-field--search">
+          <span class="wh-field__label">SKU / ASIN 搜索 <kbd>/</kbd></span>
+          <input id="filterSku" class="wh-input" type="search" placeholder="输入 SKU、ASIN 或品名…" autocomplete="off" />
+        </label>
+
+        <div class="wh-field wh-field--actions">
+          <button type="button" class="wh-btn wh-btn--ghost" id="btnResetFilters">重置筛选</button>
+        </div>
+      </form>
+
+      <div class="wh-selection-bar" id="activeSelectionBanner" hidden>
+        <span id="activeSelectionText">当前聚焦：全部</span>
+        <button type="button" class="wh-btn wh-btn--sm wh-btn--ghost" id="btnClearSelection">清除聚焦 (Esc)</button>
+      </div>
+    </header>
+
+    <main id="mainContent" class="wh-main">
+      <!-- 1. 核心指标：回答“哪项指标异常、影响多大、应查看哪里” -->
+      <section class="wh-section wh-section--kpis" aria-label="核心经营指标">
+        <div class="wh-kpi-grid" id="kpiGrid"></div>
+        <div class="wh-missing-bar" id="missingFieldsBar" hidden role="status"></div>
+      </section>
+
+      <!-- 2 & 3. 主图（3D 仓区柱阵 + 2D 精确标注）与右侧异常列表/联动趋势图 -->
+      <section class="wh-section wh-section--workspace" id="dashboardView" aria-label="仓库空间分布与费用异常分析">
+        <div class="wh-grid-main">
+          <!-- 中央 3D 仓区柱阵 + 旁侧 2D 精确标注 -->
+          <article class="wh-card wh-stage-card">
+            <header class="wh-card__header">
+              <div>
+                <h2 class="wh-card__title">3D 仓区库龄柱阵与精确结构</h2>
+                <p class="wh-card__desc">柱高 = 期末可售件数 · 颜色 = 库龄段 · 拖拽旋转、滚轮缩放、点击柱体联动右侧明细</p>
+              </div>
+              <div class="wh-stage-controls">
+                <button type="button" class="wh-btn wh-btn--sm wh-btn--ghost" id="btnRotateLeft" title="快捷键 ←">↺ 左旋</button>
+                <button type="button" class="wh-btn wh-btn--sm wh-btn--ghost" id="btnRotateRight" title="快捷键 →">↻ 右旋</button>
+                <button type="button" class="wh-btn wh-btn--sm wh-btn--ghost" id="btnResetCamera">重置视角</button>
+              </div>
+            </header>
+
+            <div class="wh-stage-layout">
+              <div class="wh-canvas-wrap">
+                <canvas
+                  id="warehouse3dCanvas"
+                  class="wh-3d-canvas"
+                  tabindex="0"
+                  role="img"
+                  aria-label="可旋转 3D 仓区柱阵图，按仓库和库龄段展示期末可售件数，可用方向键旋转，回车选中柱体"
+                ></canvas>
+                <div class="wh-tooltip" id="canvasTooltip" hidden role="tooltip"></div>
+                <div class="wh-legend" id="ageLegend" aria-label="库龄图例"></div>
+                <div class="sr-only" id="canvasA11yStatus" aria-live="polite"></div>
+              </div>
+
+              <!-- 2D 精确标注面板（金额、百分比、单位） -->
+              <aside class="wh-precision-panel" id="precisionSidebar" aria-label="二维精确指标标注"></aside>
+            </div>
+          </article>
+
+          <!-- 右侧：长期库存费排序列表 + 联动月销量折线与仓储费柱图 -->
+          <div class="wh-right-column">
+            <article class="wh-card wh-ranking-card">
+              <header class="wh-card__header">
+                <div>
+                  <h2 class="wh-card__title">长期库存费异常排行</h2>
+                  <p class="wh-card__desc">按本期实收长期库存费降序，点击定位仓区与趋势</p>
+                </div>
+                <span class="wh-count-badge" id="rankingCountBadge">0 项</span>
+              </header>
+              <div class="wh-ranking-list" id="ltsfRankingList" role="list"></div>
+            </article>
+
+            <article class="wh-card wh-trend-card">
+              <header class="wh-card__header">
+                <div>
+                  <h2 class="wh-card__title">月销量与仓储费结构联动趋势</h2>
+                  <p class="wh-card__desc">柱图：常规仓储费 + 长期库存费 · 折线：有效月销量</p>
+                </div>
+                <span class="wh-badge wh-badge--scope" id="linkedTrendScopeBadge">当前筛选全量</span>
+              </header>
+              <div class="wh-chart-container" id="linkedTrendChart"></div>
+            </article>
+          </div>
+        </div>
+      </section>
+
+      <!-- 表格视图（键盘与精细数据核对模式） -->
+      <section class="wh-section wh-card" id="tableView" hidden aria-label="仓库明细表格视图">
+        <header class="wh-card__header">
+          <div>
+            <h2 class="wh-card__title">SKU × 仓库明细表</h2>
+            <p class="wh-card__desc">展示完整精确数值、原币金额、下期预估及缺项状态</p>
+          </div>
+          <label class="wh-inline-sort">
+            <span>排序：</span>
+            <select id="tableSortSelect" class="wh-select wh-select--sm">
+              <option value="ltsf_desc">长期库存费（高→低）</option>
+              <option value="next_ltsf_desc">下期预估费（高→低）</option>
+              <option value="aged_desc">181天+库存（高→低）</option>
+              <option value="dos_desc">可售天数（高→低）</option>
+              <option value="sales_desc">月销量（高→低）</option>
+            </select>
+          </label>
+        </header>
+        <div class="wh-table-wrap">
+          <table class="wh-table">
+            <thead>
+              <tr>
+                <th>店铺 / 仓库</th>
+                <th>SKU / ASIN</th>
+                <th class="num">期末可售</th>
+                <th class="num">181天+高库龄</th>
+                <th class="num">月销量 / 退货</th>
+                <th class="num">可售天数</th>
+                <th class="num">常规仓储费</th>
+                <th class="num">长期库存费 (环比)</th>
+                <th class="num">仓储费占比</th>
+                <th class="num">下期长期费预估</th>
+              </tr>
+            </thead>
+            <tbody id="warehouseTableBody"></tbody>
+          </table>
+        </div>
+      </section>
+
+      <!-- 4. AI 仓库诊断、逐条核验、反馈复盘与策略回放闭环 -->
+      <section class="wh-section wh-card wh-ai-section" id="aiSection" aria-label="AI 仓库经营诊断与反馈闭环">
+        <header class="wh-card__header wh-card__header--wrap">
+          <div>
+            <h2 class="wh-card__title">AI 优先复核诊断与复盘闭环</h2>
+            <p class="wh-card__desc">
+              先确定性计算快照，再调用 <code>POST /api/llm/responses</code>（≤8000字符）解释并逐条核验指标引用
+            </p>
+          </div>
+          <div class="wh-ai-header-actions">
+            <span class="wh-badge wh-badge--version" id="aiStrategyBadge">策略：wh-strategy-v1.0</span>
+            <span class="wh-meta-pill" id="aiBudgetTelemetry">预算就绪：-- / 8000 字符</span>
+            <button type="button" class="wh-btn wh-btn--accent" id="btnRunAiAnalysis">运行 AI 仓库诊断</button>
+          </div>
+        </header>
+
+        <div class="wh-ai-notice" id="aiStatusNotice" role="status">
+          点击「运行 AI 仓库诊断」生成优先复核 SKU 清单、持有/调拨条件与可避免费用预估；模型未配置时自动保留计算结果并展示确定性基线。
+        </div>
+
+        <div class="wh-ai-recs" id="aiRecommendationsList"></div>
+
+        <details class="wh-raw-details" id="aiRawResponseDetails">
+          <summary>查看模型原始响应与快照引用索引（复查审计）</summary>
+          <pre class="wh-raw-pre" id="aiRawResponsePre">尚未发起模型调用。</pre>
+        </details>
+
+        <!-- 策略版本改进与历史留出月份回放 -->
+        <div class="wh-replay-box">
+          <div class="wh-replay-box__head">
+            <div>
+              <h3 class="wh-subtitle">策略版本管理与留出历史月份回放</h3>
+              <p class="wh-card__desc">
+                基于本模块已复盘案例提出单一提示词或排序改动，在历史月份对比引用错误率、预测误差与可执行建议比例；需负责人确认后启用，支持随时回退。
+              </p>
+            </div>
+            <button type="button" class="wh-btn wh-btn--ghost" id="btnProposeReplay">生成改进提案并回放历史月</button>
+          </div>
+          <div id="replayResultPanel" class="wh-replay-panel" hidden></div>
+          <div id="strategyVersionList" class="wh-version-list"></div>
+        </div>
+      </section>
+    </main>
+
+    <footer class="wh-footer">
+      <span>快捷键：<kbd>/</kbd> 搜索 SKU · <kbd>←</kbd><kbd>→</kbd> 旋转 3D · <kbd>Space</kbd> 暂停动画 · <kbd>T</kbd> 切换表格 · <kbd>Esc</kbd> 清除聚焦/退出全屏</span>
+      <span id="formulaVersionFooter">公式版本：warehouse.v1.0.0</span>
+    </footer>
+  </div>
+
+  <script src="./global-navigation.js" defer></script>
+  <script type="module" src="./warehouse.js"></script>
+</body>
+</html>

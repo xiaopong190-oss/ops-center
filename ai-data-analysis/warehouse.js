@@ -13,7 +13,7 @@ import {
   FORMULA_VERSION,
   UNASSIGNED_WAREHOUSE_ID,
 
-  buildReturnOrders, sortInventoryRows, summarizeWarehouse, storageMarginMetrics, storageProfitTarget, getMonthDays,
+  fastSellerCoverage, buildReturnOrders, sortInventoryRows, summarizeWarehouse, storageMarginMetrics, storageProfitTarget, getMonthDays,
   addDays,
 } from './warehouse-model.mjs';
 
@@ -318,6 +318,8 @@ function renderKpis() {
       ? '待补'
       : `${formatMoney(nextEst, ccy)}${k.nextPeriodLtsfEstimate.missingRowCount > 0 ? ` (另有 ${k.nextPeriodLtsfEstimate.missingRowCount} 项待补)` : ''}`;
 
+  const fast=fastSellerCoverage(state.facts,state.filters);
+  const shortest=fast.rows[0]?.riskDays;
   const cards = [
     {
       href: './warehouse.html?' + new URLSearchParams({view:'long-term-fees',month:s.period.month,sid:state.filters.sid}),
@@ -358,11 +360,13 @@ function renderKpis() {
       }`,
     },
     {
-      alert: k.zeroSalesSkuCount > 0,
-      label: '整体可售天数',
-      tag: '近30天动销',
-      value: k.daysOfSupply.display,
-      sub: `<span>近30天无销量：<strong>${k.zeroSalesSkuCount}</strong> · 新上架：<strong>${k.newListingSkuCount}</strong></span>`,
+      href:'./warehouse.html?'+new URLSearchParams({view:'fast-sellers',month:s.period.month,sid:state.filters.sid,sku:state.filters.skuQuery}),
+      detail:'查看畅销 SKU 补货优先级 →',
+      alert:fast.rows.some(r=>r.priority==='P0'),
+      label:'整体可售天数',
+      tag:'近7 / 14天 · 畅销 SKU',
+      value:shortest!=null?'最短 '+fastDays(shortest):fast.rows.length?'库存待核':fast.has7?'暂无达标 SKU':'订单覆盖不足',
+      sub:'<span>'+fast.rows.length+' 个达标 SKU · P0 '+fast.rows.filter(r=>r.priority==='P0').length+' 个 · 截至 '+escapeHtml(fast.end)+'</span>',
     },
   ];
 
@@ -1562,6 +1566,7 @@ function bindEvents() {
 
 async function init() {
   readUrlFilters();
+  if (new URLSearchParams(location.search).get("view") === "fast-sellers") return showFastSellers();
   if (new URLSearchParams(location.search).get("view") === "return-orders") return showReturnOrders();
   if (new URLSearchParams(location.search).get("view") === "inventory-age") return showInventoryAge();
   if (new URLSearchParams(location.search).get("view") === "storage-margin") return showStorageMargin();
@@ -2054,4 +2059,41 @@ function renderReturnOrder(tr,o) {
   const [refund,cost]=calc.querySelectorAll('input');refund.value=o.refund??'';cost.value=o.returnCost??'';
   const update=()=>{const a=refund.valueAsNumber,b=cost.valueAsNumber;calc.querySelector('p').textContent=Number.isFinite(a)&&a>=0&&Number.isFinite(b)?'试算损益 '+money(o.before-a-b,o.currency)+' · 试算亏损 '+money(Math.max(0,a+b-o.before),o.currency):'请输入退款额及净退货成本。';};
   calc.oninput=update;cell.append(calc);update();
+}
+
+function fastDays(value) {
+  if(value==null)return '待核';
+  return (Math.floor(value*100)/100).toLocaleString('zh-CN',{maximumFractionDigits:2})+' 天';
+}
+
+async function showFastSellers() {
+  document.title='畅销 SKU 可售天数与补货优先级';
+  const back=new URL(location.href);back.searchParams.delete('view');
+  const shell=document.querySelector('.wh-shell');
+  shell.innerHTML='<main id="mainContent" class="wh-card fee-review"><a href="'+escapeHtml(back.href)+'">← 仓库经营分析</a><h1>畅销 SKU 可售天数与补货优先级</h1><p role="status">正在读取库存和订单…</p></main>';
+  const page=shell.firstElementChild,status=page.querySelector('p');
+  const facts=(await loadWorkspaceData()).warehouse;
+  if(!facts?.dataAsOf){status.textContent='仓储快照待补。';return;}
+  const report=fastSellerCoverage(facts,state.filters);
+  const store=facts.stores.find(s=>String(s.sid)===state.filters.sid)?.name||'全部店铺';
+  status.textContent=[facts.sourceMode==='demo'?'演示数据':'工作区数据',store+' · 各店铺全仓可售库存',
+    '近7天 '+report.start7+' 至 '+report.end+(report.has7?'':'（覆盖不足）'),
+    '近14天 '+report.start14+' 至 '+report.end+(report.has14?'':'（覆盖不足）')].join('　');
+  page.insertAdjacentHTML('beforeend','<p>任一完整窗口日均超过 3 单即入选。同一店铺的同一 SKU 按订单号去重，销量按商品件数累计。可售天数＝截至日可售库存 ÷ 日均售出件数，取两个有效窗口中较短的天数分级。当天库存缺失或过期时标为待核。</p><p>P0 少于 30 天，优先核对在途及补货到达日；P1 为 30 至不足 60 天，安排补货；P2 为 60 天及以上，持续跟踪。</p>');
+  const counts=document.createElement('p');
+  counts.textContent=['P0','P1','P2','待核'].map(k=>k+'：'+report.rows.filter(r=>r.priority===k).length+' 个 SKU').join('　');page.append(counts);
+  if(!report.rows.length){
+    const empty=document.createElement('p');empty.textContent=report.has7||report.has14?'在已有完整窗口中，没有 SKU 的日均有效订单数超过 3 单。':'订单覆盖不足 7 天，暂无法识别畅销 SKU。';page.append(empty);return;
+  }
+  function windowValue(orders,units,n) {
+    if(orders==null)return '覆盖不足';
+    return orders+' 单 / '+(orders/n).toFixed(2)+' 单/日 · '+(Number.isFinite(units)?(units/n).toFixed(2):'待核')+' 件/日';
+  }
+  page.insertAdjacentHTML('beforeend',marginTable(['优先级','店铺 / SKU','ASIN','可售件数','近7天出单与动销','近14天出单与动销','按7天速度可售','按14天速度可售','近期变化'],
+    report.rows.map(r=>{
+      const prior=r.orders14==null||r.orders7==null?null:r.orders14-r.orders7;
+      const trend=prior==null?'上周覆盖不足':!prior?'上周零单':r.orders7===prior?'与上周持平':'较上周'+(r.orders7>prior?'增加':'减少')+Math.abs(r.orders7-prior)+' 单';
+      return [r.priority,r.store+' / '+r.sku,r.asin||'待补',r.units??'快照待核',windowValue(r.orders7,r.units7,7),
+        windowValue(r.orders14,r.units14,14),fastDays(r.days7),fastDays(r.days14),trend];
+    })));
 }

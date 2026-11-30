@@ -13,7 +13,7 @@ import {
   FORMULA_VERSION,
   UNASSIGNED_WAREHOUSE_ID,
 
-  sortInventoryRows, summarizeWarehouse, storageMarginMetrics, storageProfitTarget, getMonthDays,
+  buildReturnOrders, sortInventoryRows, summarizeWarehouse, storageMarginMetrics, storageProfitTarget, getMonthDays,
   addDays,
 } from './warehouse-model.mjs';
 
@@ -348,6 +348,8 @@ function renderKpis() {
     },
     {
       alert: k.unassignedSalesUnits > 0,
+      href:'./warehouse.html?'+new URLSearchParams({view:'return-orders',month:s.period.month,sid:s.filters.sid,warehouse:s.filters.warehouseId,sku:state.filters.skuQuery}),
+      detail:'查看单号、退款及损益 →',
       label: '有效月销量 / 退货',
       tag: missingOrders ? '缺少订单覆盖' : partial ? coveredFrom + ' 起已覆盖' : s.period.isInProgress ? '进行中' : '完整月',
       value: missingOrders ? '待补' : `${formatInt(k.monthlySalesUnits)} 件`,
@@ -1560,6 +1562,7 @@ function bindEvents() {
 
 async function init() {
   readUrlFilters();
+  if (new URLSearchParams(location.search).get("view") === "return-orders") return showReturnOrders();
   if (new URLSearchParams(location.search).get("view") === "inventory-age") return showInventoryAge();
   if (new URLSearchParams(location.search).get("view") === "storage-margin") return showStorageMargin();
   if (new URLSearchParams(location.search).get("view") === "long-term-fees") return showFeeReview();
@@ -1941,4 +1944,114 @@ async function showInventoryAge() {
   page.querySelector('.age-reset').onclick=()=>{levels=defaultLevels();render();};
   band.onchange=query.oninput=render;
   render();
+}
+
+async function showReturnOrders() {
+  document.title='有效销量、退货与退款损益';
+  const back=new URL(location.href);back.searchParams.delete('view');
+  const shell=document.querySelector('.wh-shell');
+  shell.innerHTML='<main id="mainContent" class="wh-card fee-review age-detail"><a href="'+escapeHtml(back.href)+'">← 仓库经营分析</a><h1>有效销量、退货与退款损益</h1><p role="status">正在读取订单与退货明细…</p></main>';
+  const page=shell.firstElementChild,status=page.querySelector('p');
+  try {
+    const res=await fetch('/api/workspace');
+    if(!res.ok)throw Error();
+    const ws=await res.json(), facts=ws.warehouse;
+    if(!facts||!Array.isArray(ws.rows)){status.textContent='订单或仓储明细待补';return;}
+    const f=state.filters, stores=new Map(facts.stores.map(s=>[String(s.sid),s.name]));
+    const whOrders=new Set((facts.orders||[]).filter(o=>(o.warehouseId||UNASSIGNED_WAREHOUSE_ID)===f.warehouseId)
+      .map(o=>JSON.stringify([String(o.sid),o.orderId])));
+    const orders=buildReturnOrders(ws).filter(o=>(f.sid==='ALL'||o.sid===f.sid) &&
+      (f.warehouseId==='ALL'||whOrders.has(JSON.stringify([o.sid,o.orderId]))||o.events.some(e=>(e.warehouseId||UNASSIGNED_WAREHOUSE_ID)===f.warehouseId)));
+    status.textContent=(facts.sourceMode==='demo'?'演示数据':'工作区数据')+' · 订单覆盖 '+ws.from+' 至 '+ws.to+' · 退货事件截至 '+facts.dataAsOf+' · '+(stores.get(f.sid)||'全部店铺');
+    page.insertAdjacentHTML('beforeend','<div class="age-tools"><label>月份口径 <select class="wh-select basis"><option value="activity">业务发生月</option><option value="order">下单月</option><option value="refund">退款入账月</option><option value="return">退货发生月</option></select></label><label>月份 <select class="wh-select months"></select></label><label>月份排序 <select class="wh-select month-sort"><option value="desc">从新到旧</option><option value="asc">从旧到新</option></select></label><label>分类 <select class="wh-select category"></select></label><label>查找单号、SKU 或 ASIN <input type="search" class="wh-input search"></label></div><p>业务发生月合并当月下单、退款或实物退货的订单。销量和退货件数按各自发生月统计；金额展示整单截至快照的损益。跨月订单会在相关月份出现，请勿跨月累加整单金额。</p><p>点击表头切换升降序，Shift + 点击可追加排序条件。点击单号查看商品行、退货事件和计算式。</p><div class="order-groups"></div>');
+    const basis=page.querySelector('.basis'), month=page.querySelector('.months'), category=page.querySelector('.category'), search=page.querySelector('.search'), output=page.querySelector('.order-groups');
+    search.value=f.skuQuery;
+    for(const label of ['全部','无退货退款','仅退款','实物退货','退货并退款','退款待核','退款后亏损'])category.add(new Option(label,label));
+    const unknown='日期待补', ym=date=>date?.slice(0,7)||unknown;
+    function periods(o){
+      const order=o.items.length?[ym(o.orderDate)]:[],refund=o.refund>0?[ym(o.refundDate)]:[],ret=o.events.map(e=>ym(e.date));
+      return [...new Set(({activity:[...order,...refund,...ret],order,refund,return:ret})[basis.value])];
+    }
+    function months(initial){
+      const options=[...new Set(orders.flatMap(periods))].sort().reverse(), selected=initial||month.value;
+      if(selected && selected!=='ALL'&&!options.includes(selected))options.push(selected);
+      month.replaceChildren(new Option('全部月份','ALL'),...options.map(m=>new Option(m,m)));
+      month.value=selected||'ALL';
+    }
+    const columns=[['orderId','订单号'],['store','店铺'],['orderDate','下单日'],['category','分类'],['units','整单销量'],['returnUnits','累计退货件数'],['currency','币种'],['unitPrice','商品单价'],['sales','销售额'],['before','退款前损益'],['refund','累计退款'],['returnCost','净退货成本'],['profit','退款后损益'],['loss','亏损额']];
+    const moneyFields=new Set(['unitPrice','sales','before','refund','returnCost','profit','loss']);
+    const money=(v,c)=>v==null||!c?'待核':formatMoney(v,c);
+    let levels=[{key:'orderDate',descending:true}];
+    function render(){
+      output.replaceChildren();
+      const groups=new Map(),term=search.value.trim().toLowerCase();
+      for(const o of orders){
+        if(category.value==='退款后亏损' ? !(o.loss>0&&o.refund>0) : category.value!=='全部'&&category.value!==o.category)continue;
+        if(term && ![o.orderId,...[...o.items,...o.events].flatMap(i=>[i.sku,i.asin])].some(v=>String(v??'').toLowerCase().includes(term)))continue;
+        for(const m of periods(o)){
+          if(month.value!=='ALL'&&m!==month.value)continue;
+          if(!groups.has(m))groups.set(m,[]);
+          groups.get(m).push({...o,store:stores.get(o.sid)||o.sid});
+        }
+      }
+      if(!groups.size){output.textContent='当前月份和分类没有匹配的订单。';return;}
+      const direction=page.querySelector('.month-sort').value==='asc'?1:-1;
+      const sortedMonths=[...groups.keys()].sort((a,b)=>a===b?0:a===unknown?1:b===unknown?-1:direction*a.localeCompare(b));
+      for(const m of sortedMonths){
+        const rows=groups.get(m);
+        const section=document.createElement('section'),head=document.createElement('h2');
+        head.textContent=m+' · '+rows.length+' 单';section.append(head);output.append(section);
+        const count=document.createElement('p'),sales=rows.filter(o=>ym(o.orderDate)===m&&o.items.length),events=rows.flatMap(o=>o.events).filter(e=>ym(e.date)===m);
+        count.textContent='所列订单当月有效销量 '+(sales.some(o=>o.units==null)?'待核':sales.reduce((n,o)=>n+o.units,0)+' 件')+' · 当月实物退货 '+(events.some(e=>e.qty==null)||!Array.isArray(facts.returnEvents)?'待核':events.reduce((n,e)=>n+Number(e.qty),0)+' 件');
+        section.append(count);
+        // Compare monetary columns within one currency at a time.
+        for(const [currency,part] of Map.groupBy(rows,o=>o.currency||'币种待核')){
+          const div=document.createElement('div');div.className='wh-table-scroll';section.append(div);
+          div.innerHTML='<table class="wh-table"><caption>'+escapeHtml(currency)+'</caption><thead><tr></tr></thead><tbody></tbody></table>';
+          const header=div.querySelector('tr'),body=div.querySelector('tbody');
+          for(const [key,label] of columns){
+            const th=document.createElement('th'),btn=document.createElement('button'),i=levels.findIndex(l=>l.key===key);
+            th.scope='col';if(i===0)th.setAttribute('aria-sort',levels[i].descending?'descending':'ascending');
+            btn.textContent=label+(i<0?'':(levels[i].descending?' ↓':' ↑')+(levels.length>1?' '+(i+1):''));
+            btn.onclick=e=>{const rule={key,descending:i>=0?!levels[i].descending:false};if(!e.shiftKey)levels=[rule];else if(i<0)levels.push(rule);else levels[i]=rule;render();};
+            th.append(btn);header.append(th);
+          }
+          for(const o of sortInventoryRows(part,levels)){
+            const tr=body.insertRow();
+            const detail=body.insertRow();detail.hidden=true;
+            for(const [key] of columns){
+              const cell=tr.insertCell();
+              if(key==='orderId'){
+                const btn=document.createElement('button');btn.className='wh-btn';btn.textContent=o.orderId;btn.setAttribute('aria-expanded','false');
+                btn.onclick=()=>{detail.hidden=!detail.hidden;btn.setAttribute('aria-expanded',String(!detail.hidden));if(!detail.hidden&&!detail.cells.length)renderReturnOrder(detail,o);};
+                cell.append(btn);
+              } else cell.textContent=key==='unitPrice'&&o.items.length>1?'见商品行':moneyFields.has(key)?money(o[key],o.currency):o[key]??'待补';
+            }
+          }
+        }
+      }
+    }
+    basis.onchange=()=>{months('ALL');render();};page.querySelector('.month-sort').onchange=month.onchange=category.onchange=search.oninput=render;
+    months(f.month||'ALL');render();
+  }catch{status.textContent='订单或退货明细读取失败，请刷新重试。';}
+}
+
+function renderReturnOrder(tr,o) {
+  const cell=tr.insertCell();cell.colSpan=14;
+  const money=(v,c)=>v==null||v===''||!c?'待核':formatMoney(Number(v),c);
+  const h=document.createElement('h3');h.textContent=o.orderId+' · 商品行';cell.append(h);
+  cell.insertAdjacentHTML('beforeend',marginTable(['SKU','ASIN','数量','单价','销售额','采购','头程','履约','平台费'],o.items.map(i=>[
+    i.sku,i.asin,i.quantity,money(i.sales!=null&&i.quantity>0?i.sales/i.quantity:null,i.orderCurrency),money(i.sales,i.orderCurrency),
+    ...['purchase','firstLeg','fba','commission'].map(k=>money(i[k]!=null?-i[k]:null,i.orderCurrency))])));
+  if(o.events.length)cell.insertAdjacentHTML('beforeend',marginTable(['退货单号','发生日期','SKU','件数','原因 / 处置','事件退款','处理费','额外报损','回收价值'],
+    o.events.map(e=>[e.returnId||'待补',e.date||'待补',e.sku,e.qty,(e.reason||'待补')+' / '+(e.disposition||'待补'),...['refundAmount','processingFee','writeOff','recoveryValue'].map(k=>money(e[k],e.currency))])));
+  const note=document.createElement('p');
+  note.textContent='订单贡献损益仅计可归属该单的费用。销售额扣采购、头程、履约、平台费和已登记服务费（'+money(o.service,o.currency)+'）得 '+money(o.before,o.currency)+
+    '；再扣退款 '+money(o.refund,o.currency)+' 和净退货成本 '+money(o.returnCost,o.currency)+'，退款后为 '+money(o.profit,o.currency)+'。净退货成本＝处理费＋额外报损－回收价值。退款入账日 '+(o.refundDate||'未记录')+'。'+o.note;
+  cell.append(note);
+  if(o.before==null)return;
+  const calc=document.createElement('details');calc.innerHTML='<summary>试算退款后损益</summary><label>假设累计退款 <input type="number" min="0" step="any" class="wh-input"></label> <label>假设净退货成本 <input type="number" step="any" class="wh-input"></label><p aria-live="polite"></p>';
+  const [refund,cost]=calc.querySelectorAll('input');refund.value=o.refund??'';cost.value=o.returnCost??'';
+  const update=()=>{const a=refund.valueAsNumber,b=cost.valueAsNumber;calc.querySelector('p').textContent=Number.isFinite(a)&&a>=0&&Number.isFinite(b)?'试算损益 '+money(o.before-a-b,o.currency)+' · 试算亏损 '+money(Math.max(0,a+b-o.before),o.currency):'请输入退款额及净退货成本。';};
+  calc.oninput=update;cell.append(calc);update();
 }

@@ -2179,3 +2179,66 @@ export function sortInventoryRows(rows, levels) {
     return 0;
   });
 }
+
+/** Order-level reconciliation keeps a repeated order refund out of item-level sums. */
+export function buildReturnOrders(workspace) {
+  const facts=workspace.warehouse, orders=new Map();
+  const number=value=>value!=null && String(value).trim()!=='' && Number.isFinite(Number(value)) ? Number(value) : null;
+  const sum=values=>values.every(v=>v!==null) ? roundNum(values.reduce((a,b)=>a+b,0),6) : null;
+  const zones=new Map(facts.stores.map(s=>[String(s.sid),s.timezone]));
+  const day=(date,sid)=>formatDateInTimeZone(date,zones.get(String(sid))||'UTC');
+  function group(sid,orderId) {
+    const key=JSON.stringify([String(sid),orderId]);
+    if (!orders.has(key)) orders.set(key,{sid:String(sid),orderId,items:[],events:[],ids:new Set()});
+    return orders.get(key);
+  }
+  const valid=r=>!VALID_ORDER_EXCLUDE_STATUSES.has(String(r.status||'').toLowerCase());
+  for (const r of workspace.rows||[]) {
+    if(!r.orderId||!valid(r))continue;
+    const g=group(r.sid,r.orderId);
+    if(r.itemId!=null && g.ids.has(String(r.itemId)))continue;
+    if(r.itemId!=null)g.ids.add(String(r.itemId));
+    g.items.push(r);
+  }
+  const seen=new Set();
+  for(const event of facts.returnEvents||[]) {
+    const date=day(event.eventDate,event.sid);
+    if(!event.orderId || (date && date>facts.dataAsOf))continue;
+    const key=JSON.stringify([event.sid,event.returnId]);
+    if(event.returnId && seen.has(key))continue;
+    if(event.returnId)seen.add(key);
+    group(event.sid,event.orderId).events.push({...event,date});
+  }
+  return [...orders.values()].map(g=>{
+    const {items,events,sid,orderId}=g, first=items[0], fee=workspace.fees?.[sid+':'+orderId];
+    const currencies=new Set([...items.map(i=>i.orderCurrency),...events.map(e=>e.currency),...(fee?[fee.currency]:[])]);
+    const currency=first?.orderCurrency||events[0]?.currency||null;
+    const compatible=!!currency && currencies.size===1 && currencies.has(currency);
+    const itemSum=k=>items.length ? sum(items.map(i=>number(i[k]))) : null;
+    const eventSum=k=>sum(events.map(e=>number(e[k])));
+    const totals=[...new Set(items.map(i=>number(i.refundTotal)).filter(v=>v!=null).map(Math.abs))];
+    const eventRefund=events.length?eventSum('refundAmount'):null;
+    const refund=totals.length===1?totals[0]:!totals.length && eventRefund!=null?Math.abs(eventRefund):null;
+    const conflict=totals.length>1 || (eventRefund!=null && totals.length===1 && Math.abs(eventRefund)>refund+0.000001);
+    const sales=itemSum('sales'), units=itemSum('quantity');
+    const originalCost=sum(['purchase','firstLeg','fba','commission'].map(itemSum));
+    const service=fee?number(fee.amount):0;
+    const before=compatible && sales!=null && originalCost!=null && service!=null ? roundNum(sales+originalCost-service,6) : null;
+    const processing=eventSum('processingFee'),writeOff=eventSum('writeOff'),recovery=eventSum('recoveryValue');
+    const returnCost=Array.isArray(facts.returnEvents) && processing!=null && writeOff!=null && recovery!=null ?
+      roundNum(processing+writeOff-recovery,6):null;
+    const profit=before!=null && refund!=null && returnCost!=null && !conflict ? roundNum(before-refund-returnCost,6) : null;
+    const note=[];
+    if(!first)note.push('原销售明细待补');
+    if(!compatible)note.push('币种待核');
+    if(originalCost==null||sales==null||service==null)note.push('销售或订单成本待补');
+    if(refund==null||conflict)note.push('退款账单待核');
+    if(!totals.length && eventRefund!=null)note.push('退款取自退货事件');
+    if(returnCost==null)note.push('退货费用或回收价值待补');
+    const orderDate=day(first?.date,sid), refundDate=day(items.find(i=>i.refundDate)?.refundDate,sid);
+    return {sid,orderId,items,events,orderDate,refundDate,units,sales,currency,before,refund,service,
+      returnUnits:Array.isArray(facts.returnEvents)?eventSum('qty'):null,processing,writeOff,recovery,returnCost,profit,loss:profit==null?null:Math.max(0,-profit),
+      note:note.join('；'),unitPrice:items.length===1&&units>0&&sales!=null?sales/units:null,
+      category:events.length?(refund>0?'退货并退款':'实物退货'):refund>0?'仅退款':refund===0?'无退货退款':'退款待核'};
+  });
+}

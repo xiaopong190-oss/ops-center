@@ -425,3 +425,14 @@ test('严格转盈销量排除恰好持平，单位贡献非正及无销量不�
   assert.equal(storageProfitTarget(30,0,10,31),null);
   assert.equal(storageProfitTarget(20,4,0,31).units,1);
 });
+
+import {sortInventoryRows} from './warehouse-model.mjs';
+test('库龄明细按原始数字、自然文本和日期多列稳定排序，空值始终在末尾',()=>{
+  const rows=[{id:'A10',n:20,date:'2026-10-25'},{id:'A2',n:20,date:'2026-10-31'},
+    {id:'A3',n:2,date:'2026-09-30'},{id:'A4',n:null,date:''}];
+  const ids=(...levels)=>sortInventoryRows(rows,levels).map(r=>r.id);
+  assert.deepEqual(ids({key:'n',descending:true},{key:'id',descending:false}),['A2','A10','A3','A4']);
+  assert.deepEqual(ids({key:'n',descending:false}),['A3','A10','A2','A4']);
+  assert.deepEqual(ids({key:'date',descending:true}),['A2','A10','A3','A4']);
+  assert.deepEqual(ids(),rows.map(r=>r.id));
+});

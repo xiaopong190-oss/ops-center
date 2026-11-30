@@ -2162,3 +2162,20 @@ export function storageMarginMetrics(lines, summarize, days) {
     ledger.profit < 0 ? '仓储费导致亏损' : ledger.profit === 0 ? '仓储费耗尽利润' : '扣仓储后仍盈利';
   return {ledger,fees,before,judgment,target:storageProfitTarget(before,ledger.units,fees,days)};
 }
+
+/** Compare raw cell values in priority order; keep empty cells last in either direction. */
+export function sortInventoryRows(rows, levels) {
+  const collator = new Intl.Collator('zh-CN', {numeric:true, sensitivity:'base'});
+  const empty = value => value == null || value === '' || Number.isNaN(value);
+  return [...rows].sort((left, right) => {
+    for (const {key, descending} of levels) {
+      const a = left[key], b = right[key];
+      if (empty(a) && empty(b)) continue;
+      if (empty(a)) return 1;
+      if (empty(b)) return -1;
+      const order = typeof a === 'number' && typeof b === 'number' ? a - b : collator.compare(a,b);
+      if (order) return descending ? -order : order;
+    }
+    return 0;
+  });
+}

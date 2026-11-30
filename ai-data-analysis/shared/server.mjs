@@ -1,4 +1,6 @@
 import http from 'node:http';
+import {warehouseProjection} from './warehouse-projection.mjs';
+import {financeProjection} from './finance-projection.mjs';
 import {readFile, writeFile, mkdir, rename, readdir} from 'node:fs/promises';
 import {resolve, join} from 'node:path';
 import {homedir} from 'node:os';
@@ -12,7 +14,7 @@ import {demoPerformance} from '../demo-catalog.mjs';
 import {nativeGateway} from './native-gateway.mjs';
 
 const trackerPage = new URL('../../modules/new-product-tracker/index.html',import.meta.url);
-const systemFiles = new Set(['home.html','home.css','home.js','Main.dc.html','advertising.html','tracker.html','connections.html','connections.js','global-navigation.css','global-navigation.js','support.js','vendor/react.js','vendor/react-dom.js']);
+const systemFiles = new Set(['warehouse.html','warehouse.css','warehouse.js','warehouse-model.mjs','warehouse-ai.mjs','finance-ledger.mjs','home.html','home.css','home.js','Main.dc.html','advertising.html','tracker.html','connections.html','connections.js','global-navigation.css','global-navigation.js','support.js','vendor/react.js','vendor/react-dom.js']);
 export function service({directory,providers=connections(),client=providers.source,demo=false,loadModel}) {
 
   let writingFees = false;
@@ -114,7 +116,7 @@ export function service({directory,providers=connections(),client=providers.sour
         const provider=providers.describe().providers.find(p=>p.id===id);
         if(!provider || (!check && (typeof params?.input!=='string'||!params.input.trim()||params.input.length>8000)))return send(400,{error:'请检查服务名或输入文本（最多 8000 字符）'});
         if(!provider.configured)return send(503,{error:provider.label+' 待配置',missing:provider.missing});
-        try{return send(200,check?await providers.check(id):await providers.generate(params.input));}
+        try{return send(200,check?await providers.check(id):await providers.generate(params.input,params.research));}
         catch(e){return send(502,{error:provider.label+' 请求失败，请检查连接、权限和服务配置'+(/^OpenAI HTTP \d{3}$/.test(e.message)?' · '+e.message:'')});}
       }
       await initialize();
@@ -127,7 +129,9 @@ export function service({directory,providers=connections(),client=providers.sour
       }
       if(path==='/api/workspace' && req.method==='GET'){
         if(req.headers['sec-fetch-site']==='cross-site')return send(403,{error:'仅支持系统内访问'});
-        return send(200,await workspace());
+        const master=await workspace();
+        const {facts:warehouse}=warehouseProjection(master);
+        return send(200,{...master,warehouse,finance:financeProjection(master,warehouse)});
       }
       if (req.method==='GET' && (path==='/' || path==='/system')) {
         res.writeHead(302,{Location:'/system/'});return res.end();
@@ -142,7 +146,7 @@ export function service({directory,providers=connections(),client=providers.sour
       if (req.method==='GET' && path.startsWith('/system/')) {
         const file=path.slice(8)||'home.html';
         if (!systemFiles.has(file)) return send(404,{error:'页面不存在'});
-        const type=file.endsWith('.css')?'text/css':file.endsWith('.js')?'application/javascript':'text/html';
+        const type=file.endsWith('.css')?'text/css':/\.m?js$/.test(file)?'application/javascript':'text/html';
         let asset=await readFile(new URL('../'+file,import.meta.url));
         if(file==='home.html' || file==='Main.dc.html' || file==='advertising.html' || file==='tracker.html'){
           asset=asset.toString().replace('<head>','<head>'+await bootstrap());

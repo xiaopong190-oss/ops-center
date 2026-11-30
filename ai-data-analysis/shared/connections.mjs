@@ -38,11 +38,25 @@ export function connections(env=process.env,{fetchImpl=fetch,sourceFactory=globa
       else await dataClient(id).read('/erp/sc/data/seller/lists',{});
       return {ok:true};
     },
-    async generate(input){
-      const result=await openai('responses',{method:'POST',body:JSON.stringify({model:env.OPENAI_MODEL,input,store:false,max_output_tokens:2048})});
+    async generate(input, research){
+      const domains=['com','co.uk','co.jp','ca','de','fr','it','es','com.au','com.mx'].flatMap(site=>['sell.amazon.'+site,'sellercentral.amazon.'+site]);
+      const lookup=research==='warehouse-amazon';
+      const search=lookup ? {tools:[{type:'web_search',filters:{allowed_domains:domains}}],tool_choice:'required'} : {};
+      const result=await openai('responses',{method:'POST',body:JSON.stringify({model:env.OPENAI_MODEL,input,...search,store:false,max_output_tokens:2048})});
       const text=result.output?.filter(o=>o.type==='message').flatMap(o=>o.content||[]).filter(c=>c.type==='output_text').map(c=>c.text).join('\n');
       if(result.status!=='completed'||!text)throw Error('模型未返回完整文本');
-      return {text,model:result.model||env.OPENAI_MODEL};
+      const answer={text,model:result.model||env.OPENAI_MODEL};
+      if (lookup) {
+        const searched=result.output.some(o=>o.type==='web_search_call' && o.status==='completed');
+        const citations=result.output.flatMap(o=>o.content||[]).flatMap(c=>c.annotations||[]);
+        answer.sources=citations.filter(c=>{
+          if(c.type!=='url_citation')return false;
+          try {const u=new URL(c.url);return u.protocol==='https:' && domains.includes(u.hostname) && !u.pathname.includes('/seller-forums');}
+          catch{return false;}
+        }).map(({title,url})=>({title,url}));
+        if(!searched || !answer.sources.length)throw Error('Amazon citation missing');
+      }
+      return answer;
     }
   };
 }

@@ -1,0 +1,1682 @@
+/**
+ * Warehouse Operations Dashboard Controller
+ *
+ * - Reads same-origin GET /api/workspace or window.systemData (falls back to deterministic demo fixture)
+ * - Supports URL query params (?sid=&month=&warehouse=&sku=) for homepage highlight deep links
+ * - Renders rotatable 3D Canvas warehouse pillar matrix + 2D precision breakdown + linked trend SVG chart
+ * - Integrates AI diagnosis, claim verification, feedback loop & historical holdout strategy replay
+ */
+
+import {
+  AGE_BUCKETS,
+  AGE_BUCKET_META,
+  FORMULA_VERSION,
+  UNASSIGNED_WAREHOUSE_ID,
+
+  summarizeWarehouse,
+  addDays,
+} from './warehouse-model.mjs';
+
+import {
+  buildFeeReview, compareRecoveries,
+  CONFOUNDER_OPTIONS,
+  DEFAULT_STRATEGY_VERSIONS,
+  buildWarehouseAiPayload,
+  requestWarehouseAiAnalysis,
+  createFeedbackRecord,
+  recordFeedbackDecision,
+  evaluateRecommendationOutcome,
+  proposeStrategyImprovement,
+  replayStrategyOnHoldout,
+  createStrategyRegistry,
+} from './warehouse-ai.mjs';
+
+const STORAGE_KEYS = {
+  feedback: 'warehouse.feedback.v1',
+  strategies: 'warehouse.strategies.v1',
+};
+
+const CURRENCY_SYMBOLS = {
+  USD: '$',
+  EUR: '€',
+  GBP: '£',
+  CNY: '¥',
+  JPY: '¥',
+  CAD: 'C$',
+  AUD: 'A$',
+};
+
+const state = {
+  facts: null,
+  summary: null,
+  filters: {
+    month: null,
+    sid: 'ALL',
+    warehouseId: 'ALL',
+    ageBucket: 'ALL',
+    skuQuery: '',
+  },
+  selectedBlockId: null, // "warehouseId::ageBucket"
+  selectedRowKey: null,  // "sid|warehouseId|sku"
+  tableView: false,
+  tableSort: 'ltsf_desc',
+  animationPaused: false,
+  reduceMotion: window.matchMedia?.('(prefers-reduced-motion: reduce)')?.matches || false,
+  camera: {
+    yaw: -0.58,
+    pitch: 0.46,
+    zoom: 1.0,
+    dragging: false,
+    lastX: 0,
+    lastY: 0,
+    hoverBlockId: null,
+    projectedBlocks: [],
+    rafId: null,
+  },
+  aiResult: null,
+  feedbackRecords: [],
+  strategyRegistry: null,
+  pendingProposal: null,
+  pendingReplay: null,
+};
+
+// ---------- Safe Formatting & DOM Helpers ----------
+
+function escapeHtml(str) {
+  return String(str ?? '')
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;')
+    .replace(/'/g, '&#39;');
+}
+
+function safeUrl(url) {
+  if (!url || typeof url !== 'string') return null;
+  const trimmed = url.trim();
+  if (/^https?:\/\//i.test(trimmed)) return trimmed;
+  return null;
+}
+
+function formatMoney(amount, currency = 'USD') {
+  if (amount === null || amount === undefined || Number.isNaN(Number(amount))) return '待补';
+  const sym = CURRENCY_SYMBOLS[currency] || `${currency} `;
+  return `${sym}${Number(amount).toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
+}
+
+function formatByCurrencySummary(moneyObj) {
+  if (!moneyObj || !moneyObj.byCurrency) return '待补';
+  const entries = Object.entries(moneyObj.byCurrency);
+  if (entries.length === 0) return '0';
+  return entries.map(([ccy, val]) => `${ccy} ${formatMoney(val, ccy)}`).join(' · ');
+}
+
+function formatInt(n) {
+  if (n === null || n === undefined || Number.isNaN(Number(n))) return '待补';
+  return Number(n).toLocaleString('en-US');
+}
+
+function loadJsonStorage(key, fallback) {
+  try {
+    const raw = window.localStorage.getItem(key);
+    return raw ? JSON.parse(raw) : fallback;
+  } catch {
+    return fallback;
+  }
+}
+
+function saveJsonStorage(key, value) {
+  try {
+    window.localStorage.setItem(key, JSON.stringify(value));
+  } catch {
+    // Ignore storage quota errors in restricted browsing modes
+  }
+}
+
+function readUrlFilters() {
+  try {
+    const params = new URLSearchParams(window.location.search);
+    if (params.get('sid')) state.filters.sid = params.get('sid');
+    if (params.get('month')) state.filters.month = params.get('month');
+    if (params.get('warehouse')) state.filters.warehouseId = params.get('warehouse');
+    if (params.get('age')) state.filters.ageBucket = params.get('age');
+    if (params.get('sku')) state.filters.skuQuery = params.get('sku');
+  } catch {
+    // Ignore malformed URL params
+  }
+}
+
+async function loadWorkspaceData() {
+  if (window.systemData && typeof window.systemData === 'object') {
+    return window.systemData;
+  }
+  try {
+    const res = await fetch('/api/workspace', { headers: { Accept: 'application/json' } });
+    if (res.ok) {
+      const json = await res.json();
+      if (json && typeof json === 'object') return json;
+    }
+  } catch {
+    // Fallback to deterministic demo facts when opened standalone without backend
+  }
+  return {};
+}
+
+// ---------- Core Computation & Filter Synchronization ----------
+
+function recomputeSummary() {
+  const exactSku =
+    state.filters.skuQuery &&
+    state.facts.products.some((p) => p.sku.toLowerCase() === state.filters.skuQuery.trim().toLowerCase())
+      ? state.facts.products.find((p) => p.sku.toLowerCase() === state.filters.skuQuery.trim().toLowerCase()).sku
+      : 'ALL';
+
+  state.summary = summarizeWarehouse(state.facts, {
+    month: state.filters.month,
+    sid: state.filters.sid,
+    warehouseId: state.selectedBlockId?.split('::')[0] || state.filters.warehouseId,
+    ageBucket: state.selectedBlockId?.split('::')[1] || state.filters.ageBucket,
+    sku: exactSku,
+  });
+
+  if (state.aiResult?.snapshotId !== state.summary.snapshotId) {
+    state.aiResult = loadJsonStorage('wh.analysis.' + state.summary.snapshotId, null);
+  }
+  if (!state.filters.month) {
+    state.filters.month = state.summary.period.month;
+  }
+}
+
+function getFilteredSkuRows() {
+  const rows = state.summary?.skuRows || [];
+  const q = state.filters.skuQuery.trim().toLowerCase();
+  let filtered = rows;
+  if (q) {
+    filtered = filtered.filter(
+      (r) =>
+        r.sku.toLowerCase().includes(q) ||
+        String(r.asin || '').toLowerCase().includes(q) ||
+        String(r.title || '').toLowerCase().includes(q)
+    );
+  }
+  if (state.selectedBlockId) {
+    const [whId, bucket] = state.selectedBlockId.split('::');
+    filtered = filtered.filter((r) => r.warehouseId === whId && (r.ageCounts?.[bucket] || 0) > 0);
+  }
+  return filtered;
+}
+
+// ---------- Render: Header, Filters & KPI Strip ----------
+
+function populateFilterOptions() {
+  const monthSel = document.getElementById('filterMonth');
+  const storeSel = document.getElementById('filterStore');
+  const whSel = document.getElementById('filterWarehouse');
+  const ageSel = document.getElementById('filterAgeBucket');
+  const skuInput = document.getElementById('filterSku');
+
+  const months = state.summary.availableMonths || [state.summary.period.month];
+  monthSel.innerHTML = months
+    .slice()
+    .reverse()
+    .map((ym) => {
+      const label = ym === state.summary.period.latestCompleteMonth ? `${ym}（最近完整月）` : ym;
+      return `<option value="${escapeHtml(ym)}">${escapeHtml(label)}</option>`;
+    })
+    .join('');
+  monthSel.value = state.filters.month || state.summary.period.month;
+
+  storeSel.innerHTML =
+    `<option value="ALL">全部店铺</option>` +
+    state.facts.stores
+      .map((s) => `<option value="${escapeHtml(s.sid)}">${escapeHtml(s.name)} (${escapeHtml(s.sid)} · ${escapeHtml(s.currency)})</option>`)
+      .join('');
+  storeSel.value = state.filters.sid;
+
+  whSel.innerHTML =
+    `<option value="ALL">全部仓库</option>` +
+    state.facts.warehouses
+      .map((w) => `<option value="${escapeHtml(w.warehouseId)}">${escapeHtml(w.name)} [${escapeHtml(w.type)}]</option>`)
+      .join('') +
+    `<option value="${UNASSIGNED_WAREHOUSE_ID}">仓库待归属</option>`;
+  whSel.value = state.filters.warehouseId;
+
+  ageSel.value = state.filters.ageBucket;
+  if (skuInput.value !== state.filters.skuQuery) {
+    skuInput.value = state.filters.skuQuery;
+  }
+}
+
+function renderTopStatus() {
+  const s = state.summary;
+  const badge = document.getElementById('sourceModeBadge');
+  const modeMap = {
+    live: { text: '实接数据', cls: 'wh-badge wh-badge--live' },
+    hybrid: { text: '混合数据', cls: 'wh-badge wh-badge--hybrid' },
+    demo: { text: '演示数据', cls: 'wh-badge wh-badge--demo' },
+  };
+  const mInfo = modeMap[s.sourceMode] || modeMap.demo;
+  badge.textContent = mInfo.text;
+  badge.className = mInfo.cls;
+
+  document.getElementById('periodRangeLabel').textContent = `${s.period.month} · ${s.period.cutoffLabel} (${s.period.timezone})`;
+  document.getElementById('snapshotDateLabel').textContent = `期末快照：${s.kpis.latestSnapshotDate || '待补'} · 数据截至 ${s.dataAsOf}`;
+
+  const fxText =
+    s.currenciesInScope.length > 1
+      ? `多币种 (${s.currenciesInScope.join('/')}) → ${s.fx.baseCurrency} · 汇率 ${s.fx.rateDate || '--'} (${s.fx.source || '--'})`
+      : `币种：${s.primaryCurrency}`;
+  document.getElementById('currencyFxLabel').textContent = fxText;
+
+  const lxBadge = document.getElementById('lingxingStatusBadge');
+  if (lxBadge) {
+    lxBadge.textContent = s.lingxing?.connected
+      ? `领星：已连接 (${String(s.lingxing.lastSyncAt || '').slice(0, 10)})`
+      : `领星：未实接（演示夹具）`;
+  }
+
+  document.getElementById('formulaVersionFooter').textContent = `快照 ${s.snapshotId} · 公式 ${FORMULA_VERSION}`;
+
+  const selBanner = document.getElementById('activeSelectionBanner');
+  const selText = document.getElementById('activeSelectionText');
+  if (state.selectedRowKey || state.selectedBlockId) {
+    selBanner.hidden = false;
+    if (state.selectedRowKey) {
+      const row = s.skuRows.find((r) => r.rowKey === state.selectedRowKey);
+      selText.textContent = row
+        ? `当前聚焦 SKU：${row.sku} (${row.warehouseName}) · 本期长期库存费 ${formatMoney(row.longTermStorageFee, row.currency)}`
+        : `当前聚焦：${state.selectedRowKey}`;
+    } else if (state.selectedBlockId) {
+      const [whId, bucket] = state.selectedBlockId.split('::');
+      const blk = s.zoneBlocks.find((b) => b.blockId === state.selectedBlockId);
+      selText.textContent = blk
+        ? `当前聚焦仓区柱体：${blk.warehouseName} · 库龄 ${blk.ageLabel} · ${formatInt(blk.units)} 件`
+        : `当前聚焦：${whId} / ${bucket}`;
+    }
+  } else {
+    selBanner.hidden = true;
+  }
+}
+
+function renderKpis() {
+  const s = state.summary;
+  const k = s.kpis;
+  const ccy = s.primaryCurrency;
+  const coverage = state.facts.orderCoverage;
+  const coveredFrom = coverage && [coverage.from, s.period.startDate].sort().at(-1);
+  const coveredTo = coverage && [coverage.to, s.period.cutoffDate].sort()[0];
+  const missingOrders = coverage && coveredFrom > coveredTo;
+  const partial = coverage && coveredFrom > s.period.startDate;
+  const momPct = k.longTermStorageFee.momPct;
+  const momClass =
+    momPct === null ? 'wh-delta--neutral' : momPct > 0 ? 'wh-delta--up-bad' : momPct < 0 ? 'wh-delta--down-good' : 'wh-delta--neutral';
+  const momText = momPct === null ? '上期无基数' : `${momPct > 0 ? '+' : ''}${momPct}% 环比`;
+
+  const nextEst = k.nextPeriodLtsfEstimate.primaryAmount;
+  const nextEstText =
+    nextEst === null
+      ? '待补'
+      : `${formatMoney(nextEst, ccy)}${k.nextPeriodLtsfEstimate.missingRowCount > 0 ? ` (另有 ${k.nextPeriodLtsfEstimate.missingRowCount} 项待补)` : ''}`;
+
+  const cards = [
+    {
+      href: './warehouse.html?' + new URLSearchParams({view:'long-term-fees',month:s.period.month,sid:state.filters.sid}),
+      alert: (k.longTermStorageFee.primaryAmount || 0) > 0,
+      label: '本期长期库存费（账单实收）',
+      tag: s.period.month,
+      value: formatMoney(k.longTermStorageFee.primaryAmount, ccy),
+      sub: `<span class="wh-delta ${momClass}">${escapeHtml(momText)}</span><span>下期预估：<strong>${escapeHtml(nextEstText)}</strong></span>`,
+    },
+    {
+      alert: (k.storageFeeRatio.pct || 0) >= 8,
+      label: '仓储费占净销售额',
+      tag: '核心效率',
+      value: k.storageFeeRatio.display,
+      sub: `<span>长期库存费占仓储费：<strong>${escapeHtml(k.storageFeeRatio.ltsfShareDisplay)}</strong></span><span>常规：${escapeHtml(formatByCurrencySummary(k.regularStorageFee))}</span>`,
+    },
+    {
+      alert: k.agedRatioPct >= 35,
+      label: '期末可售库存 / 高库龄',
+      tag: k.latestSnapshotDate || '待补',
+      value: `${formatInt(k.endingUnits)} 件`,
+      sub: `<span>181天+高库龄：<strong>${formatInt(k.agedUnits)} 件 (${k.agedRatioPct}%)</strong></span>`,
+    },
+    {
+      alert: k.unassignedSalesUnits > 0,
+      label: '有效月销量 / 退货',
+      tag: missingOrders ? '缺少订单覆盖' : partial ? coveredFrom + ' 起已覆盖' : s.period.isInProgress ? '进行中' : '完整月',
+      value: missingOrders ? '待补' : `${formatInt(k.monthlySalesUnits)} 件`,
+      sub: `<span>退货另列：<strong>${formatInt(k.returnUnits)} 件</strong></span>${
+        k.unassignedSalesUnits > 0 ? `<span class="wh-delta wh-delta--neutral">仓库待归属 ${formatInt(k.unassignedSalesUnits)} 件</span>` : ''
+      }`,
+    },
+    {
+      alert: k.zeroSalesSkuCount > 0,
+      label: '整体可售天数',
+      tag: '近30天动销',
+      value: k.daysOfSupply.display,
+      sub: `<span>近30天无销量：<strong>${k.zeroSalesSkuCount}</strong> · 新上架：<strong>${k.newListingSkuCount}</strong></span>`,
+    },
+  ];
+
+  document.getElementById('kpiGrid').innerHTML = cards
+    .map(
+      (c) => `
+      <${c.href ? 'a href="' + escapeHtml(c.href) + '"' : 'div'} class="wh-kpi-card ${c.alert ? 'wh-kpi-card--alert' : ''}">
+        <div class="wh-kpi-card__label">
+          <span>${escapeHtml(c.label)}</span>
+          <span class="wh-meta-pill">${escapeHtml(c.tag)}</span>
+        </div>
+        <div class="wh-kpi-card__value">${escapeHtml(c.value)}</div>
+        <div class="wh-kpi-card__sub">${c.sub}</div>
+        ${c.href ? '<span>查看 ASIN 与处理方案 →</span>' : ''}
+      </${c.href ? 'a' : 'div'}>`
+    )
+    .join('');
+
+  const missingBar = document.getElementById('missingFieldsBar');
+  if (s.missingFields.length > 0) {
+    missingBar.hidden = false;
+    const preview = s.missingFields
+      .slice(0, 3)
+      .map((m) => escapeHtml(m.message))
+      .join('；');
+    missingBar.innerHTML = `<strong>数据缺项提示 (${s.missingFields.length})：</strong>${preview}${s.missingFields.length > 3 ? '…' : ''}`;
+  } else {
+    missingBar.hidden = true;
+  }
+}
+
+// ---------- Render: 3D Rotatable Warehouse Pillar Matrix (Pure Canvas 2D Projection) ----------
+
+function project3D(x, y, z, yaw, pitch, cx, cy, scale) {
+  // Rotate around Y (yaw)
+  const cosY = Math.cos(yaw);
+  const sinY = Math.sin(yaw);
+  const x1 = x * cosY - z * sinY;
+  const z1 = x * sinY + z * cosY;
+  // Rotate around X (pitch)
+  const cosP = Math.cos(pitch);
+  const sinP = Math.sin(pitch);
+  const y2 = y * cosP - z1 * sinP;
+  const z2 = y * sinP + z1 * cosP;
+
+  const perspective = 620 / (620 + z2 * 48);
+  return {
+    sx: cx + x1 * scale * perspective,
+    sy: cy - y2 * scale * perspective,
+    depth: z2,
+  };
+}
+
+function shadeHexColor(hex, factor) {
+  const clean = hex.replace('#', '');
+  const r = Math.min(255, Math.max(0, Math.round(parseInt(clean.slice(0, 2), 16) * factor)));
+  const g = Math.min(255, Math.max(0, Math.round(parseInt(clean.slice(2, 4), 16) * factor)));
+  const b = Math.min(255, Math.max(0, Math.round(parseInt(clean.slice(4, 6), 16) * factor)));
+  return `rgb(${r}, ${g}, ${b})`;
+}
+
+function drawPolygon(ctx, pts, fillStyle, strokeStyle = null, lineWidth = 1) {
+  ctx.beginPath();
+  ctx.moveTo(pts[0].sx, pts[0].sy);
+  for (let i = 1; i < pts.length; i += 1) {
+    ctx.lineTo(pts[i].sx, pts[i].sy);
+  }
+  ctx.closePath();
+  ctx.fillStyle = fillStyle;
+  ctx.fill();
+  if (strokeStyle) {
+    ctx.strokeStyle = strokeStyle;
+    ctx.lineWidth = lineWidth;
+    ctx.stroke();
+  }
+}
+
+function render3DCanvas() {
+  const canvas = document.getElementById('warehouse3dCanvas');
+  if (!canvas || !state.summary) return;
+
+  const dpr = Math.min(window.devicePixelRatio || 1, 2);
+  const rect = canvas.getBoundingClientRect();
+  const width = Math.max(300, Math.floor(rect.width));
+  const height = Math.max(320, Math.floor(rect.height));
+
+  if (canvas.width !== width * dpr || canvas.height !== height * dpr) {
+    canvas.width = width * dpr;
+    canvas.height = height * dpr;
+  }
+
+  const ctx = canvas.getContext('2d');
+  ctx.save();
+  ctx.scale(dpr, dpr);
+  ctx.clearRect(0, 0, width, height);
+
+  const blocks = state.summary.zoneBlocks || [];
+  if (blocks.length === 0) {
+    ctx.fillStyle = '#8ea7c7';
+    ctx.font = '14px sans-serif';
+    ctx.textAlign = 'center';
+    ctx.fillText('当前筛选条件下暂无仓区库存快照', width / 2, height / 2);
+    ctx.restore();
+    return;
+  }
+
+  const maxX = Math.max(...blocks.map((b) => b.gridX), 4);
+  const maxZ = Math.max(...blocks.map((b) => b.gridZ), 1);
+  const maxUnits = Math.max(...blocks.map((b) => b.units), 1);
+
+  const spacing = 1.45;
+  const centerX = (maxX * spacing) / 2;
+  const centerZ = (maxZ * spacing) / 2;
+  const scale = Math.min(width, height) * 0.115 * state.camera.zoom;
+  const cx = width * 0.5;
+  const cy = height * 0.64;
+
+  // Draw base platform grid
+  const pad = 0.9;
+  const floorPts = [
+    project3D(-centerX - pad, 0, -centerZ - pad, state.camera.yaw, state.camera.pitch, cx, cy, scale),
+    project3D(centerX + pad, 0, -centerZ - pad, state.camera.yaw, state.camera.pitch, cx, cy, scale),
+    project3D(centerX + pad, 0, centerZ + pad, state.camera.yaw, state.camera.pitch, cx, cy, scale),
+    project3D(-centerX - pad, 0, centerZ + pad, state.camera.yaw, state.camera.pitch, cx, cy, scale),
+  ];
+  drawPolygon(ctx, floorPts, 'rgba(15, 34, 62, 0.55)', 'rgba(56, 189, 248, 0.25)', 1);
+
+  // Subtle floor grid lines
+  ctx.strokeStyle = 'rgba(56, 189, 248, 0.12)';
+  ctx.lineWidth = 1;
+  for (let gx = 0; gx <= maxX; gx += 1) {
+    const xPos = gx * spacing - centerX;
+    const p1 = project3D(xPos, 0, -centerZ - pad * 0.7, state.camera.yaw, state.camera.pitch, cx, cy, scale);
+    const p2 = project3D(xPos, 0, centerZ + pad * 0.7, state.camera.yaw, state.camera.pitch, cx, cy, scale);
+    ctx.beginPath();
+    ctx.moveTo(p1.sx, p1.sy);
+    ctx.lineTo(p2.sx, p2.sy);
+    ctx.stroke();
+  }
+  for (let gz = 0; gz <= maxZ; gz += 1) {
+    const zPos = gz * spacing - centerZ;
+    const p1 = project3D(-centerX - pad * 0.7, 0, zPos, state.camera.yaw, state.camera.pitch, cx, cy, scale);
+    const p2 = project3D(centerX + pad * 0.7, 0, zPos, state.camera.yaw, state.camera.pitch, cx, cy, scale);
+    ctx.beginPath();
+    ctx.moveTo(p1.sx, p1.sy);
+    ctx.lineTo(p2.sx, p2.sy);
+    ctx.stroke();
+  }
+
+  // Selected SKU highlight check
+  const selectedSkuRow = state.selectedRowKey
+    ? state.summary.skuRows.find((r) => r.rowKey === state.selectedRowKey)
+    : null;
+
+  // Build projected pillars sorted back-to-front (painter's algorithm)
+  const drawList = blocks.map((blk) => {
+    const wx = blk.gridX * spacing - centerX;
+    const wz = blk.gridZ * spacing - centerZ;
+    const heightUnits = blk.units > 0 ? Math.max(0.24, (blk.units / maxUnits) * 3.2) : 0.08;
+    const centerProj = project3D(wx, heightUnits * 0.5, wz, state.camera.yaw, state.camera.pitch, cx, cy, scale);
+    return { blk, wx, wz, h: heightUnits, depth: centerProj.depth };
+  });
+
+  drawList.sort((a, b) => b.depth - a.depth);
+  const projectedHitTargets = [];
+  const half = 0.42;
+
+  for (const item of drawList) {
+    const { blk, wx, wz, h } = item;
+    const isSelected =
+      state.selectedBlockId === blk.blockId ||
+      (selectedSkuRow && selectedSkuRow.warehouseId === blk.warehouseId && (selectedSkuRow.ageCounts?.[blk.ageBucket] || 0) > 0);
+    const isHover = state.camera.hoverBlockId === blk.blockId;
+    const isDimmed =
+      (state.selectedBlockId && state.selectedBlockId !== blk.blockId) ||
+      (selectedSkuRow && !isSelected);
+
+    const baseCorners = [
+      project3D(wx - half, 0, wz - half, state.camera.yaw, state.camera.pitch, cx, cy, scale),
+      project3D(wx + half, 0, wz - half, state.camera.yaw, state.camera.pitch, cx, cy, scale),
+      project3D(wx + half, 0, wz + half, state.camera.yaw, state.camera.pitch, cx, cy, scale),
+      project3D(wx - half, 0, wz + half, state.camera.yaw, state.camera.pitch, cx, cy, scale),
+    ];
+    const topCorners = [
+      project3D(wx - half, h, wz - half, state.camera.yaw, state.camera.pitch, cx, cy, scale),
+      project3D(wx + half, h, wz - half, state.camera.yaw, state.camera.pitch, cx, cy, scale),
+      project3D(wx + half, h, wz + half, state.camera.yaw, state.camera.pitch, cx, cy, scale),
+      project3D(wx - half, h, wz + half, state.camera.yaw, state.camera.pitch, cx, cy, scale),
+    ];
+
+    const alpha = isDimmed ? 0.28 : blk.units === 0 ? 0.22 : 0.94;
+    ctx.globalAlpha = alpha;
+
+    // 4 vertical side faces sorted by avg depth
+    const sides = [
+      { pts: [baseCorners[0], baseCorners[1], topCorners[1], topCorners[0]], shade: 0.72 },
+      { pts: [baseCorners[1], baseCorners[2], topCorners[2], topCorners[1]], shade: 0.56 },
+      { pts: [baseCorners[2], baseCorners[3], topCorners[3], topCorners[2]], shade: 0.82 },
+      { pts: [baseCorners[3], baseCorners[0], topCorners[0], topCorners[3]], shade: 0.64 },
+    ];
+    sides.sort((s1, s2) => {
+      const d1 = (s1.pts[0].depth + s1.pts[1].depth) / 2;
+      const d2 = (s2.pts[0].depth + s2.pts[1].depth) / 2;
+      return d2 - d1;
+    });
+
+    const stroke = isSelected ? '#ffffff' : isHover ? '#e0f2fe' : 'rgba(5, 12, 24, 0.55)';
+    const strokeW = isSelected ? 2 : isHover ? 1.5 : 0.8;
+
+    for (const side of sides.slice(2)) {
+      drawPolygon(ctx, side.pts, shadeHexColor(blk.color, side.shade), stroke, strokeW);
+    }
+    // Top cap
+    drawPolygon(ctx, topCorners, shadeHexColor(blk.color, isSelected || isHover ? 1.18 : 1.0), stroke, strokeW);
+
+    // Value label above taller or selected pillars
+    if (blk.units > 0 && (isSelected || isHover || blk.isAged)) {
+      const labelPos = project3D(wx, h + 0.24, wz, state.camera.yaw, state.camera.pitch, cx, cy, scale);
+      ctx.globalAlpha = isDimmed ? 0.35 : 1;
+      ctx.fillStyle = isSelected ? '#ffffff' : '#e0f2fe';
+      ctx.font = '600 11px JetBrains Mono, Consolas, monospace';
+      ctx.textAlign = 'center';
+      ctx.fillText(String(blk.units), labelPos.sx, labelPos.sy);
+    }
+
+    ctx.globalAlpha = 1;
+
+    // Store screen bounding box for fast hit testing
+    const allPts = [...baseCorners, ...topCorners];
+    const minSx = Math.min(...allPts.map((p) => p.sx));
+    const maxSx = Math.max(...allPts.map((p) => p.sx));
+    const minSy = Math.min(...allPts.map((p) => p.sy));
+    const maxSy = Math.max(...allPts.map((p) => p.sy));
+    projectedHitTargets.push({ blk, minSx, maxSx, minSy, maxSy, depth: item.depth });
+  }
+
+  // Axis labels: Warehouse rows & Age bucket columns
+  ctx.font = '600 11px sans-serif';
+  ctx.fillStyle = '#94a3b8';
+  const seenWh = new Map();
+  for (const blk of blocks) {
+    if (!seenWh.has(blk.gridZ)) seenWh.set(blk.gridZ, blk.warehouseId);
+  }
+  for (const [gz, whId] of seenWh.entries()) {
+    const pos = project3D(-centerX - pad * 0.95, 0, gz * spacing - centerZ, state.camera.yaw, state.camera.pitch, cx, cy, scale);
+    ctx.textAlign = 'right';
+    ctx.fillText(whId, pos.sx, pos.sy + 4);
+  }
+  AGE_BUCKETS.forEach((b, gx) => {
+    const pos = project3D(gx * spacing - centerX, 0, centerZ + pad * 1.15, state.camera.yaw, state.camera.pitch, cx, cy, scale);
+    ctx.textAlign = 'center';
+    ctx.fillStyle = AGE_BUCKET_META[b].color;
+    ctx.fillText(AGE_BUCKET_META[b].shortLabel, pos.sx, pos.sy + 12);
+  });
+
+  state.camera.projectedBlocks = projectedHitTargets.reverse(); // Front-most first for hit test
+  ctx.restore();
+}
+
+function renderLegend() {
+  const el = document.getElementById('ageLegend');
+  el.innerHTML = AGE_BUCKETS.map((b) => {
+    const meta = AGE_BUCKET_META[b];
+    const selected = state.filters.ageBucket === b;
+    return `
+      <button type="button" class="wh-legend__item ${selected ? 'is-selected' : ''}" data-age-bucket="${escapeHtml(b)}">
+        <span class="wh-legend__swatch" style="background:${meta.color}"></span>
+        <span>${escapeHtml(meta.label)}</span>
+      </button>`;
+  }).join('');
+}
+
+// ---------- Render: 2D Precision Annotation Panel ----------
+
+function renderPrecisionSidebar() {
+  const panel = document.getElementById('precisionSidebar');
+  const s = state.summary;
+
+  if (state.selectedBlockId) {
+    const blk = s.zoneBlocks.find((b) => b.blockId === state.selectedBlockId);
+    if (blk) {
+      const share = s.kpis.endingUnits > 0 ? ((blk.units / s.kpis.endingUnits) * 100).toFixed(1) : '0.0';
+      panel.innerHTML = `
+        <h3 class="wh-precision-title">选中仓区精确标注</h3>
+        <div class="wh-bar-row__meta"><span>仓库</span><strong class="wh-bar-row__num">${escapeHtml(blk.warehouseName)}</strong></div>
+        <div class="wh-bar-row__meta"><span>库龄段</span><strong class="wh-bar-row__num" style="color:${blk.color}">${escapeHtml(blk.ageLabel)}</strong></div>
+        <div class="wh-bar-row__meta"><span>可售件数</span><strong class="wh-bar-row__num">${formatInt(blk.units)} 件 (${share}%)</strong></div>
+        <div class="wh-bar-row__meta"><span>涉及 SKU</span><strong class="wh-bar-row__num">${blk.skuCount} 个</strong></div>
+        <div class="wh-bar-row__meta"><span>长期库存费</span><strong class="wh-bar-row__num">${escapeHtml(formatByCurrencySummary(blk.longTermFee))}</strong></div>
+        <hr style="border:0;border-top:1px solid rgba(56,189,248,0.16);width:100%;margin:4px 0" />
+        <div class="wh-card__desc">该柱体主要 SKU：</div>
+        <div class="wh-precision-list">
+          ${
+            blk.topSkus.length > 0
+              ? blk.topSkus
+                  .map(
+                    (ts) => `
+                <div class="wh-bar-row__meta">
+                  <span>${escapeHtml(ts.sku)}</span>
+                  <span class="wh-bar-row__num">${formatInt(ts.qty)} 件</span>
+                </div>`
+                  )
+                  .join('')
+              : '<span class="wh-card__desc">该区段无库存</span>'
+          }
+        </div>`;
+      return;
+    }
+  }
+
+  const maxAgeUnits = Math.max(...s.ageDistribution.map((a) => a.units), 1);
+  panel.innerHTML = `
+    <h3 class="wh-precision-title">2D 库龄与费用精确分布</h3>
+    <div class="wh-precision-list">
+      ${s.ageDistribution
+        .map((a) => {
+          const widthPct = Math.round((a.units / maxAgeUnits) * 100);
+          const feeText = a.isAged ? formatByCurrencySummary(a.longTermFee) : '无长期费';
+          return `
+            <div class="wh-bar-row">
+              <div class="wh-bar-row__meta">
+                <span>${escapeHtml(a.label)}</span>
+                <span class="wh-bar-row__num">${formatInt(a.units)} 件 (${a.unitSharePct}%)</span>
+              </div>
+              <div class="wh-bar-track">
+                <div class="wh-bar-fill" style="width:${widthPct}%;background:${a.color}"></div>
+              </div>
+              <div class="wh-bar-row__meta" style="color:#8ea7c7;font-size:11px">
+                <span>长期库存费</span>
+                <span class="wh-bar-row__num">${escapeHtml(feeText)}</span>
+              </div>
+            </div>`;
+        })
+        .join('')}
+    </div>
+    <hr style="border:0;border-top:1px solid rgba(56,189,248,0.16);width:100%;margin:4px 0" />
+    <div class="wh-card__desc">分币种仓储费汇总</div>
+    <div class="wh-bar-row__meta"><span>常规仓储费</span><span class="wh-bar-row__num">${escapeHtml(formatByCurrencySummary(s.kpis.regularStorageFee))}</span></div>
+    <div class="wh-bar-row__meta"><span>长期库存费</span><span class="wh-bar-row__num">${escapeHtml(formatByCurrencySummary(s.kpis.longTermStorageFee))}</span></div>`;
+}
+
+// ---------- Render: Right Ranked LTSF List & Linked Dual-Axis SVG Chart ----------
+
+function renderRankingList() {
+  const rows = getFilteredSkuRows();
+  const listEl = document.getElementById('ltsfRankingList');
+  document.getElementById('rankingCountBadge').textContent = `${rows.length} 项`;
+
+  if (rows.length === 0) {
+    listEl.innerHTML = `<div class="wh-card__desc" style="padding:14px;text-align:center">当前筛选或聚焦范围内无商品记录。</div>`;
+    return;
+  }
+
+  listEl.innerHTML = rows
+    .slice(0, 20)
+    .map((r) => {
+      const selected = state.selectedRowKey === r.rowKey;
+      const momText = r.ltsfMomPct === null ? '上期 0' : `${r.ltsfMomPct > 0 ? '+' : ''}${r.ltsfMomPct}%`;
+      const nextEst =
+        r.nextPeriodLtsfEstimate.status === 'ok'
+          ? formatMoney(r.nextPeriodLtsfEstimate.amount, r.nextPeriodLtsfEstimate.currency)
+          : '待补';
+      const dosWarn = r.daysOfSupply.status === 'no_sales_30d' ? 'color:#fca5a5;font-weight:600' : '';
+      return `
+        <button type="button" class="wh-rank-item ${selected ? 'is-selected' : ''}" data-row-key="${escapeHtml(r.rowKey)}" role="listitem">
+          <div class="wh-rank-item__top">
+            <span class="wh-rank-item__sku">${escapeHtml(r.sku)} <span style="font-weight:400;color:#8ea7c7">· ${escapeHtml(r.warehouseId)}</span></span>
+            <span class="wh-rank-item__fee">${escapeHtml(formatMoney(r.longTermStorageFee, r.currency))}</span>
+          </div>
+          <div class="wh-rank-item__meta">
+            <span>${escapeHtml(r.title)}</span>
+          </div>
+          <div class="wh-rank-item__meta">
+            <span>环比 ${escapeHtml(momText)}</span>
+            <span>下期预估 ${escapeHtml(nextEst)}</span>
+            <span style="${dosWarn}">可售：${escapeHtml(r.daysOfSupply.display)}</span>
+            <span>181天+：${formatInt(r.agedUnits)} 件</span>
+          </div>
+        </button>`;
+    })
+    .join('');
+}
+
+function renderLinkedTrendChart() {
+  const container = document.getElementById('linkedTrendChart');
+  const scopeBadge = document.getElementById('linkedTrendScopeBadge');
+
+  let trend = state.summary.monthlyTrend || [];
+  let scopeLabel = '当前筛选全量';
+
+  if (state.selectedRowKey) {
+    const [rSid, rWhId, rSku] = state.selectedRowKey.split('|');
+    const focused = summarizeWarehouse(state.facts, {
+      month: state.filters.month,
+      sid: rSid,
+      warehouseId: rWhId,
+      sku: rSku,
+      ageBucket: state.filters.ageBucket,
+    });
+    trend = focused.monthlyTrend || [];
+    scopeLabel = `${rSku} · ${rWhId}`;
+  } else if (state.selectedBlockId) {
+    const [whId, bucket] = state.selectedBlockId.split('::');
+    const focused = summarizeWarehouse(state.facts, {
+      month: state.filters.month,
+      sid: state.filters.sid,
+      warehouseId: whId,
+      ageBucket: bucket,
+    });
+    trend = focused.monthlyTrend || [];
+    scopeLabel = `${whId} · ${AGE_BUCKET_META[bucket]?.label || bucket}`;
+  }
+
+  scopeBadge.textContent = scopeLabel;
+
+  if (trend.length === 0) {
+    container.innerHTML = '<div class="wh-card__desc" style="padding:18px;text-align:center">暂无月度趋势数据</div>';
+    return;
+  }
+
+  const W = 500;
+  const H = 225;
+  const padL = 48;
+  const padR = 46;
+  const padT = 26;
+  const padB = 34;
+  const plotW = W - padL - padR;
+  const plotH = H - padT - padB;
+
+  const maxFee = Math.max(...trend.map((t) => Number(t.totalStorageFee || 0)), 1);
+  const maxSales = Math.max(...trend.map((t) => Number(t.monthlySalesUnits || 0)), 1);
+  const stepX = plotW / Math.max(trend.length, 1);
+  const barW = Math.min(34, stepX * 0.48);
+
+  const linePts = [];
+  const barsSvg = trend
+    .map((t, idx) => {
+      const cx = padL + idx * stepX + stepX / 2;
+      const regH = (Number(t.regularStorageFee || 0) / maxFee) * plotH;
+      const ltsfH = (Number(t.longTermStorageFee || 0) / maxFee) * plotH;
+      const yReg = padT + plotH - regH;
+      const yLtsf = yReg - ltsfH;
+
+      const salesY = padT + plotH - (Number(t.monthlySalesUnits || 0) / maxSales) * plotH;
+      linePts.push({ x: cx, y: salesY, sales: t.monthlySalesUnits, month: t.month });
+
+      const isActiveMonth = t.month === state.summary.period.month;
+      return `
+        <g>
+          ${
+            isActiveMonth
+              ? `<rect x="${cx - barW * 0.72}" y="${padT}" width="${barW * 1.44}" height="${plotH}" rx="4" fill="rgba(56,189,248,0.1)" />`
+              : ''
+          }
+          <rect x="${cx - barW / 2}" y="${yReg}" width="${barW}" height="${Math.max(0, regH)}" fill="#38bdf8" rx="2">
+            <title>${escapeHtml(t.month)} 常规仓储费: ${escapeHtml(formatMoney(t.regularStorageFee, t.currency))}</title>
+          </rect>
+          <rect x="${cx - barW / 2}" y="${yLtsf}" width="${barW}" height="${Math.max(0, ltsfH)}" fill="#fb7185" rx="2">
+            <title>${escapeHtml(t.month)} 长期库存费: ${escapeHtml(formatMoney(t.longTermStorageFee, t.currency))}</title>
+          </rect>
+          <text x="${cx}" y="${H - 12}" text-anchor="middle" fill="${isActiveMonth ? '#e0f2fe' : '#8ea7c7'}" font-size="11" font-family="JetBrains Mono, monospace">
+            ${escapeHtml(t.month.slice(2))}${t.isInProgress ? '*' : ''}
+          </text>
+        </g>`;
+    })
+    .join('');
+
+  const polyline = linePts.map((p) => `${p.x.toFixed(1)},${p.y.toFixed(1)}`).join(' ');
+  const dotsSvg = linePts
+    .map(
+      (p) => `
+      <circle cx="${p.x.toFixed(1)}" cy="${p.y.toFixed(1)}" r="4" fill="#050c18" stroke="#22d3ee" stroke-width="2">
+        <title>${escapeHtml(p.month)} 月销量: ${formatInt(p.sales)} 件</title>
+      </circle>
+      <text x="${p.x.toFixed(1)}" y="${(p.y - 8).toFixed(1)}" text-anchor="middle" fill="#67e8f9" font-size="10" font-family="JetBrains Mono, monospace">${p.sales}</text>`
+    )
+    .join('');
+
+  const ccy = trend[0]?.currency || state.summary.primaryCurrency;
+  container.innerHTML = `
+    <svg class="wh-chart-svg" viewBox="0 0 ${W} ${H}" role="img" aria-label="月销量折线与仓储费结构柱图">
+      <line x1="${padL}" y1="${padT}" x2="${padL}" y2="${padT + plotH}" stroke="rgba(148,163,184,0.28)" />
+      <line x1="${padL}" y1="${padT + plotH}" x2="${W - padR}" y2="${padT + plotH}" stroke="rgba(148,163,184,0.28)" />
+      <text x="${padL - 6}" y="${padT + 6}" text-anchor="end" fill="#8ea7c7" font-size="10">${escapeHtml(ccy)} ${Math.round(maxFee)}</text>
+      <text x="${W - padR + 6}" y="${padT + 6}" text-anchor="start" fill="#22d3ee" font-size="10">${formatInt(maxSales)}件</text>
+      ${barsSvg}
+      <polyline fill="none" stroke="#22d3ee" stroke-width="2.2" points="${polyline}" />
+      ${dotsSvg}
+      <g transform="translate(${padL}, 12)" font-size="10" fill="#cbd5e1">
+        <rect x="0" y="-8" width="9" height="9" fill="#38bdf8" rx="2" /><text x="13" y="0">常规仓储费</text>
+        <rect x="80" y="-8" width="9" height="9" fill="#fb7185" rx="2" /><text x="93" y="0">长期库存费</text>
+        <line x1="162" y1="-4" x2="176" y2="-4" stroke="#22d3ee" stroke-width="2.2" /><text x="181" y="0">月销量(件)</text>
+      </g>
+    </svg>`;
+}
+
+// ---------- Render: Accessible Table View ----------
+
+function renderTableView() {
+  const tbody = document.getElementById('warehouseTableBody');
+  const rows = getFilteredSkuRows().slice();
+
+  rows.sort((a, b) => {
+    switch (state.tableSort) {
+      case 'next_ltsf_desc':
+        return (b.nextLtsfBaseAmount ?? -1) - (a.nextLtsfBaseAmount ?? -1);
+      case 'aged_desc':
+        return b.agedUnits - a.agedUnits;
+      case 'dos_desc':
+        return (b.daysOfSupply.days ?? 999999) - (a.daysOfSupply.days ?? 999999);
+      case 'sales_desc':
+        return b.monthlySalesUnits - a.monthlySalesUnits;
+      default:
+        return (b.ltsfBaseAmount ?? b.longTermStorageFee) - (a.ltsfBaseAmount ?? a.longTermStorageFee);
+    }
+  });
+
+  if (rows.length === 0) {
+    tbody.innerHTML = `<tr><td colspan="10" style="text-align:center;color:#8ea7c7;padding:20px">暂无符合筛选条件的数据</td></tr>`;
+    return;
+  }
+
+  tbody.innerHTML = rows
+    .map((r) => {
+      const link = safeUrl(r.url);
+      const skuHtml = link
+        ? `<a class="wh-ext-link" href="${escapeHtml(link)}" target="_blank" rel="noopener noreferrer">${escapeHtml(r.sku)}</a>`
+        : escapeHtml(r.sku);
+      const mom = r.ltsfMomPct === null ? '--' : `${r.ltsfMomPct > 0 ? '+' : ''}${r.ltsfMomPct}%`;
+      const nextStr =
+        r.nextPeriodLtsfEstimate.status === 'ok'
+          ? `${formatMoney(r.nextPeriodLtsfEstimate.amount, r.nextPeriodLtsfEstimate.currency)}`
+          : `待补 (${r.nextPeriodLtsfEstimate.missingFields.join(', ')})`;
+      return `
+        <tr>
+          <td>
+            <div>${escapeHtml(r.storeName)}</div>
+            <div style="font-size:11px;color:#8ea7c7">${escapeHtml(r.warehouseName)} · ${escapeHtml(r.site)}</div>
+          </td>
+          <td>
+            <div style="font-family:var(--wh-font-num);font-weight:600">${skuHtml}</div>
+            <div style="font-size:11px;color:#8ea7c7">${escapeHtml(r.asin || '--')} · ${escapeHtml(r.title)}</div>
+          </td>
+          <td class="num">${formatInt(r.availableUnits)}</td>
+          <td class="num">${formatInt(r.agedUnits)} (${r.agedRatioPct}%)</td>
+          <td class="num">${formatInt(r.monthlySalesUnits)} / ${formatInt(r.returnUnits)}</td>
+          <td class="num">${escapeHtml(r.daysOfSupply.display)}</td>
+          <td class="num">${escapeHtml(formatMoney(r.regularStorageFee, r.currency))}</td>
+          <td class="num">${escapeHtml(formatMoney(r.longTermStorageFee, r.currency))} <span style="color:#8ea7c7">(${escapeHtml(mom)})</span></td>
+          <td class="num">${escapeHtml(r.storageFeeRatio.display)}</td>
+          <td class="num">${escapeHtml(nextStr)}</td>
+        </tr>`;
+    })
+    .join('');
+}
+
+// ---------- Render: AI Analysis, Feedback Loop & Strategy Replay ----------
+
+function updateAiBudgetPreview() {
+  const activeStrategy = state.strategyRegistry.getActive();
+  const payload = buildWarehouseAiPayload(state.summary, { strategy: activeStrategy });
+  document.getElementById('aiStrategyBadge').textContent = `策略：${activeStrategy.versionId}`;
+  document.getElementById('aiBudgetTelemetry').textContent = `输入 ${payload.charCount} / ${payload.maxChars} 字符 · 样本 ${payload.sampleCount}/${payload.totalCount} · 覆盖 ${payload.coveragePct}% 长期费`;
+}
+
+function getOrCreateFeedbackRecord(rec) {
+  const key = `${state.summary.snapshotId}:${rec.id}`;
+  let existing = state.feedbackRecords.find((f) => `${f.snapshotId}:${f.recommendationId}` === key);
+  if (!existing) {
+    existing = createFeedbackRecord(rec, state.summary, {
+      strategyVersion: state.strategyRegistry.getActive().versionId,
+    });
+    state.feedbackRecords.push(existing);
+    saveJsonStorage(STORAGE_KEYS.feedback, state.feedbackRecords);
+  }
+  return existing;
+}
+
+function renderAiSection() {
+  updateAiBudgetPreview();
+  const listEl = document.getElementById('aiRecommendationsList');
+  const noticeEl = document.getElementById('aiStatusNotice');
+  const rawPre = document.getElementById('aiRawResponsePre');
+
+  if (!state.aiResult) {
+    listEl.innerHTML = '';
+    renderStrategyVersions();
+    return;
+  }
+
+  const res = state.aiResult;
+  const vs = res.verificationSummary;
+  if (res.status === 'ok') {
+    noticeEl.textContent = `模型 ${res.model} 已完成诊断：共 ${vs.totalItems} 条建议，已核验 ${vs.verifiedCount} 条，待核验 ${vs.pendingVerificationCount} 条（引用错误率 ${(vs.citationErrorRate * 100).toFixed(1)}%）。`;
+  } else {
+    noticeEl.textContent = `${res.error || '模型暂不可用'}（确定性基线已核验 ${vs.verifiedCount}/${vs.totalItems} 条）。`;
+  }
+
+  rawPre.textContent = JSON.stringify(
+    {
+      snapshotId: res.snapshotId,
+      model: res.model,
+      status: res.status,
+      payloadMeta: res.payloadMeta,
+      rawText: res.rawText || '(无原始模型文本，当前为确定性基线输出)',
+    },
+    null,
+    2
+  );
+
+  listEl.innerHTML = res.recommendations
+    .map((rec) => {
+      const fb = getOrCreateFeedbackRecord(rec);
+      const isPending = rec.verificationStatus !== 'verified';
+      const scopeStr = [rec.scope?.sid, rec.scope?.warehouseId, rec.scope?.sku].filter(Boolean).join(' · ') || '范围未指定';
+
+      const citationsHtml = (rec.resolvedCitations || [])
+        .map(
+          (c) =>
+            `<span class="wh-citation-chip" title="${escapeHtml(c.label)}">${escapeHtml(c.metricId)} = ${escapeHtml(c.display ?? c.snapshotValue ?? '待补')}</span>`
+        )
+        .join('');
+
+      const issuesHtml =
+        rec.verificationIssues.length > 0
+          ? `<ul class="wh-rec-issues">${rec.verificationIssues.map((iss) => `<li>${escapeHtml(iss)}</li>`).join('')}</ul>`
+          : '';
+
+      const confoundersHtml = CONFOUNDER_OPTIONS.map((c) => {
+        const checked = (fb.confounders || []).includes(c.code) ? 'checked' : '';
+        return `<label><input type="checkbox" data-fb-confounder="${escapeHtml(fb.recordId)}" value="${escapeHtml(c.code)}" ${checked} /> ${escapeHtml(c.label)}</label>`;
+      }).join('');
+
+      const outcomeHtml = fb.outcome
+        ? `<div class="wh-outcome-banner ${fb.outcome.status === 'adverse_stockout' || fb.outcome.status === 'missed' ? 'wh-outcome-banner--warn' : ''}">
+             <strong>复盘结论：${escapeHtml(fb.outcome.label)}</strong> — ${escapeHtml(fb.outcome.note)}
+           </div>`
+        : '';
+
+      return `
+        <article class="wh-rec-card ${isPending ? 'wh-rec-card--pending' : ''}">
+          <div class="wh-rec-card__head">
+            <span class="wh-rec-card__scope">${escapeHtml(rec.id)} · ${escapeHtml(scopeStr)}</span>
+            <span class="wh-badge ${isPending ? 'wh-badge--pending' : 'wh-badge--verified'}">${escapeHtml(rec.verificationLabel)}</span>
+          </div>
+          <p class="wh-rec-card__text"><span class="wh-rec-card__label">判断：</span>${escapeHtml(rec.judgment)}</p>
+          <div class="wh-citation-row">${citationsHtml || '<span class="wh-card__desc">无有效指标引用</span>'}</div>
+          <p class="wh-rec-card__text"><span class="wh-rec-card__label">建议动作：</span>${escapeHtml(rec.action)}</p>
+          <p class="wh-rec-card__text"><span class="wh-rec-card__label">预期效果：</span>${escapeHtml(rec.expectedEffect?.summary || '未填写')} · <span class="wh-rec-card__label">复盘日：</span>${escapeHtml(rec.reviewDate || '--')}</p>
+          <p class="wh-rec-card__text" style="color:#8ea7c7"><span class="wh-rec-card__label">不确定性：</span>${escapeHtml(rec.uncertainty)}</p>
+          ${issuesHtml}
+
+          <div class="wh-feedback-box">
+            <div class="wh-feedback-row">
+              <input class="wh-input" type="text" placeholder="负责人" value="${escapeHtml(fb.owner)}" data-fb-owner="${escapeHtml(fb.recordId)}" />
+              <input class="wh-input" type="text" placeholder="采纳/拒绝理由" value="${escapeHtml(fb.decisionReason)}" data-fb-reason="${escapeHtml(fb.recordId)}" />
+            </div>
+            <div class="wh-confounders">${confoundersHtml}</div>
+            <div class="wh-feedback-row">
+              <button type="button" class="wh-btn wh-btn--sm" data-fb-action="executed" data-fb-id="${escapeHtml(fb.recordId)}">
+                ${fb.decision === 'executed' ? '✓ 已执行' : '标记已执行'}
+              </button>
+              <button type="button" class="wh-btn wh-btn--sm wh-btn--ghost" data-fb-action="rejected" data-fb-id="${escapeHtml(fb.recordId)}">
+                ${fb.decision === 'rejected' ? '✗ 已拒绝' : '拒绝建议'}
+              </button>
+              <button type="button" class="wh-btn wh-btn--sm wh-btn--ghost" data-fb-review="${escapeHtml(fb.recordId)}">
+                按账期复盘
+              </button>
+            </div>
+            ${outcomeHtml}
+          </div>
+        </article>`;
+    })
+    .join('');
+
+  renderStrategyVersions();
+}
+
+function renderStrategyVersions() {
+  const container = document.getElementById('strategyVersionList');
+  const versions = state.strategyRegistry.list();
+  container.innerHTML = versions
+    .map(
+      (v) => `
+      <div class="wh-version-pill ${v.status === 'active' ? 'is-active' : ''}">
+        <strong>${escapeHtml(v.versionId)}</strong>
+        <span>${v.status === 'active' ? '当前启用' : '历史版本'}</span>
+        <span style="color:#8ea7c7">${escapeHtml(v.confirmedBy || '--')}</span>
+        ${
+          v.status !== 'active'
+            ? `<button type="button" class="wh-btn wh-btn--sm wh-btn--ghost" data-rollback-version="${escapeHtml(v.versionId)}">回退至此版本</button>`
+            : ''
+        }
+      </div>`
+    )
+    .join('');
+}
+
+function renderReplayPanel() {
+  const panel = document.getElementById('replayResultPanel');
+  if (!state.pendingProposal || !state.pendingReplay) {
+    panel.hidden = true;
+    return;
+  }
+  const p = state.pendingProposal;
+  const r = state.pendingReplay;
+  panel.hidden = false;
+  panel.innerHTML = `
+    <div class="wh-bar-row__meta">
+      <strong>候选版本：${escapeHtml(p.versionId)}（基于 ${escapeHtml(p.parentVersionId)}）</strong>
+      <span class="wh-badge ${r.passed ? 'wh-badge--verified' : 'wh-badge--danger'}">${r.passed ? '回放通过（待负责人确认）' : '回放未通过'}</span>
+    </div>
+    <p class="wh-card__desc" style="margin:0">${escapeHtml(p.changeNote)} · 留出历史月份：${escapeHtml(r.holdoutMonths.join(', ') || '无')}</p>
+    <div class="wh-table-wrap">
+      <table class="wh-table">
+        <thead>
+          <tr>
+            <th>评估指标</th>
+            <th class="num">当前版本 (${escapeHtml(r.current.versionId)})</th>
+            <th class="num">候选版本 (${escapeHtml(r.candidate.versionId)})</th>
+            <th class="num">差异</th>
+          </tr>
+        </thead>
+        <tbody>
+          <tr>
+            <td>数字引用错误率（越低越好）</td>
+            <td class="num">${(r.current.citationErrorRate * 100).toFixed(2)}%</td>
+            <td class="num">${(r.candidate.citationErrorRate * 100).toFixed(2)}%</td>
+            <td class="num">${(r.delta.citationErrorRate * 100).toFixed(2)}%</td>
+          </tr>
+          <tr>
+            <td>费用预测误差（越低越好）</td>
+            <td class="num">${(r.current.predictionError * 100).toFixed(2)}%</td>
+            <td class="num">${(r.candidate.predictionError * 100).toFixed(2)}%</td>
+            <td class="num">${(r.delta.predictionError * 100).toFixed(2)}%</td>
+          </tr>
+          <tr>
+            <td>可执行建议比例（越高越好）</td>
+            <td class="num">${(r.current.actionableRate * 100).toFixed(1)}%</td>
+            <td class="num">${(r.candidate.actionableRate * 100).toFixed(1)}%</td>
+            <td class="num">${(r.delta.actionableRate * 100).toFixed(1)}%</td>
+          </tr>
+        </tbody>
+      </table>
+    </div>
+    <div class="wh-feedback-row">
+      <input id="strategyOwnerInput" class="wh-input" type="text" placeholder="输入确认负责人姓名（必填）" />
+      <button type="button" class="wh-btn wh-btn--sm wh-btn--accent" id="btnConfirmActivateStrategy" ${r.passed ? '' : 'disabled'}>确认启用新版本</button>
+    </div>`;
+}
+
+// ---------- Animation Loop & 3D Interactions ----------
+
+function startOrbitLoop() {
+  if (state.camera.rafId) cancelAnimationFrame(state.camera.rafId);
+  const tick = () => {
+    if (!state.animationPaused && !state.reduceMotion && !state.camera.dragging && !state.tableView) {
+      state.camera.yaw += 0.0022;
+      render3DCanvas();
+    }
+    state.camera.rafId = requestAnimationFrame(tick);
+  };
+  state.camera.rafId = requestAnimationFrame(tick);
+}
+
+function hitTestBlock(canvas, clientX, clientY) {
+  const rect = canvas.getBoundingClientRect();
+  const x = clientX - rect.left;
+  const y = clientY - rect.top;
+  for (const item of state.camera.projectedBlocks) {
+    if (x >= item.minSx && x <= item.maxSx && y >= item.minSy && y <= item.maxSy) {
+      return { blk: item.blk, localX: x, localY: y };
+    }
+  }
+  return null;
+}
+
+function renderAll() {
+  recomputeSummary();
+  populateFilterOptions();
+  renderTopStatus();
+  renderKpis();
+  renderLegend();
+  render3DCanvas();
+  renderPrecisionSidebar();
+  renderRankingList();
+  renderLinkedTrendChart();
+  renderTableView();
+  renderAiSection();
+}
+
+function toggleFullscreen() {
+  if (!document.fullscreenElement) {
+    document.documentElement.requestFullscreen?.().catch(() => {});
+  } else {
+    document.exitFullscreen?.().catch(() => {});
+  }
+}
+
+// ---------- Event Binding ----------
+
+function bindEvents() {
+  // Filters
+  document.getElementById('filterMonth').addEventListener('change', (e) => {
+    state.filters.month = e.target.value;
+    state.selectedBlockId = null;
+    state.selectedRowKey = null;
+    renderAll();
+  });
+  document.getElementById('filterStore').addEventListener('change', (e) => {
+    state.filters.sid = e.target.value;
+    state.selectedBlockId = null;
+    state.selectedRowKey = null;
+    renderAll();
+  });
+  document.getElementById('filterWarehouse').addEventListener('change', (e) => {
+    state.filters.warehouseId = e.target.value;
+    state.selectedBlockId = null;
+    state.selectedRowKey = null;
+    renderAll();
+  });
+  document.getElementById('filterAgeBucket').addEventListener('change', (e) => {
+    state.filters.ageBucket = e.target.value;
+    renderAll();
+  });
+  document.getElementById('filterSku').addEventListener('input', (e) => {
+    state.filters.skuQuery = e.target.value;
+    renderAll();
+  });
+  document.getElementById('btnResetFilters').addEventListener('click', () => {
+    state.filters = { month: null, sid: 'ALL', warehouseId: 'ALL', ageBucket: 'ALL', skuQuery: '' };
+    state.selectedBlockId = null;
+    state.selectedRowKey = null;
+    renderAll();
+  });
+  document.getElementById('btnClearSelection').addEventListener('click', () => {
+    state.selectedBlockId = null;
+    state.selectedRowKey = null;
+    renderAll();
+  });
+
+  // View & Accessibility Controls
+  const btnPause = document.getElementById('btnPauseAnim');
+  btnPause.addEventListener('click', () => {
+    state.animationPaused = !state.animationPaused;
+    btnPause.setAttribute('aria-pressed', String(state.animationPaused));
+    btnPause.textContent = state.animationPaused ? '恢复动画' : '暂停动画';
+  });
+
+  const btnReduce = document.getElementById('btnReduceMotion');
+  btnReduce.setAttribute('aria-pressed', String(state.reduceMotion));
+  if (state.reduceMotion) document.body.classList.add('reduce-motion');
+  btnReduce.addEventListener('click', () => {
+    state.reduceMotion = !state.reduceMotion;
+    btnReduce.setAttribute('aria-pressed', String(state.reduceMotion));
+    document.body.classList.toggle('reduce-motion', state.reduceMotion);
+  });
+
+  const btnTable = document.getElementById('btnToggleTableView');
+  btnTable.addEventListener('click', () => {
+    state.tableView = !state.tableView;
+    btnTable.setAttribute('aria-pressed', String(state.tableView));
+    btnTable.textContent = state.tableView ? '返回大屏视图' : '表格视图';
+    document.getElementById('dashboardView').hidden = state.tableView;
+    document.getElementById('tableView').hidden = !state.tableView;
+    if (!state.tableView) render3DCanvas();
+  });
+
+  document.getElementById('tableSortSelect').addEventListener('change', (e) => {
+    state.tableSort = e.target.value;
+    renderTableView();
+  });
+
+  document.getElementById('btnFullscreen').addEventListener('click', toggleFullscreen);
+  document.getElementById('btnFullscreenNav')?.addEventListener('click', toggleFullscreen);
+  document.addEventListener('fullscreenchange', () => {
+    const isFs = Boolean(document.fullscreenElement);
+    const btn = document.getElementById('btnFullscreen');
+    btn.setAttribute('aria-pressed', String(isFs));
+    btn.textContent = isFs ? '退出全屏 (Esc)' : '全屏大屏';
+    render3DCanvas();
+  });
+
+  // 3D Canvas Controls
+  document.getElementById('btnRotateLeft').addEventListener('click', () => {
+    state.camera.yaw -= 0.25;
+    render3DCanvas();
+  });
+  document.getElementById('btnRotateRight').addEventListener('click', () => {
+    state.camera.yaw += 0.25;
+    render3DCanvas();
+  });
+  document.getElementById('btnResetCamera').addEventListener('click', () => {
+    state.camera.yaw = -0.58;
+    state.camera.pitch = 0.46;
+    state.camera.zoom = 1.0;
+    render3DCanvas();
+  });
+
+  const canvas = document.getElementById('warehouse3dCanvas');
+  const tooltip = document.getElementById('canvasTooltip');
+  let dragDistance = 0;
+
+  canvas.addEventListener('pointerdown', (e) => {
+    state.camera.dragging = true;
+    state.camera.lastX = e.clientX;
+    state.camera.lastY = e.clientY;
+    dragDistance = 0;
+    canvas.setPointerCapture?.(e.pointerId);
+  });
+
+  canvas.addEventListener('pointermove', (e) => {
+    if (state.camera.dragging) {
+      const dx = e.clientX - state.camera.lastX;
+      const dy = e.clientY - state.camera.lastY;
+      dragDistance += Math.hypot(dx, dy);
+      state.camera.yaw += dx * 0.008;
+      state.camera.pitch = Math.max(0.18, Math.min(1.1, state.camera.pitch + dy * 0.006));
+      state.camera.lastX = e.clientX;
+      state.camera.lastY = e.clientY;
+      tooltip.hidden = true;
+      render3DCanvas();
+      return;
+    }
+
+    const hit = hitTestBlock(canvas, e.clientX, e.clientY);
+    const nextHover = hit ? hit.blk.blockId : null;
+    if (nextHover !== state.camera.hoverBlockId) {
+      state.camera.hoverBlockId = nextHover;
+      render3DCanvas();
+    }
+    if (hit) {
+      tooltip.hidden = false;
+      tooltip.style.left = `${Math.min(canvas.clientWidth - 220, Math.max(8, hit.localX + 12))}px`;
+      tooltip.style.top = `${Math.max(8, hit.localY - 16)}px`;
+      tooltip.innerHTML = `
+        <strong>${escapeHtml(hit.blk.warehouseName)}</strong><br/>
+        库龄：${escapeHtml(hit.blk.ageLabel)} · 可售 ${formatInt(hit.blk.units)} 件<br/>
+        长期库存费：${escapeHtml(formatByCurrencySummary(hit.blk.longTermFee))}`;
+    } else {
+      tooltip.hidden = true;
+    }
+  });
+
+  canvas.addEventListener('pointerup', (e) => {
+    state.camera.dragging = false;
+    if (dragDistance < 6) {
+      const hit = hitTestBlock(canvas, e.clientX, e.clientY);
+      if (hit) {
+        state.selectedRowKey = null;
+        state.selectedBlockId = state.selectedBlockId === hit.blk.blockId ? null : hit.blk.blockId;
+        document.getElementById('canvasA11yStatus').textContent = `已选中 ${hit.blk.warehouseName} ${hit.blk.ageLabel}，可售 ${hit.blk.units} 件`;
+        renderAll();
+      }
+    }
+  });
+
+  canvas.addEventListener('pointerleave', () => {
+    state.camera.dragging = false;
+    state.camera.hoverBlockId = null;
+    tooltip.hidden = true;
+    render3DCanvas();
+  });
+
+  canvas.addEventListener(
+    'wheel',
+    (e) => {
+      e.preventDefault();
+      const factor = e.deltaY > 0 ? 0.92 : 1.08;
+      state.camera.zoom = Math.max(0.68, Math.min(1.55, state.camera.zoom * factor));
+      render3DCanvas();
+    },
+    { passive: false }
+  );
+
+  // Legend click -> filter age bucket
+  document.getElementById('ageLegend').addEventListener('click', (e) => {
+    const btn = e.target.closest('[data-age-bucket]');
+    if (!btn) return;
+    const b = btn.getAttribute('data-age-bucket');
+    state.filters.ageBucket = state.filters.ageBucket === b ? 'ALL' : b;
+    renderAll();
+  });
+
+  // Ranking item click -> highlight 3D + update trend
+  document.getElementById('ltsfRankingList').addEventListener('click', (e) => {
+    const item = e.target.closest('[data-row-key]');
+    if (!item) return;
+    const key = item.getAttribute('data-row-key');
+    state.selectedBlockId = null;
+    state.selectedRowKey = state.selectedRowKey === key ? null : key;
+    renderAll();
+  });
+
+  // AI Run Button
+  document.getElementById('btnRunAiAnalysis').addEventListener('click', async () => {
+    const btn = document.getElementById('btnRunAiAnalysis');
+    btn.disabled = true;
+    btn.textContent = '分析与核验中…';
+    try {
+      const activeStrategy = state.strategyRegistry.getActive();
+      const result = await requestWarehouseAiAnalysis(state.summary, {
+        strategy: activeStrategy,
+      });
+      saveJsonStorage('wh.analysis.' + result.snapshotId, result);
+      if (result.snapshotId === state.summary.snapshotId) state.aiResult = result;
+      renderAiSection();
+    } finally {
+      btn.disabled = false;
+      btn.textContent = '运行 AI 仓库诊断';
+    }
+  });
+
+  // Feedback Loop Actions inside AI list
+  document.getElementById('aiRecommendationsList').addEventListener('click', (e) => {
+    const actionBtn = e.target.closest('[data-fb-action]');
+    if (actionBtn) {
+      const id = actionBtn.getAttribute('data-fb-id');
+      const decision = actionBtn.getAttribute('data-fb-action');
+      const idx = state.feedbackRecords.findIndex((f) => f.recordId === id);
+      if (idx >= 0) {
+        const owner = document.querySelector(`[data-fb-owner="${CSS.escape(id)}"]`)?.value || '';
+        const reason = document.querySelector(`[data-fb-reason="${CSS.escape(id)}"]`)?.value || '';
+        const confounders = Array.from(document.querySelectorAll(`[data-fb-confounder="${CSS.escape(id)}"]:checked`)).map(
+          (el) => el.value
+        );
+        state.feedbackRecords[idx] = recordFeedbackDecision(state.feedbackRecords[idx], {
+          owner,
+          decision,
+          decisionReason: reason,
+          executedAt: decision === 'executed' ? state.summary.period.cutoffDate : null,
+          confounders,
+        });
+        saveJsonStorage(STORAGE_KEYS.feedback, state.feedbackRecords);
+        renderAiSection();
+      }
+      return;
+    }
+
+    const reviewBtn = e.target.closest('[data-fb-review]');
+    if (reviewBtn) {
+      const id = reviewBtn.getAttribute('data-fb-review');
+      const idx = state.feedbackRecords.findIndex((f) => f.recordId === id);
+      if (idx >= 0) {
+        const rec = state.feedbackRecords[idx];
+        const nextMonth = state.summary.period.nextMonth;
+        const nextSummary = summarizeWarehouse(state.facts, {
+          month: nextMonth,
+          sid: rec.scope?.sid || state.filters.sid,
+          sku: rec.scope?.sku,
+          warehouseId: rec.scope?.warehouseId || state.filters.warehouseId,
+        });
+        const days = nextSummary.dailyInventoryTrend.filter(day => day.date.slice(0, 7) === nextMonth);
+        const outcome = evaluateRecommendationOutcome(rec, nextSummary, {
+          evaluatedAt: state.facts.dataAsOf,
+          sampleDays: days.length,
+          stockoutDays: days.filter(day => day.totalUnits === 0).length,
+        });
+        state.feedbackRecords[idx] = { ...rec, outcome };
+        saveJsonStorage(STORAGE_KEYS.feedback, state.feedbackRecords);
+        renderAiSection();
+      }
+    }
+  });
+
+  // Strategy Improvement & Holdout Replay
+  document.getElementById('btnProposeReplay').addEventListener('click', async (event) => {
+    const active = state.strategyRegistry.getActive();
+    const proposal = proposeStrategyImprovement(state.feedbackRecords, active);
+    const cases = state.feedbackRecords.filter(r => r.outcome?.actual != null).slice(-20)
+      .map(r => ({status:r.outcome.status, error:r.outcome.predictionError, verification:r.verificationStatus}));
+    if (!cases.length) {
+      document.getElementById('aiStatusNotice').textContent = '尚无已到期且有实际结果的案例。请先完成一次建议复盘。';
+      return;
+    }
+    const trigger = event.currentTarget;
+    trigger.disabled = true;
+    try {
+      const weights = active.rankingWeights;
+      const input = '你是仓库策略复核员。根据复盘案例选择一个排序权重，建议调整幅度 -0.1 到 0.1。只输出 JSON {key,delta,reason}。'
+        + JSON.stringify({weights, cases});
+      const response = await fetch('/api/llm/responses', {method:'POST', headers:{'Content-Type':'application/json'}, body:JSON.stringify({input})});
+      if (!response.ok) throw Error();
+      const suggestion = JSON.parse((await response.json()).text.replace(/^```(?:json)?\s*|\s*```$/g, ''));
+      if (!Object.hasOwn(weights, suggestion.key) || !Number.isFinite(suggestion.delta) ||
+          Math.abs(suggestion.delta) > 0.1 || typeof suggestion.reason !== 'string') throw Error();
+      const value = Math.max(0, weights[suggestion.key] + suggestion.delta);
+      proposal.rankingWeights = {...weights, [suggestion.key]:value};
+      proposal.promptStyle = active.promptStyle;
+      proposal.changeType = 'ranking_weights';
+      proposal.changeNote = '模型复盘建议 · ' + suggestion.reason.slice(0, 300);
+    } catch {
+      proposal.changeNote = '规则基线（模型建议不可用） · ' + proposal.changeNote;
+    } finally {
+      trigger.disabled = false;
+    }
+    const months = (state.summary.availableMonths || []).filter(month => month < state.facts.dataAsOf.slice(0, 7));
+    const holdoutPairs = [];
+    for (let i = 0; i < months.length - 1; i += 1) {
+      holdoutPairs.push({
+        baselineSummary: summarizeWarehouse(state.facts, { month: months[i], sid: state.filters.sid }),
+        nextMonthSummary: summarizeWarehouse(state.facts, { month: months[i + 1], sid: state.filters.sid }),
+      });
+    }
+    state.pendingProposal = proposal;
+    state.pendingReplay = replayStrategyOnHoldout({
+      holdoutPairs,
+      currentStrategy: active,
+      candidateStrategy: proposal,
+    });
+    renderReplayPanel();
+  });
+
+  document.getElementById('replayResultPanel').addEventListener('click', (e) => {
+    if (e.target.id !== 'btnConfirmActivateStrategy') return;
+    const owner = document.getElementById('strategyOwnerInput')?.value?.trim();
+    if (!owner) {
+      document.getElementById('strategyOwnerInput')?.focus();
+      return;
+    }
+    try {
+      state.strategyRegistry.activateCandidate(state.pendingProposal, state.pendingReplay, {
+        confirmedBy: owner,
+      });
+      saveJsonStorage(STORAGE_KEYS.strategies, state.strategyRegistry.list());
+      state.pendingProposal = null;
+      state.pendingReplay = null;
+      renderReplayPanel();
+      renderAiSection();
+    } catch (err) {
+      document.getElementById('aiStatusNotice').textContent = err.message;
+    }
+  });
+
+  document.getElementById('strategyVersionList').addEventListener('click', (e) => {
+    const btn = e.target.closest('[data-rollback-version]');
+    if (!btn) return;
+    const versionId = btn.getAttribute('data-rollback-version');
+    state.strategyRegistry.rollbackTo(versionId, {
+      confirmedBy: '仓库负责人',
+      reason: '界面手动回退策略版本',
+    });
+    saveJsonStorage(STORAGE_KEYS.strategies, state.strategyRegistry.list());
+    renderAiSection();
+  });
+
+  // Keyboard shortcuts
+  document.addEventListener('keydown', (e) => {
+    const tag = document.activeElement?.tagName;
+    const isTyping = tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT';
+
+    if (e.key === 'Escape') {
+      if (document.fullscreenElement) {
+        document.exitFullscreen?.().catch(() => {});
+      } else if (state.selectedBlockId || state.selectedRowKey) {
+        state.selectedBlockId = null;
+        state.selectedRowKey = null;
+        renderAll();
+      }
+      return;
+    }
+
+    if (isTyping) return;
+
+    if (e.key === '/') {
+      e.preventDefault();
+      document.getElementById('filterSku')?.focus();
+    } else if (e.key === 'ArrowLeft') {
+      state.camera.yaw -= 0.18;
+      render3DCanvas();
+    } else if (e.key === 'ArrowRight') {
+      state.camera.yaw += 0.18;
+      render3DCanvas();
+    } else if (e.key === ' ' && document.activeElement?.tagName !== 'BUTTON') {
+      e.preventDefault();
+      btnPause.click();
+    } else if (e.key.toLowerCase() === 't') {
+      btnTable.click();
+    }
+  });
+
+  // Resize observer
+  window.addEventListener('resize', () => {
+    if (!state.tableView) render3DCanvas();
+  });
+
+  // Optional external workspace sync event from global-navigation.js
+  window.addEventListener('workspace:updated', (e) => {
+    if (e.detail?.warehouse) {
+      state.facts = e.detail.warehouse;
+      renderAll();
+    }
+  });
+}
+
+// ---------- Bootstrap ----------
+
+async function init() {
+  readUrlFilters();
+  if (new URLSearchParams(location.search).get("view") === "long-term-fees") return showFeeReview();
+  const savedVersions = loadJsonStorage(STORAGE_KEYS.strategies, DEFAULT_STRATEGY_VERSIONS);
+  state.strategyRegistry = createStrategyRegistry(
+    Array.isArray(savedVersions) && savedVersions.length > 0 ? savedVersions : DEFAULT_STRATEGY_VERSIONS
+  );
+  state.feedbackRecords = loadJsonStorage(STORAGE_KEYS.feedback, []);
+
+  const rawWorkspace = await loadWorkspaceData();
+  state.facts = rawWorkspace.warehouse;
+  if (!state.facts) {
+    const main = document.querySelector('.wh-shell');
+    const title = document.createElement('h1');
+    title.textContent = '仓库经营分析';
+    const status = document.createElement('p');
+    status.textContent = '共享仓储数据待补。请在全局接入中确认库存快照及仓储费用账单的可用范围。';
+    main.replaceChildren(title, status);
+    return;
+  }
+
+  bindEvents();
+  renderAll();
+  startOrbitLoop();
+}
+
+init();
+
+async function showFeeReview() {
+  document.title='长期库存费 · ASIN 处理分析';
+  const main=document.querySelector('.wh-shell');
+  const back=new URL(location.href);
+  back.searchParams.delete('view');
+  main.innerHTML='<main class="wh-card fee-review"><a href="'+escapeHtml(back.href)+'">← 仓库经营分析</a><h1>长期库存费</h1><p role="status">正在读取仓储账单与财务明细…</p></main>';
+  const page=main.firstElementChild, status=page.querySelector('p');
+  try {
+    const response=await fetch('/api/workspace');
+    if (!response.ok) throw Error();
+    const ws=await response.json();
+    if (!ws.warehouse) {status.textContent='共享仓储账单待补';return;}
+    const facts=ws.warehouse, summary=summarizeWarehouse(facts,state.filters);
+    const {summarize}=await import('./finance-ledger.mjs');
+    const rows=buildFeeReview(facts,summary,ws.finance,summarize);
+    const end=facts.dataAsOf, start=addDays(end,-6);
+    status.textContent=(facts.sourceMode==='demo'?'演示数据':'工作区数据')+' · '+summary.period.month+' 账单 · 销量窗口 '+start+' 至 '+end+' · 所选店铺全部仓库、全部库龄';
+    if (!rows.length) {status.append(' · 当前没有正额长期库存费账单');return;}
+    const table=document.createElement('div');
+    table.className='wh-table-scroll';
+    table.innerHTML='<table class="wh-table"><thead><tr>'+['店铺 / ASIN','SKU · 实收费用','原币','长期库存费','同币种贡献','当月 ASIN 利润','最新可售 / 快照日','近7天销量','预计售罄','方案'].map(x=>'<th>'+x+'</th>').join('')+'</tr></thead><tbody></tbody></table>';
+    page.append(table);
+    const detail=document.createElement('section');
+    page.append(detail);
+    for (const row of rows) {
+      const tr=table.querySelector('tbody').insertRow();
+      const amount=v=>v==null?'待补':formatMoney(v,row.currency);
+      const values=[row.store+' / '+(row.asin||'ASIN 待补'),row.skus.map(([sku,v])=>sku+' '+amount(v)).join(' · '),row.currency,amount(row.fee),
+        (row.share*100).toFixed(1)+'%',amount(row.profit)+(row.provisional?'（暂估）':''),(row.stock??'待补')+' / '+(row.snapshotDates.join('、')||'待补'),row.sold??'覆盖待补',
+        row.days!=null?row.days+' 天':row.sold===0?'近7天无销量':'待补'];
+      for (const value of values) tr.insertCell().textContent=value;
+      const button=document.createElement('button');
+      button.className='wh-btn wh-btn--ghost';button.textContent='比较方案';
+      button.onclick=()=>renderDisposition(detail,row,summary.period.month);
+      tr.insertCell().append(button);
+    }
+    renderDisposition(detail,rows[0],summary.period.month);
+  } catch {
+    status.textContent='仓库或财务数据读取失败，请刷新重试。';
+  }
+}
+
+function renderDisposition(el,row,month) {
+  const fields={holdDays:'当前方案预计售罄天数',net:'当前售价每件净回款',outletNet:'Outlet 每件净回款',outletDays:'Outlet 预计售罄天数',monthly:'现有库存未来每月仓储费',disposal:'弃置每件报价'};
+  el.innerHTML='<h2></h2><p class="basis"></p><p class="triage"></p><p>按同一币种比较从今天起的净回收。每件净回款扣除未来销售费用；默认每件净回款按账本扣除物流、平台、广告、退货及其他费用估算，默认月仓储费取当期账单。库存按匀速售罄，仓储费随剩余件数等比例下降。请填写实际报价或情景假设。</p><form class="wh-filter-bar"></form><p class="comparison" aria-live="polite"></p><button type="button" class="wh-btn wh-btn--accent">用 Amazon 公开文件分析</button><div class="analysis" role="status"></div>';
+  el.querySelector('h2').textContent=(row.asin||row.skus[0][0])+' · 处理方案（'+row.currency+'）';
+  el.querySelector('.basis').textContent='当月利润 '+formatMoney(row.profit,row.currency)+(row.provisional?' · 暂估，待补 '+row.missing.join('、'):' · 财务账本')+'。历史采购成本及已收仓储费不重复扣减。';
+  el.querySelector('.triage').textContent=row.stock===0 ? '当前可售库存为零，核对费用所属账期。' :
+    row.sold===0 ? '近七天未售出。优先核对 Outlet 资格与弃置报价；若预计恢复销售，可填写恢复后的售罄天数比较。' :
+    row.profit<0 ? '当月账本显示亏损。比较未来回款和持有成本，确认降价能否改善净回收。' :
+    '核对当前售价的预计净回收，再比较促销和弃置。';
+  const form=el.querySelector('form');
+  form.onsubmit=e=>e.preventDefault();
+  for (const [name,label] of Object.entries(fields)) {
+    const wrap=document.createElement('label');
+    wrap.className='wh-field';wrap.textContent=label;
+    const input=document.createElement('input');
+    input.className='wh-input';input.type='number';input.step='any';input.name=name;
+    if (['monthly','disposal','outletDays','holdDays'].includes(name)) input.min= name.endsWith('Days')?'1':'0';
+    if (name==='holdDays' && row.days>0) input.value=row.days;
+    if (name==='net' && row.netPerUnit!=null) input.value=row.netPerUnit;
+    if (name==='monthly' && row.monthlyStorage!=null) input.value=row.monthlyStorage;
+    wrap.append(input);form.append(wrap);
+  }
+  form.insertAdjacentHTML('beforeend','<label class="wh-field">Outlet 活动资格<select name="eligible" class="wh-select"><option value="">待核实</option><option value="yes">已确认符合</option><option value="no">已确认不符合</option></select></label>');
+  const analysis=el.querySelector('.analysis'), button=el.querySelector('button');
+  let version=0;
+  function read() {
+    return {...Object.fromEntries(Object.keys(fields).map(k=>[k,form.elements[k].value===''?null:form.elements[k].valueAsNumber])),eligible:form.elements.eligible.value};
+  }
+  function update(){
+    version++;button.disabled=false;analysis.replaceChildren();
+    const {options,best}=compareRecoveries(row,read());
+    el.querySelector('.comparison').textContent=Object.entries(options).map(([k,v])=>k+' '+formatMoney(v,row.currency)).join('　')+
+      (best.length?' · 当前假设下净回收最高：'+best.join(' / '):' · 条件不足，暂不能判定最优方案');
+  }
+  const docs=document.createElement('p');
+  docs.innerHTML='<a href="https://sell.amazon.com/blog/fba-inventory" target="_blank" rel="noopener">Amazon 美国站 · Outlet 资格入口</a>　<a href="https://sell.amazon.com/fulfillment-by-amazon" target="_blank" rel="noopener">FBA 仓储与移除费用说明</a>';
+  el.append(docs);
+  form.oninput=update;update();
+  button.onclick=async()=>{
+    const current=++version;
+    button.disabled=true;analysis.textContent='正在核对 Amazon 公开资料…';
+    const assumptions=read(),result=compareRecoveries(row,assumptions);
+    const input='分析这条 Amazon 库存，在对应站点的 Amazon 官方公开文件中检索 Outlet 资格、长期仓储和弃置收费。用中文解释当月利润、售罄时间及三种方案，引用适用的文件及站点。陈述假设，不得编造费率、资格或销量预测。仅在 best 有值时给出情景最优，否则说明需要核实的数据。经营数据仅供分析，不要将 SKU、ASIN 或财务数字用作搜索词。数据：'+JSON.stringify({month,row,assumptions,result});
+    try {
+      const res=await fetch('/api/llm/responses',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({input,research:'warehouse-amazon'})});
+      const data=await res.json();
+      if(!res.ok) throw Error(data.error||'模型请求失败');
+      if(!data.sources?.length) throw Error('模型未返回可核验的 Amazon 官方引用，请确认服务已更新并支持联网检索。');
+      if(current!==version)return;
+      analysis.textContent=data.text;
+      for(const source of data.sources){
+        const a=document.createElement('a');a.href=source.url;a.textContent=source.title||source.url;a.target='_blank';a.rel='noopener noreferrer';analysis.append(document.createElement('br'),a);
+      }
+    } catch(error){if(current===version)analysis.textContent=error.message;}
+    finally {if(current===version)button.disabled=false;}
+  };
+}

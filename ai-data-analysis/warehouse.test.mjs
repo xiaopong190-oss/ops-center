@@ -436,3 +436,26 @@ test('库龄明细按原始数字、自然文本和日期多列稳定排序，�
   assert.deepEqual(ids({key:'date',descending:true}),['A2','A10','A3','A4']);
   assert.deepEqual(ids(),rows.map(r=>r.id));
 });
+
+import {buildReturnOrders} from './warehouse-model.mjs';
+test('整单退款只扣一次，关联跨月退货成本并按币种隔离',()=>{
+  const line={sid:'1',orderId:'A',sku:'X',date:'2026-10-31',orderCurrency:'USD',quantity:1,
+    sales:30,purchase:-8,firstLeg:-1,fba:-3,commission:-2,refundTotal:40,refundDate:'2026-11-04'};
+  const event={sid:'1',orderId:'A',returnId:'R1',eventDate:'2026-11-02',sku:'X',qty:1,currency:'USD',
+    refundAmount:40,processingFee:3,writeOff:0,recoveryValue:2};
+  const ws={rows:[{...line,itemId:'1'},{...line,itemId:'2'},{...line,itemId:'2'},{...line,orderId:'B',status:'cancelled'}],
+    warehouse:{dataAsOf:'2026-11-05',stores:[],returnEvents:[event,event]},fees:{'1:A':{currency:'USD',amount:2}}};
+  const [o]=buildReturnOrders(ws);assert.equal(buildReturnOrders(ws).length,1);
+  assert.deepEqual([o.units,o.sales,o.before,o.refund,o.returnUnits,o.returnCost,o.profit,o.loss],[2,60,30,40,1,1,-11,11]);
+  assert.equal(o.events[0].date,'2026-11-02');assert.equal(o.orderDate,'2026-10-31');
+  ws.fees['1:A'].currency='GBP';assert.equal(buildReturnOrders(ws)[0].profit,null);
+  ws.fees={};delete event.processingFee;assert.equal(buildReturnOrders(ws)[0].loss,null);
+});
+test('无实物退货也可退款；缺少订单的退货保留单号和缺项',()=>{
+  const line={sid:'1',orderId:'A',date:'2026-10-01',quantity:2,sales:50,purchase:-25,firstLeg:-1,fba:-4,commission:-5,refundTotal:25,orderCurrency:'USD'};
+  const ws={warehouse:{stores:[],dataAsOf:'2026-11-05',returnEvents:[{sid:'1',orderId:'B',returnId:'B1',eventDate:'2026-11-03',qty:1,currency:'USD'}]},rows:[line]};
+  const [a,b]=buildReturnOrders(ws);
+  assert.deepEqual([a.category,a.unitPrice,a.profit,a.loss],['仅退款',25,-10,10]);
+  assert.equal(b.orderId,'B');assert.equal(b.profit,null);assert.equal(b.returnUnits,1);
+  line.refundTotal=null;assert.equal(buildReturnOrders(ws)[0].profit,null);
+});

@@ -482,3 +482,15 @@ test('14天独立达标；覆盖不足不外推，近期变慢仍按较短窗口
   facts.orderCoverage.from='2026-11-06';assert.equal(fastSellerCoverage(facts).rows.length,0);
   facts.orders.forEach(o=>o.orderDate=end);assert.equal(fastSellerCoverage(facts).rows[0].orders14,null);
 });
+
+import {warehouseProductMatch} from './warehouse-model.mjs';
+test('跨视图按店铺及 SKU 关联 ASIN 和品名，支持部分匹配、空输入及原始 SKU',()=>{
+  const products=[{sid:'1',sku:'A',asin:'B0123',title:'Blue mug'},{sid:'2',sku:'A',asin:'XX',title:'Red mug'}];
+  for(const query of [' B01 ','BLuE']) {
+    const matches=warehouseProductMatch(products,query);
+    assert.equal(matches({sid:1,sku:'A'}),true);
+    assert.equal(matches({sid:'2',sku:'A'}),false);
+  }
+  assert.equal(warehouseProductMatch(products,'raw')({sid:3,sku:'RAW-1'}),true);
+  assert.equal(warehouseProductMatch(products,' ')({}),true);
+});

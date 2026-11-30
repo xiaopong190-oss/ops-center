@@ -13,7 +13,7 @@ import {
   FORMULA_VERSION,
   UNASSIGNED_WAREHOUSE_ID,
 
-  fastSellerCoverage, buildReturnOrders, sortInventoryRows, summarizeWarehouse, storageMarginMetrics, storageProfitTarget, getMonthDays,
+  warehouseProductMatch, fastSellerCoverage, buildReturnOrders, sortInventoryRows, summarizeWarehouse, storageMarginMetrics, storageProfitTarget, getMonthDays,
   addDays,
 } from './warehouse-model.mjs';
 
@@ -165,18 +165,19 @@ async function loadWorkspaceData() {
 // ---------- Core Computation & Filter Synchronization ----------
 
 function recomputeSummary() {
-  const exactSku =
-    state.filters.skuQuery &&
-    state.facts.products.some((p) => p.sku.toLowerCase() === state.filters.skuQuery.trim().toLowerCase())
-      ? state.facts.products.find((p) => p.sku.toLowerCase() === state.filters.skuQuery.trim().toLowerCase()).sku
-      : 'ALL';
-
-  state.summary = summarizeWarehouse(state.facts, {
+  const matches=warehouseProductMatch(state.facts.products,state.filters.skuQuery);
+  const facts={...state.facts};
+  if(state.filters.skuQuery.trim()){
+    for(const key of ['orders','inventorySnapshots','feeEntries','returnEvents','products']){
+      if(Array.isArray(facts[key]))facts[key]=facts[key].filter(matches);
+    }
+  }
+  state.summary = summarizeWarehouse(facts, {
     month: state.filters.month,
     sid: state.filters.sid,
     warehouseId: state.selectedBlockId?.split('::')[0] || state.filters.warehouseId,
     ageBucket: state.selectedBlockId?.split('::')[1] || state.filters.ageBucket,
-    sku: exactSku,
+
   });
 
   if (state.aiResult?.snapshotId !== state.summary.snapshotId) {
@@ -215,7 +216,8 @@ function populateFilterOptions() {
   const ageSel = document.getElementById('filterAgeBucket');
   const skuInput = document.getElementById('filterSku');
 
-  const months = state.summary.availableMonths || [state.summary.period.month];
+  const months=[...new Set([state.summary.period.month,...state.facts.feeEntries.map(f=>f.period),
+    ...state.facts.inventorySnapshots.map(s=>s.date?.slice(0,7))].filter(Boolean))].sort();
   monthSel.innerHTML = months
     .slice()
     .reverse()
@@ -320,9 +322,15 @@ function renderKpis() {
 
   const fast=fastSellerCoverage(state.facts,state.filters);
   const shortest=fast.rows[0]?.riskDays;
+  const context=new URLSearchParams({month:s.period.month,sid:s.filters.sid,warehouse:s.filters.warehouseId,
+    age:s.filters.ageBucket,sku:state.filters.skuQuery});
+  const link=view=>'./warehouse.html?'+context+'&view='+view;
+  const current=new URL(location.href);
+  for(const [key,value] of context)current.searchParams.set(key,value);
+  if(current.href!==location.href)history.replaceState(history.state,'',current);
   const cards = [
     {
-      href: './warehouse.html?' + new URLSearchParams({view:'long-term-fees',month:s.period.month,sid:state.filters.sid}),
+      href:link('long-term-fees'),
       alert: (k.longTermStorageFee.primaryAmount || 0) > 0,
       label: '本期长期库存费（账单实收）',
       tag: s.period.month,
@@ -331,7 +339,7 @@ function renderKpis() {
     },
     {
       alert: (k.storageFeeRatio.pct || 0) >= 8,
-      href: './warehouse.html?' + new URLSearchParams({view:'storage-margin',month:s.period.month,sid:state.filters.sid}),
+      href:link('storage-margin'),
       detail: '查看 GMV 占比与旺季利润 →',
       label: '仓储费占净销售额',
       tag: '核心效率',
@@ -340,8 +348,7 @@ function renderKpis() {
     },
     {
       alert: k.agedRatioPct >= 35,
-      href: './warehouse.html?' + new URLSearchParams({view:'inventory-age',month:s.period.month,sid:s.filters.sid,
-        warehouse:s.filters.warehouseId,age:s.filters.ageBucket,sku:state.filters.skuQuery}),
+      href:link('inventory-age'),
       detail: '查看库龄分布与 SKU 明细 →',
       label: '期末可售库存 / 高库龄',
       tag: k.latestSnapshotDate || '待补',
@@ -350,7 +357,7 @@ function renderKpis() {
     },
     {
       alert: k.unassignedSalesUnits > 0,
-      href:'./warehouse.html?'+new URLSearchParams({view:'return-orders',month:s.period.month,sid:s.filters.sid,warehouse:s.filters.warehouseId,sku:state.filters.skuQuery}),
+      href:link('return-orders'),
       detail:'查看单号、退款及损益 →',
       label: '有效月销量 / 退货',
       tag: missingOrders ? '缺少订单覆盖' : partial ? coveredFrom + ' 起已覆盖' : s.period.isInProgress ? '进行中' : '完整月',
@@ -360,7 +367,7 @@ function renderKpis() {
       }`,
     },
     {
-      href:'./warehouse.html?'+new URLSearchParams({view:'fast-sellers',month:s.period.month,sid:state.filters.sid,sku:state.filters.skuQuery}),
+      href:link('fast-sellers'),
       detail:'查看畅销 SKU 补货优先级 →',
       alert:fast.rows.some(r=>r.priority==='P0'),
       label:'整体可售天数',
@@ -770,13 +777,6 @@ function renderLinkedTrendChart() {
     scopeLabel = `${rSku} · ${rWhId}`;
   } else if (state.selectedBlockId) {
     const [whId, bucket] = state.selectedBlockId.split('::');
-    const focused = summarizeWarehouse(state.facts, {
-      month: state.filters.month,
-      sid: state.filters.sid,
-      warehouseId: whId,
-      ageBucket: bucket,
-    });
-    trend = focused.monthlyTrend || [];
     scopeLabel = `${whId} · ${AGE_BUCKET_META[bucket]?.label || bucket}`;
   }
 
@@ -876,11 +876,11 @@ function renderTableView() {
       case 'aged_desc':
         return b.agedUnits - a.agedUnits;
       case 'dos_desc':
-        return (b.daysOfSupply.days ?? 999999) - (a.daysOfSupply.days ?? 999999);
+        return (b.daysOfSupply.days ?? -1) - (a.daysOfSupply.days ?? -1);
       case 'sales_desc':
         return b.monthlySalesUnits - a.monthlySalesUnits;
       default:
-        return (b.ltsfBaseAmount ?? b.longTermStorageFee) - (a.ltsfBaseAmount ?? a.longTermStorageFee);
+        return (b.ltsfBaseAmount ?? -1) - (a.ltsfBaseAmount ?? -1);
     }
   });
 
@@ -1190,10 +1190,12 @@ function bindEvents() {
   });
   document.getElementById('filterAgeBucket').addEventListener('change', (e) => {
     state.filters.ageBucket = e.target.value;
+    state.selectedBlockId=null;state.selectedRowKey=null;
     renderAll();
   });
   document.getElementById('filterSku').addEventListener('input', (e) => {
     state.filters.skuQuery = e.target.value;
+    state.selectedRowKey=null;
     renderAll();
   });
   document.getElementById('btnResetFilters').addEventListener('click', () => {
@@ -1601,7 +1603,7 @@ async function showFeeReview() {
   const main=document.querySelector('.wh-shell');
   const back=new URL(location.href);
   back.searchParams.delete('view');
-  main.innerHTML='<main class="wh-card fee-review"><a href="'+escapeHtml(back.href)+'">← 仓库经营分析</a><h1>长期库存费</h1><p role="status">正在读取仓储账单与财务明细…</p></main>';
+  main.innerHTML='<main id="mainContent" class="wh-card fee-review"><a href="'+escapeHtml(back.href)+'">← 仓库经营分析</a><h1>长期库存费</h1><p role="status">正在读取仓储账单与财务明细…</p></main>';
   const page=main.firstElementChild, status=page.querySelector('p');
   try {
     const response=await fetch('/api/workspace');
@@ -1610,9 +1612,9 @@ async function showFeeReview() {
     if (!ws.warehouse) {status.textContent='共享仓储账单待补';return;}
     const facts=ws.warehouse, summary=summarizeWarehouse(facts,state.filters);
     const {summarize}=await import('./finance-ledger.mjs');
-    const rows=buildFeeReview(facts,summary,ws.finance,summarize);
+    const rows=buildFeeReview(facts,summary,ws.finance,summarize,state.filters.skuQuery);
     const end=facts.dataAsOf, start=addDays(end,-6);
-    status.textContent=(facts.sourceMode==='demo'?'演示数据':'工作区数据')+' · '+summary.period.month+' 账单 · 销量窗口 '+start+' 至 '+end+' · 所选店铺全部仓库、全部库龄';
+    status.textContent=(facts.sourceMode==='demo'?'演示数据':'工作区数据')+' · '+summary.period.month+' 账单 · 销量窗口 '+start+' 至 '+end+' · 账单按所选仓库及库龄筛选；利润与可售量按店铺 ASIN 汇总。';
     if (!rows.length) {status.append(' · 当前没有正额长期库存费账单');return;}
     const table=document.createElement('div');
     table.className='wh-table-scroll';
@@ -1632,6 +1634,8 @@ async function showFeeReview() {
       button.onclick=()=>renderDisposition(detail,row,summary.period.month);
       tr.insertCell().append(button);
     }
+    enableDetailSort(table.querySelector('table'),[['listing','店铺 / ASIN'],['sku','SKU · 实收费用'],['currency','原币'],['fee','长期库存费'],['share','同币种贡献'],['profit','当月 ASIN 利润'],['stock','最新可售 / 快照日'],['sold','近7天销量'],['days','预计售罄']],
+      rows.map(r=>({...r,listing:r.store+' / '+(r.asin||''),sku:r.skus[0]?.[0]})),k=>!['listing','sku','currency'].includes(k),'currency');
     renderDisposition(detail,rows[0],summary.period.month);
   } catch {
     status.textContent='仓库或财务数据读取失败，请刷新重试。';
@@ -1722,16 +1726,24 @@ async function showStorageMargin() {
       status.textContent='仓储账单或财务明细待补。';return;
     }
     const {summarize}=await import('./finance-ledger.mjs');
-    const summary=summarizeWarehouse(facts,{month:state.filters.month,sid:state.filters.sid});
-    const {month,cutoffDate}=summary.period;
-    const scope=ws.finance.lines.filter(l=>state.filters.sid==='ALL'||String(l.sid)===state.filters.sid);
+    const {month,cutoffDate}=summarizeWarehouse(facts,{month:state.filters.month,sid:state.filters.sid}).period;
+    const matches=warehouseProductMatch(facts.products,state.filters.skuQuery);
+    const scope=ws.finance.lines.filter(l=>(state.filters.sid==='ALL'||String(l.sid)===state.filters.sid)&&matches(l));
     const selected=scope.filter(l=>l.month===month);
     const storeName=sid=>facts.stores.find(s=>String(s.sid)===String(sid))?.name||sid;
     status.textContent=[facts.sourceMode==='demo'?'演示账本':'工作区账本',month+' · 截至 '+cutoffDate,'订单覆盖 '+(ws.from||'待补')+' 至 '+(ws.to||'待补'),
       (state.filters.sid==='ALL'?'全部店铺':storeName(state.filters.sid))+' · 全仓及全部库龄'].join('　');
     if (!selected.length) {status.append(' · 本月无财务明细');return;}
     page.insertAdjacentHTML('beforeend','<p>GMV 取有效订单的退款前销售额，净销售额扣除退款。总仓储费含常规仓储和长期库存费。各币种单独汇总，SKU 贡献按同币种费用计算。</p>');
-    const inventories=new Map(summary.skuRollups.map(r=>[marginKey(r),r]));
+    const scopedFacts={...facts};
+    if(state.filters.skuQuery.trim())for(const key of ['orders','returnEvents','inventorySnapshots','feeEntries','products']){
+      if(Array.isArray(facts[key]))scopedFacts[key]=facts[key].filter(matches);
+    }
+    const drill=summarizeWarehouse(scopedFacts,state.filters);
+    const overview=document.createElement('p');
+    overview.textContent='大屏筛选口径：仓储费占净销售额 '+drill.kpis.storageFeeRatio.display+'。下方利润账本按店铺及 SKU 核算，涵盖该 SKU 全仓和全部库龄。';
+    page.append(overview);
+    const inventories=new Map(summarizeWarehouse(scopedFacts,{month,sid:state.filters.sid}).skuRollups.map(r=>[marginKey(r),r]));
     for (const [ccy,lines] of Map.groupBy(selected,r=>r.currency)) {
       const section=document.createElement('section');
       page.append(section);
@@ -1762,6 +1774,10 @@ async function showStorageMargin() {
           money(r.ledger.costs.agedStorage)+' / '+marginPct(r.ledger.costs.agedStorage,r.ledger.sales),
           money(r.before)+' → '+money(r.ledger.profit),(r.ledger.provisional?'暂估 · ':'')+health(r),
           r.ledger.units+' 件',marginTarget(r.target)])));
+      enableDetailSort(section.querySelectorAll('table')[1],[['sku','店铺 / SKU'],['ratio','总仓储 / SKU GMV'],['agedRatio','长期 / SKU GMV'],['profit','扣仓储前 → 后利润'],['health','利润影响 / 健康度'],['units','实际销量'],['target','转盈最低销量¹']],
+        list.map(r=>({sku:storeName(r.sid)+' / '+r.sku,ratio:r.ledger.sales>0?r.fees/r.ledger.sales:null,
+          agedRatio:r.ledger.sales>0?r.ledger.costs.agedStorage/r.ledger.sales:null,profit:r.ledger.profit,
+          health:health(r),units:r.ledger.units,target:r.target?.units})),k=>!['sku','health'].includes(k));
       section.insertAdjacentHTML('beforeend','<p>¹ 假设仓储预算固定，其余成本随销量同比例变化。单位贡献＝扣仓储前利润 ÷ 销量；转盈要求利润严格大于零。未结月份按截至日账本估算，尚未入账的费用会改变门槛。</p>');
       const select=document.createElement('select'), label=document.createElement('label'), panel=document.createElement('div');
       select.className='wh-select';label.textContent='查看 SKU 旺季分析　';
@@ -1929,6 +1945,7 @@ async function showReturnOrders() {
     page.insertAdjacentHTML('beforeend','<div class="age-tools"><label>月份口径 <select class="wh-select basis"><option value="activity">业务发生月</option><option value="order">下单月</option><option value="refund">退款入账月</option><option value="return">退货发生月</option></select></label><label>月份 <select class="wh-select months"></select></label><label>月份排序 <select class="wh-select month-sort"><option value="desc">从新到旧</option><option value="asc">从旧到新</option></select></label><label>分类 <select class="wh-select category"></select></label><label>查找单号、SKU 或 ASIN <input type="search" class="wh-input search"></label></div><p>业务发生月合并当月下单、退款或实物退货的订单。销量和退货件数按各自发生月统计；金额展示整单截至快照的损益。跨月订单会在相关月份出现，请勿跨月累加整单金额。</p><p>点击表头切换升降序，Shift + 点击可追加排序条件。点击单号查看商品行、退货事件和计算式。</p><div class="order-groups"></div>');
     const basis=page.querySelector('.basis'), month=page.querySelector('.months'), category=page.querySelector('.category'), search=page.querySelector('.search'), output=page.querySelector('.order-groups');
     search.value=f.skuQuery;
+    const productNames=new Map((facts.products||[]).map(p=>[marginKey(p),p.title]));
     for(const label of ['全部','无退货退款','仅退款','实物退货','退货并退款','退款待核','退款后亏损'])category.add(new Option(label,label));
     const unknown='日期待补', ym=date=>date?.slice(0,7)||unknown;
     function periods(o){
@@ -1945,12 +1962,18 @@ async function showReturnOrders() {
     const moneyFields=new Set(['unitPrice','sales','before','refund','returnCost','profit','loss']);
     const money=(v,c)=>v==null||!c?'待核':formatMoney(v,c);
     let levels=[{key:'orderDate',descending:true}];
+    const editor=document.createElement('details');
+    editor.innerHTML='<summary>自定义排序</summary><div class="age-levels"></div><button type="button" class="wh-btn age-add">添加排序条件</button> <button type="button" class="wh-btn age-reset">恢复默认排序</button>';
+    output.before(editor);
+    editor.querySelector('.age-add').onclick=()=>{const [key]=columns.find(([k])=>!levels.some(l=>l.key===k));levels.push({key,descending:false});render();};
+    editor.querySelector('.age-reset').onclick=()=>{levels=[{key:'orderDate',descending:true}];render();};
     function render(){
       output.replaceChildren();
+      drawSortLevels(editor,columns,levels,k=>moneyFields.has(k)||['units','returnUnits'].includes(k),render);
       const groups=new Map(),term=search.value.trim().toLowerCase();
       for(const o of orders){
         if(category.value==='退款后亏损' ? !(o.loss>0&&o.refund>0) : category.value!=='全部'&&category.value!==o.category)continue;
-        if(term && ![o.orderId,...[...o.items,...o.events].flatMap(i=>[i.sku,i.asin])].some(v=>String(v??'').toLowerCase().includes(term)))continue;
+        if(term && ![o.orderId,...[...o.items,...o.events].flatMap(i=>[i.sku,i.asin,productNames.get(marginKey({...i,sid:o.sid}))])].some(v=>String(v??'').toLowerCase().includes(term)))continue;
         for(const m of periods(o)){
           if(month.value!=='ALL'&&m!==month.value)continue;
           if(!groups.has(m))groups.set(m,[]);
@@ -1972,13 +1995,7 @@ async function showReturnOrders() {
           const div=document.createElement('div');div.className='wh-table-scroll';section.append(div);
           div.innerHTML='<table class="wh-table"><caption>'+escapeHtml(currency)+'</caption><thead><tr></tr></thead><tbody></tbody></table>';
           const header=div.querySelector('tr'),body=div.querySelector('tbody');
-          for(const [key,label] of columns){
-            const th=document.createElement('th'),btn=document.createElement('button'),i=levels.findIndex(l=>l.key===key);
-            th.scope='col';if(i===0)th.setAttribute('aria-sort',levels[i].descending?'descending':'ascending');
-            btn.textContent=label+(i<0?'':(levels[i].descending?' ↓':' ↑')+(levels.length>1?' '+(i+1):''));
-            btn.onclick=e=>{const rule={key,descending:i>=0?!levels[i].descending:false};if(!e.shiftKey)levels=[rule];else if(i<0)levels.push(rule);else levels[i]=rule;render();};
-            th.append(btn);header.append(th);
-          }
+          drawSortHeaders(header,columns,levels,render);
           for(const o of sortInventoryRows(part,levels)){
             const tr=body.insertRow();
             const detail=body.insertRow();detail.hidden=true;
@@ -2079,6 +2096,28 @@ async function showFastSellers() {
   render();
 }
 
+// Reorder existing rows so embedded actions remain bound to their original records.
+function enableDetailSort(table,columns,records,numeric,groupKey){
+  const host=table.parentElement;
+  host.classList.add('age-detail');
+  const editor=document.createElement('details');
+  editor.innerHTML='<summary>自定义排序</summary><div class="age-levels"></div><button type="button" class="wh-btn age-add">添加排序条件</button> <button type="button" class="wh-btn age-reset">恢复默认排序</button>';
+  host.before(editor);
+  const levels=[], head=table.tHead.rows[0], body=table.tBodies[0];
+  const nodes=new Map(records.map((r,i)=>[r,body.rows[i]]));
+  const action=head.cells.length>columns.length ? head.lastElementChild.textContent : '';
+  function render(){
+    drawSortHeaders(head,columns,levels,render);
+    if(action){const th=document.createElement('th');th.textContent=action;head.append(th);}
+    const groups=groupKey ? Map.groupBy(records,r=>r[groupKey]).values() : [records];
+    for(const group of groups)for(const r of sortInventoryRows(group,levels))body.append(nodes.get(r));
+    drawSortLevels(editor,columns,levels,numeric,render);
+  }
+  editor.querySelector('.age-add').onclick=()=>{const [key]=columns.find(([k])=>!levels.some(l=>l.key===k));levels.push({key,descending:false});render();};
+  editor.querySelector('.age-reset').onclick=()=>{levels.length=0;render();};
+  render();
+}
+
 function drawSortHeaders(head,columns,levels,render){
   head.replaceChildren();
   for(const [key,label] of columns){
@@ -2092,7 +2131,7 @@ function drawSortHeaders(head,columns,levels,render){
       const rule={key,descending:i>=0?!levels[i].descending:false};
       if(!e.shiftKey) levels.splice(0,levels.length,rule); else if(i<0) levels.push(rule); else levels[i]=rule;
       render();
-      head.querySelector('[data-key="'+key+'"]').focus();
+      head.querySelector('[data-key="'+key+'"]')?.focus();
     };
     th.append(button);head.append(th);
   }
@@ -2108,7 +2147,7 @@ function drawSortLevels(page,columns,levels,numeric,render){
       field.setAttribute('aria-label','第'+(i+1)+'排序列');order.setAttribute('aria-label','第'+(i+1)+'排序方向');
       for(const [key,label] of columns) if(key===rule.key||!levels.some(l=>l.key===key))field.add(new Option(label,key));
       field.value=rule.key;
-      const descriptions=numeric(rule.key)?['从小到大','从大到小']:rule.key==='snapshotDate'?['从旧到新','从新到旧']:['升序 A–Z','降序 Z–A'];
+      const descriptions=numeric(rule.key)?['从小到大','从大到小']:['snapshotDate','orderDate'].includes(rule.key)?['从旧到新','从新到旧']:['升序 A–Z','降序 Z–A'];
       descriptions.forEach((v,j)=>order.add(new Option(v,String(j))));
       order.value=rule.descending?'1':'0';
       field.onchange=()=>{rule.key=field.value;render();};

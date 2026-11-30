@@ -9,7 +9,7 @@
  * 5. Propose testable prompt/ranking improvement & validate via historical holdout month replay
  */
 
-import { roundNum, addDays, diffDays, formatDateInTimeZone, VALID_ORDER_EXCLUDE_STATUSES } from './warehouse-model.mjs';
+import { warehouseProductMatch, roundNum, addDays, diffDays, formatDateInTimeZone, VALID_ORDER_EXCLUDE_STATUSES } from './warehouse-model.mjs';
 
 export const MAX_LLM_INPUT_CHARS = 8000;
 export const DEFAULT_LLM_ENDPOINT = '/api/llm/responses';
@@ -976,12 +976,16 @@ export function createStrategyRegistry(initialVersions = DEFAULT_STRATEGY_VERSIO
 }
 
 /** Group bills by settlement currency. Sell-through and profit cover the entire store listing. */
-export function buildFeeReview(facts, summary, finance, summarizeLedger) {
+export function buildFeeReview(facts, summary, finance, summarizeLedger, query='') {
   const listings = new Map();
   const productBySku=new Map(facts.products.map(p=>[JSON.stringify([p.sid,p.sku]),p]));
   const listingId=(sid,sku)=>productBySku.get(JSON.stringify([sid,sku]))?.asin || sku;
   const bills=new Map((facts.feeEntries||[]).map(f=>[f.sourceDetailId,f]));
+  const matches=warehouseProductMatch(facts.products,query);
   for (const f of bills.values()) {
+    if (!matches(f)) continue;
+    if (summary.filters.warehouseId && summary.filters.warehouseId!=='ALL' && summary.filters.warehouseId!==f.warehouseId)continue;
+    if (summary.filters.ageBucket && summary.filters.ageBucket!=='ALL' && f.ageBucket && f.ageBucket!=='ALL' && summary.filters.ageBucket!==f.ageBucket)continue;
     if (f.feeType!=='long_term_storage' || f.period!==summary.period.month) continue;
     if (summary.filters.sid!=='ALL' && f.sid!==summary.filters.sid) continue;
     const key=JSON.stringify([f.sid,listingId(f.sid,f.sku),f.currency]);

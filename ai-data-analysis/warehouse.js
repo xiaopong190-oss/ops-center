@@ -13,7 +13,7 @@ import {
   FORMULA_VERSION,
   UNASSIGNED_WAREHOUSE_ID,
 
-  summarizeWarehouse,
+  summarizeWarehouse, storageMarginMetrics, storageProfitTarget, getMonthDays,
   addDays,
 } from './warehouse-model.mjs';
 
@@ -329,6 +329,8 @@ function renderKpis() {
     },
     {
       alert: (k.storageFeeRatio.pct || 0) >= 8,
+      href: './warehouse.html?' + new URLSearchParams({view:'storage-margin',month:s.period.month,sid:state.filters.sid}),
+      detail: '查看 GMV 占比与旺季利润 →',
       label: '仓储费占净销售额',
       tag: '核心效率',
       value: k.storageFeeRatio.display,
@@ -369,7 +371,7 @@ function renderKpis() {
         </div>
         <div class="wh-kpi-card__value">${escapeHtml(c.value)}</div>
         <div class="wh-kpi-card__sub">${c.sub}</div>
-        ${c.href ? '<span>查看 ASIN 与处理方案 →</span>' : ''}
+        ${c.href ? '<span>'+ (c.detail || '查看 ASIN 与处理方案 →') +'</span>' : ''}
       </${c.href ? 'a' : 'div'}>`
     )
     .join('');
@@ -1555,6 +1557,7 @@ function bindEvents() {
 
 async function init() {
   readUrlFilters();
+  if (new URLSearchParams(location.search).get("view") === "storage-margin") return showStorageMargin();
   if (new URLSearchParams(location.search).get("view") === "long-term-fees") return showFeeReview();
   const savedVersions = loadJsonStorage(STORAGE_KEYS.strategies, DEFAULT_STRATEGY_VERSIONS);
   state.strategyRegistry = createStrategyRegistry(
@@ -1679,4 +1682,155 @@ function renderDisposition(el,row,month) {
     } catch(error){if(current===version)analysis.textContent=error.message;}
     finally {if(current===version)button.disabled=false;}
   };
+}
+
+function marginTable(headings, rows) {
+  return '<div class="wh-table-scroll"><table class="wh-table"><thead><tr>'+
+    headings.map(h=>'<th scope="col">'+escapeHtml(h)+'</th>').join('')+'</tr></thead><tbody>'+
+    rows.map(row=>'<tr>'+row.map(value=>'<td>'+escapeHtml(value)+'</td>').join('')+'</tr>').join('')+
+    '</tbody></table></div>';
+}
+
+const marginPct=(num,den)=>den>0 ? (100*num/den).toFixed(2)+'%' : '分母不足';
+const marginTarget=t=>t ? t.units+' 件/月 · '+(Math.ceil(t.daily*100)/100).toFixed(2)+' 件/日' : '单位贡献不足或无销量';
+const marginKey=r=>JSON.stringify([String(r.sid),r.sku]);
+
+async function showStorageMargin() {
+  document.title='仓储费占比与旺季利润';
+  const back=new URL(location.href);
+  back.searchParams.delete('view');
+  const shell=document.querySelector('.wh-shell');
+  shell.innerHTML='<main id="mainContent" class="wh-card fee-review"><a href="'+escapeHtml(back.href)+'">← 仓库经营分析</a><h1>仓储费占比与旺季利润</h1><p role="status">正在读取账本…</p></main>';
+  const page=shell.firstElementChild, status=page.querySelector('[role=status]');
+  try {
+    const res=await fetch('/api/workspace');
+    if (!res.ok) throw Error();
+    const ws=await res.json(), facts=ws.warehouse;
+    if (!facts || !ws.finance?.lines || !Array.isArray(facts.feeEntries)) {
+      status.textContent='仓储账单或财务明细待补。';return;
+    }
+    const {summarize}=await import('./finance-ledger.mjs');
+    const summary=summarizeWarehouse(facts,{month:state.filters.month,sid:state.filters.sid});
+    const {month,cutoffDate}=summary.period;
+    const scope=ws.finance.lines.filter(l=>state.filters.sid==='ALL'||String(l.sid)===state.filters.sid);
+    const selected=scope.filter(l=>l.month===month);
+    const storeName=sid=>facts.stores.find(s=>String(s.sid)===String(sid))?.name||sid;
+    status.textContent=[facts.sourceMode==='demo'?'演示账本':'工作区账本',month+' · 截至 '+cutoffDate,'订单覆盖 '+(ws.from||'待补')+' 至 '+(ws.to||'待补'),
+      (state.filters.sid==='ALL'?'全部店铺':storeName(state.filters.sid))+' · 全仓及全部库龄'].join('　');
+    if (!selected.length) {status.append(' · 本月无财务明细');return;}
+    page.insertAdjacentHTML('beforeend','<p>GMV 取有效订单的退款前销售额，净销售额扣除退款。总仓储费含常规仓储和长期库存费。各币种单独汇总，SKU 贡献按同币种费用计算。</p>');
+    const inventories=new Map(summary.skuRollups.map(r=>[marginKey(r),r]));
+    for (const [ccy,lines] of Map.groupBy(selected,r=>r.currency)) {
+      const section=document.createElement('section');
+      page.append(section);
+      const money=v=>formatMoney(v,ccy), days=getMonthDays(month);
+      const total=storageMarginMetrics(lines,summarize,days), l=total.ledger;
+      const list=[...Map.groupBy(lines,marginKey).values()].map(group=>({
+        ...storageMarginMetrics(group,summarize,days),sid:group[0].sid,sku:group[0].sku,inv:inventories.get(marginKey(group[0]))
+      })).sort((a,b)=>b.fees-a.fees);
+      const top=(field,den)=>list.filter(r=>field(r)>0).sort((a,b)=>field(b)-field(a)).slice(0,3)
+        .map(r=>storeName(r.sid)+' / '+r.sku+' '+money(field(r))+'（'+marginPct(field(r),den)+'）').join('；')||'无正额费用';
+      section.innerHTML='<h2>'+escapeHtml(ccy)+' · 费用构成</h2>'+marginTable(
+        ['GMV','净销售额','总仓储费','总仓储 / GMV','总仓储 / 净销售额','长期库存费','长期 / GMV'],
+        [[money(l.sales),money(l.netSales),money(total.fees),marginPct(total.fees,l.sales),marginPct(total.fees,l.netSales),money(l.costs.agedStorage),marginPct(l.costs.agedStorage,l.sales)]])+
+        '<p>总仓储费前三　'+escapeHtml(top(r=>r.fees,total.fees))+'</p><p>长期库存费前三　'+escapeHtml(top(r=>r.ledger.costs.agedStorage,l.costs.agedStorage))+'</p>';
+      const health=r=>{
+        const inv=r.inv, dos=inv?.daysOfSupply;
+        if (r.ledger.missing.includes('订单期间覆盖不足') && !r.ledger.units) return '订单覆盖不足，亏损归因待核';
+        if (r.ledger.profit<=0) return r.judgment;
+        if (!inv?.snapshotDates?.length || !['ok','no_sales_30d','out_of_stock'].includes(dos?.status)) return '周转依据不足';
+        if (dos.status==='out_of_stock') return '可售库存为零';
+        const slow=dos.days>90||dos.status==='no_sales_30d';
+        if (slow && (inv.agedUnits+inv.ageCounts['91-180'])>0) return '盈利，有积压风险';
+        return slow?'盈利，周转偏慢':'盈利，周转未触发积压参考线';
+      };
+      section.insertAdjacentHTML('beforeend',marginTable(
+        ['店铺 / SKU','总仓储 / SKU GMV','长期 / SKU GMV','扣仓储前 → 后利润','利润影响 / 健康度','实际销量','转盈最低销量¹'],
+        list.map(r=>[storeName(r.sid)+' / '+r.sku,money(r.fees)+' / '+marginPct(r.fees,r.ledger.sales),
+          money(r.ledger.costs.agedStorage)+' / '+marginPct(r.ledger.costs.agedStorage,r.ledger.sales),
+          money(r.before)+' → '+money(r.ledger.profit),(r.ledger.provisional?'暂估 · ':'')+health(r),
+          r.ledger.units+' 件',marginTarget(r.target)])));
+      section.insertAdjacentHTML('beforeend','<p>¹ 假设仓储预算固定，其余成本随销量同比例变化。单位贡献＝扣仓储前利润 ÷ 销量；转盈要求利润严格大于零。未结月份按截至日账本估算，尚未入账的费用会改变门槛。</p>');
+      const select=document.createElement('select'), label=document.createElement('label'), panel=document.createElement('div');
+      select.className='wh-select';label.textContent='查看 SKU 旺季分析　';
+      list.forEach((r,i)=>select.add(new Option(storeName(r.sid)+' / '+r.sku,String(i))));
+      label.append(select);section.append(label,panel);
+      const display=()=>renderStorageSeason(panel,list[Number(select.value)],{month,scope,ccy,ws,summarize,money});
+      select.onchange=display;display();
+    }
+    page.insertAdjacentHTML('beforeend','<h2>判断依据</h2><p>仓储费率按体积、站点、尺寸和月份变化。健康度以 SKU 自身利润能否覆盖仓储费为第一道判断，再看库存能卖多久。美国站公开积压参考是供应超过 90 天且至少一件库龄超过 90 天，其他站点仅作周转参考。暂估行请结合账单核实。</p><p><a href="https://sell.amazon.com/learn/inventory-management">Amazon 库存健康参考</a> · <a href="https://sell.amazon.com/supply-chain">美国标准尺寸仓储费率</a> · <a href="https://sell.amazon.co.uk/pricing">英国分档仓储费率</a> · <a href="https://sell.amazon.co.jp/zh/pricing">日本分档仓储费率</a>（核对日期 2026-11-29）</p>');
+  } catch { status.textContent='数据读取或计算失败，请刷新重试。'; }
+}
+
+function renderStorageSeason(panel,row,{month,scope,ccy,ws,summarize,money}) {
+  const year=month.slice(0,4), entries=scope.filter(r=>r.sid===row.sid && r.sku===row.sku && r.currency===ccy);
+  const months=['10','11','12'].map(m=>year+'-'+m);
+  const asOf=ws.warehouse.dataAsOf;
+  const complete=m=>ws.from<=m+'-01' && asOf>=m+'-'+getMonthDays(m) && ws.to>=m+'-'+getMonthDays(m);
+  const observed=m=>{
+    const lines=entries.filter(l=>l.month===m);
+    if (!lines.length || m>asOf.slice(0,7)) return [m,'待有账单','—','—','—','—'];
+    const r=storageMarginMetrics(lines,summarize,getMonthDays(m));
+    return [m,complete(m)?'全月订单覆盖':'期间覆盖不足',money(r.fees),money(r.before),money(r.ledger.profit),
+      (r.ledger.provisional?'暂估 · ':'')+(!r.ledger.units && !complete(m)?'订单不足，归因待核':r.judgment)];
+  };
+  const normal=[...new Set(entries.map(r=>r.month))].filter(m=>m.startsWith(year)&&m.slice(5)<'10'&&complete(m)).sort().at(-1);
+  panel.innerHTML='<h3>平季与第四季度账本</h3>'+marginTable(['月份','订单覆盖','总仓储','扣仓储前利润','扣仓储后利润','影响'],
+    [normal?observed(normal):['1–9 月','无完整对照月','—','—','—','—'],...months.map(observed)])+
+    '<h3>相同销量下，旺季会不会亏？</h3>';
+  if(row.ledger.missing.length) {
+    const p=document.createElement('p');p.textContent='账本待核：'+row.ledger.missing.join('、');panel.append(p);
+  }
+  const base=normal||month;
+  const r=storageMarginMetrics(entries.filter(l=>l.month===base),summarize,getMonthDays(base));
+  const p=document.createElement('p');
+  p.textContent='基准月 '+base+'。用相同日销量、单位贡献和库存体积比较两套费率；仅常规仓储按旺季倍率变化。长期库费可按预计库龄调整。'+
+    (complete(base)?'':'当前订单覆盖不满整月，默认日销量仅按已覆盖日期推算，账本和测算均为暂估。');
+  const form=document.createElement('div');
+  form.className='wh-filter-bar';
+  function assumption(title,value) {
+    const wrap=document.createElement('label'),field=document.createElement('input');
+    wrap.className='wh-field';wrap.textContent=title;field.className='wh-input';field.type='number';field.step='any';
+    if(Number.isFinite(value))field.value=Number(value.toFixed(5));
+    wrap.append(field);form.append(wrap);return field;
+  }
+  const from=[base+'-01',ws.from].sort().at(-1);
+  const to=[base+'-'+getMonthDays(base),ws.to,asOf].sort()[0];
+  const span=(Date.parse(to)-Date.parse(from))/86400000+1;
+  const daily=assumption('预计日销量（件）',span>0?r.ledger.units/span:null);
+  const perUnit=assumption('扣仓储前单位贡献（'+ccy+'）',r.ledger.units>0?r.before/r.ledger.units:null);
+  const budget=assumption('基准月常规仓储预算（'+ccy+'）',r.ledger.costs.storage);
+  const longTerm=assumption('预计每月长期库存费（'+ccy+'）',r.ledger.costs.agedStorage);
+  const label=document.createElement('label'), input=document.createElement('input'), output=document.createElement('div');
+  label.textContent='旺季 / 平季常规仓储倍率　';input.type='number';input.min='0.01';input.step='any';input.className='wh-input';
+  const site=String(row.inv?.site||'').toUpperCase();
+  let basis='请按对应站点、尺寸档及商品类别填写倍率。';
+  if (['US','USA','美国'].includes(site)) {
+    input.value=String(2.40/.78);basis='参考美国标准尺寸 $0.78 → $2.40 / 立方英尺·月。请按实际尺寸档调整。';
+  } else if (['UK','GB','英国'].includes(site)) {
+    input.value=String(1.51/.76);basis='参考英国其他品类标准尺寸非危险品 £0.76 → £1.51 / 立方英尺·月。请按实际档位调整。';
+  }
+  if (['JP','日本'].includes(site)) {
+    input.value=String(10.087/5.676);basis='参考日本非服饰鞋包小型及标准尺寸 ¥5.676 → ¥10.087 / 1,000 cm³·月。请按实际档位调整。';
+  }
+  label.append(input);panel.append(p,form,label,document.createTextNode(' '+basis),output);
+  function update() {
+    const factor=input.valueAsNumber;
+    if (!(factor>0&&Number.isFinite(factor))) {output.textContent='填写有效倍率后显示测算。';return;}
+    const rate=daily.valueAsNumber, unit=perUnit.valueAsNumber, aged=longTerm.valueAsNumber;
+    if (![rate,unit,aged,budget.valueAsNumber].every(Number.isFinite) || rate<0 || aged<0 || budget.valueAsNumber<0) {
+      output.textContent='请补齐单位贡献、非负销量及预算。';return;
+    }
+    const regular=budget.valueAsNumber/(base.slice(5)>='10'?factor:1);
+    const scenario=months.map(m=>{
+      const days=getMonthDays(m), units=rate*days;
+      const contribution=unit*units;
+      const ordinary=contribution-regular-aged, peak=contribution-regular*factor-aged;
+      const target=storageProfitTarget(unit,1,regular*factor+aged,days);
+      return [m,units.toFixed(1),money(ordinary),money(peak),marginTarget(target),
+        ordinary>0&&peak<0?'平季盈利，旺季转亏':peak>0?'旺季仍盈利':peak===0?'旺季持平':'旺季亏损'];
+    });
+    output.innerHTML=marginTable(['情景月份','预计销量','按平季费率利润','按旺季费率利润','旺季转盈销量','判断'],scenario);
+  }
+  form.oninput=update;input.oninput=update;update();
 }

@@ -405,3 +405,23 @@ test('Amazon 研究强制检索并核验官方引用，普通模型请求沿用�
   url='https://example.com';await assert.rejects(provider.generate('研究','warehouse-amazon'),/citation/);
   assert.equal((await provider.generate('普通请求')).sources,undefined);assert.equal(request.tools,undefined);
 });
+
+import {storageProfitTarget,storageMarginMetrics} from './warehouse-model.mjs';
+test('仓储利润桥接区分 GMV、退款、仓储致亏及原有亏损',()=>{
+  const line={sales:100,refund:20,purchase:50,storage:15,agedStorage:20,units:5,currency:'USD'};
+  const report=storageMarginMetrics([line],ledger,30);
+  assert.equal(report.ledger.sales,100);
+  assert.equal(report.ledger.netSales,80);
+  assert.equal(report.before,30);
+  assert.equal(report.ledger.profit,-5);
+  assert.equal(report.judgment,'仓储费导致亏损');
+  assert.equal(report.target.units,6);
+  assert.equal(storageMarginMetrics([{...line,purchase:81}],ledger,30).judgment,'仓储前已亏损');
+  assert.equal(storageMarginMetrics([{...line,agedStorage:15}],ledger,30).judgment,'仓储费耗尽利润');
+});
+test('严格转盈销量排除恰好持平，单位贡献非正及无销量不可推算',()=>{
+  assert.equal(storageProfitTarget(3,10,0.9,31).units,4);
+  assert.equal(storageProfitTarget(0,4,10,31),null);
+  assert.equal(storageProfitTarget(30,0,10,31),null);
+  assert.equal(storageProfitTarget(20,4,0,31).units,1);
+});

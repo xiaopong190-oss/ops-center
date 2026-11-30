@@ -2144,3 +2144,21 @@ export function summarizeWarehouse(workspaceOrFacts, options = {}) {
     homeHighlight,
   };
 }
+
+/** Use integer micro-units (the ledger precision) at the strict profit boundary. */
+export function storageProfitTarget(beforeStorage, units, fees, days) {
+  if (!(units > 0 && days > 0) || ![beforeStorage, fees].every(Number.isFinite)) return null;
+  const contribution = Math.round(beforeStorage * 1e6);
+  if (contribution <= 0) return null;
+  const minimum = Math.max(0, Math.floor(Math.round(fees * 1e6) * units / contribution) + 1);
+  return {units:minimum, daily:minimum / days};
+}
+
+export function storageMarginMetrics(lines, summarize, days) {
+  const ledger = summarize(lines);
+  const fees = roundNum(ledger.costs.storage + ledger.costs.agedStorage, 6);
+  const before = roundNum(ledger.profit + fees, 6);
+  const judgment = fees <= 0 ? '无正额仓储负担' : before < 0 ? '仓储前已亏损' :
+    ledger.profit < 0 ? '仓储费导致亏损' : ledger.profit === 0 ? '仓储费耗尽利润' : '扣仓储后仍盈利';
+  return {ledger,fees,before,judgment,target:storageProfitTarget(before,ledger.units,fees,days)};
+}

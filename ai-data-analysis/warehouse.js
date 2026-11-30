@@ -1887,22 +1887,7 @@ async function showInventoryAge() {
     page.querySelector('.age-distribution').innerHTML=marginTable(['所列行的库龄分布',...AGE_BUCKETS.map(k=>ageLabels[k])],
       [['可售件数',...AGE_BUCKETS.map(k=>formatInt(sum(k)))],['占可售库存',...AGE_BUCKETS.map(k=>available?(100*sum(k)/available).toFixed(2)+'%':'—')]]);
     const head=page.querySelector('.age-detail > .wh-table-scroll thead tr');
-    head.replaceChildren();
-    for(const [key,label] of columns){
-      const th=document.createElement('th'), button=document.createElement('button');
-      const i=levels.findIndex(l=>l.key===key);
-      th.scope='col';
-      if(i===0) th.setAttribute('aria-sort',levels[i].descending?'descending':'ascending');
-      button.type='button';button.dataset.key=key;
-      button.textContent=label+(i<0?'':(levels[i].descending?' ↓':' ↑')+(levels.length>1?' '+(i+1):''));
-      button.onclick=e=>{
-        const rule={key,descending:i>=0?!levels[i].descending:false};
-        if(!e.shiftKey) levels=[rule]; else if(i<0) levels.push(rule); else levels[i]=rule;
-        render();
-        head.querySelector('[data-key="'+key+'"]').focus();
-      };
-      th.append(button);head.append(th);
-    }
+    drawSortHeaders(head,columns,levels,render);
     const tbody=head.closest('table').tBodies[0];
     tbody.replaceChildren();
     for(const row of sortInventoryRows(rows,levels)){
@@ -1913,34 +1898,7 @@ async function showInventoryAge() {
       }
     }
     if(!rows.length){const td=tbody.insertRow().insertCell();td.colSpan=columns.length;td.textContent='当前条件下没有库存明细。';}
-    renderLevels();
-  }
-  function renderLevels(){
-    const editor=page.querySelector('.age-levels');
-    editor.replaceChildren();
-    levels.forEach((rule,i)=>{
-      const line=document.createElement('div'), field=document.createElement('select'), order=document.createElement('select');
-      line.className='age-tools';
-      field.className=order.className='wh-select';
-      field.setAttribute('aria-label','第'+(i+1)+'排序列');order.setAttribute('aria-label','第'+(i+1)+'排序方向');
-      for(const [key,label] of columns) if(key===rule.key||!levels.some(l=>l.key===key))field.add(new Option(label,key));
-      field.value=rule.key;
-      const descriptions=numeric(rule.key)?['从小到大','从大到小']:rule.key==='snapshotDate'?['从旧到新','从新到旧']:['升序 A–Z','降序 Z–A'];
-      descriptions.forEach((v,j)=>order.add(new Option(v,String(j))));
-      order.value=rule.descending?'1':'0';
-      field.onchange=()=>{rule.key=field.value;render();};
-      order.onchange=()=>{rule.descending=order.value==='1';render();};
-      line.append('第 '+(i+1)+' 条',field,order);
-      function action(label,disabled,run){
-        const btn=document.createElement('button');btn.type='button';btn.className='wh-btn';btn.textContent=label;btn.disabled=disabled;
-        btn.onclick=()=>{run();render();};line.append(btn);
-      }
-      action('上移',i===0,()=>{[levels[i-1],levels[i]]=[levels[i],levels[i-1]];});
-      action('下移',i===levels.length-1,()=>{[levels[i+1],levels[i]]=[levels[i],levels[i+1]];});
-      action('移除',false,()=>levels.splice(i,1));
-      editor.append(line);
-    });
-    page.querySelector('.age-add').disabled=levels.length===columns.length;
+    drawSortLevels(page,columns,levels,numeric,render);
   }
   page.querySelector('.age-add').onclick=()=>{
     const [key]=columns.find(([k])=>!levels.some(l=>l.key===k));
@@ -2085,15 +2043,85 @@ async function showFastSellers() {
   if(!report.rows.length){
     const empty=document.createElement('p');empty.textContent=report.has7||report.has14?'在已有完整窗口中，没有 SKU 的日均有效订单数超过 3 单。':'订单覆盖不足 7 天，暂无法识别畅销 SKU。';page.append(empty);return;
   }
-  function windowValue(orders,units,n) {
-    if(orders==null)return '覆盖不足';
-    return orders+' 单 / '+(orders/n).toFixed(2)+' 单/日 · '+(Number.isFinite(units)?(units/n).toFixed(2):'待核')+' 件/日';
+  page.classList.add('age-detail');
+  const columns=[['priority','优先级'],['store','店铺'],['sku','SKU'],['asin','ASIN'],['units','可售件数'],
+    ['orders7','7天订单数'],['dailyOrders7','7天日均单数'],['dailyUnits7','7天日均件数'],['days7','按7天速度可售'],
+    ['orders14','14天订单数'],['dailyOrders14','14天日均单数'],['dailyUnits14','14天日均件数'],['days14','按14天速度可售'],
+    ['riskDays','较短可售天数'],['change','较上周增减单数']];
+  const numeric=key=>!['priority','store','sku','asin'].includes(key);
+  const daily=(n,days)=>Number.isFinite(n)?n/days:null;
+  const rows=report.rows.map(r=>({...r,priority:r.priority==='待核'?null:r.priority,
+    dailyOrders7:daily(r.orders7,7),dailyUnits7:daily(r.units7,7),
+    dailyOrders14:daily(r.orders14,14),dailyUnits14:daily(r.units14,14),
+    change:r.orders14!=null&&r.orders7!=null?2*r.orders7-r.orders14:null}));
+  const defaults=()=>[{key:'priority',descending:false},{key:'riskDays',descending:false}];
+  let levels=defaults();
+  page.insertAdjacentHTML('beforeend','<details><summary>自定义排序</summary><p>从上到下依次比较各列。</p><div class="age-levels"></div><button type="button" class="wh-btn age-add">添加排序条件</button></details><p>点击表头切换升降序，Shift + 点击追加次要排序列。<button type="button" class="wh-btn age-reset">恢复默认排序</button></p><div class="wh-table-scroll"><table class="wh-table"><thead><tr></tr></thead><tbody></tbody></table></div>');
+  function render(){
+    drawSortHeaders(page.querySelector('thead tr'),columns,levels,render);
+    const body=page.querySelector('tbody');body.replaceChildren();
+    for(const row of sortInventoryRows(rows,levels)){
+      const tr=body.insertRow();
+      for(const [key] of columns){
+        const v=row[key];
+        tr.insertCell().textContent=v==null ? (key==='priority'||key==='units'?'待核':'—') :
+          ['days7','days14','riskDays'].includes(key)?fastDays(v):key.startsWith('daily')?v.toFixed(2):
+          key==='change' ? (v>0?'+':'')+v+' 单' : v;
+      }
+    }
+    drawSortLevels(page,columns,levels,numeric,render);
   }
-  page.insertAdjacentHTML('beforeend',marginTable(['优先级','店铺 / SKU','ASIN','可售件数','近7天出单与动销','近14天出单与动销','按7天速度可售','按14天速度可售','近期变化'],
-    report.rows.map(r=>{
-      const prior=r.orders14==null||r.orders7==null?null:r.orders14-r.orders7;
-      const trend=prior==null?'上周覆盖不足':!prior?'上周零单':r.orders7===prior?'与上周持平':'较上周'+(r.orders7>prior?'增加':'减少')+Math.abs(r.orders7-prior)+' 单';
-      return [r.priority,r.store+' / '+r.sku,r.asin||'待补',r.units??'快照待核',windowValue(r.orders7,r.units7,7),
-        windowValue(r.orders14,r.units14,14),fastDays(r.days7),fastDays(r.days14),trend];
-    })));
+  page.querySelector('.age-add').onclick=()=>{
+    const [key]=columns.find(([key])=>!levels.some(rule=>rule.key===key));
+    levels.push({key,descending:false});render();
+  };
+  page.querySelector('.age-reset').onclick=()=>{levels=defaults();render();};
+  render();
 }
+
+function drawSortHeaders(head,columns,levels,render){
+  head.replaceChildren();
+  for(const [key,label] of columns){
+    const th=document.createElement('th'), button=document.createElement('button');
+    const i=levels.findIndex(l=>l.key===key);
+    th.scope='col';
+    if(i===0) th.setAttribute('aria-sort',levels[i].descending?'descending':'ascending');
+    button.type='button';button.dataset.key=key;
+    button.textContent=label+(i<0?'':(levels[i].descending?' ↓':' ↑')+(levels.length>1?' '+(i+1):''));
+    button.onclick=e=>{
+      const rule={key,descending:i>=0?!levels[i].descending:false};
+      if(!e.shiftKey) levels.splice(0,levels.length,rule); else if(i<0) levels.push(rule); else levels[i]=rule;
+      render();
+      head.querySelector('[data-key="'+key+'"]').focus();
+    };
+    th.append(button);head.append(th);
+  }
+}
+
+function drawSortLevels(page,columns,levels,numeric,render){
+    const editor=page.querySelector('.age-levels');
+    editor.replaceChildren();
+    levels.forEach((rule,i)=>{
+      const line=document.createElement('div'), field=document.createElement('select'), order=document.createElement('select');
+      line.className='age-tools';
+      field.className=order.className='wh-select';
+      field.setAttribute('aria-label','第'+(i+1)+'排序列');order.setAttribute('aria-label','第'+(i+1)+'排序方向');
+      for(const [key,label] of columns) if(key===rule.key||!levels.some(l=>l.key===key))field.add(new Option(label,key));
+      field.value=rule.key;
+      const descriptions=numeric(rule.key)?['从小到大','从大到小']:rule.key==='snapshotDate'?['从旧到新','从新到旧']:['升序 A–Z','降序 Z–A'];
+      descriptions.forEach((v,j)=>order.add(new Option(v,String(j))));
+      order.value=rule.descending?'1':'0';
+      field.onchange=()=>{rule.key=field.value;render();};
+      order.onchange=()=>{rule.descending=order.value==='1';render();};
+      line.append('第 '+(i+1)+' 条',field,order);
+      function action(label,disabled,run){
+        const btn=document.createElement('button');btn.type='button';btn.className='wh-btn';btn.textContent=label;btn.disabled=disabled;
+        btn.onclick=()=>{run();render();};line.append(btn);
+      }
+      action('上移',i===0,()=>{[levels[i-1],levels[i]]=[levels[i],levels[i-1]];});
+      action('下移',i===levels.length-1,()=>{[levels[i+1],levels[i]]=[levels[i],levels[i+1]];});
+      action('移除',false,()=>levels.splice(i,1));
+      editor.append(line);
+    });
+    page.querySelector('.age-add').disabled=levels.length===columns.length;
+  }

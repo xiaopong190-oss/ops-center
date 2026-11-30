@@ -2294,3 +2294,13 @@ export function fastSellerCoverage(facts, {sid='ALL', skuQuery=''}={}) {
   rows.sort((a,b)=>(a.riskDays??Infinity)-(b.riskDays??Infinity)||String(a.sku).localeCompare(String(b.sku)));
   return {rows,end,start7,start14,has7,has14};
 }
+
+
+export function warehouseProductMatch(products,query='') {
+  const term=query.trim().toLowerCase();
+  if (!term) return ()=>true;
+  const key=r=>JSON.stringify([String(r.sid),r.sku]);
+  const matches=r=>[r.sku,r.asin,r.title].some(v=>String(v??'').toLowerCase().includes(term));
+  const keys=new Set(products.filter(matches).map(key));
+  return row=>keys.has(key(row))||matches(row);
+}

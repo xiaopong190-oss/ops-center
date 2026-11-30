@@ -2242,3 +2242,55 @@ export function buildReturnOrders(workspace) {
       category:events.length?(refund>0?'退货并退款':'实物退货'):refund>0?'仅退款':refund===0?'无退货退款':'退款待核'};
   });
 }
+
+/** A listing may sell several units in one order. Screen by orders, forecast with units. */
+export function fastSellerCoverage(facts, {sid='ALL', skuQuery=''}={}) {
+  const end=facts.dataAsOf, start7=addDays(end,-6), start14=addDays(end,-13);
+  const covered=start=>Array.isArray(facts.orders) && facts.orderCoverage?.from<=start && facts.orderCoverage?.to>=end;
+  const has7=covered(start7), has14=covered(start14);
+  const id=(s,k)=>JSON.stringify([String(s),k]);
+  const products=new Map((facts.products||[]).map(p=>[id(p.sid,p.sku),p]));
+  const stores=new Map((facts.stores||[]).map(s=>[String(s.sid),s]));
+  const sales=new Map(), seen=new Set();
+  for (const o of facts.orders||[]) {
+    if (!o.orderId || !o.sku || (sid!=='ALL' && String(o.sid)!==sid) || VALID_ORDER_EXCLUDE_STATUSES.has(String(o.status).toLowerCase())) continue;
+    const date=formatDateInTimeZone(o.orderDate,stores.get(String(o.sid))?.timezone||'UTC');
+    if (!date || date<start14 || date>end) continue;
+    const key=id(o.sid,o.sku), line=JSON.stringify([key,o.orderId,o.lineId]);
+    if (seen.has(line)) continue;
+    seen.add(line);
+    if (!sales.has(key)) sales.set(key,{sid:o.sid,sku:o.sku,seven:new Set(),fourteen:new Set(),units7:0,units14:0});
+    const s=sales.get(key), qty=o.quantity==null||o.quantity===''?NaN:Number(o.quantity);
+    s.fourteen.add(o.orderId);s.units14+=qty;
+    if (date>=start7) {s.seven.add(o.orderId);s.units7+=qty;}
+  }
+  const stock=new Map();
+  for (const s of facts.inventorySnapshots||[]) {
+    const key=id(s.sid,s.sku);
+    if (!sales.has(key)||!s.date||s.date>end) continue;
+    if (!stock.has(key)) stock.set(key,new Map());
+    const warehouses=stock.get(key), prev=warehouses.get(s.warehouseId);
+    const units=s.availableQty==null||s.availableQty===''?NaN:Number(s.availableQty);
+    if (!prev||s.date>prev.date) warehouses.set(s.warehouseId,{date:s.date,units});
+    else if (s.date===prev.date) prev.units+=units;
+  }
+  const rows=[];
+  for (const [key,s] of sales) {
+    const p=products.get(key)||{};
+    if (![s.sku,p.asin,p.title].some(v=>String(v||'').toLowerCase().includes(skuQuery.trim().toLowerCase()))) continue;
+    const orders7=has7?s.seven.size:null, orders14=has14?s.fourteen.size:null;
+    if (!(orders7>21||orders14>42)) continue;
+    const snapshots=[...(stock.get(key)?.values()||[])];
+    const fresh=snapshots.length>0 && snapshots.every(r=>r.date===end&&Number.isFinite(r.units)&&r.units>=0);
+    const units=fresh?snapshots.reduce((n,r)=>n+r.units,0):null;
+    const days=(window,qty,valid)=>valid&&units!=null&&qty>0 ? units*window/qty : null;
+    const days7=days(7,s.units7,has7),days14=days(14,s.units14,has14);
+    const valid=[days7,days14].filter(d=>d!=null);
+    const riskDays=valid.length?Math.min(...valid):null;
+    const priority=riskDays==null?'待核':riskDays<30?'P0':riskDays<60?'P1':'P2';
+    rows.push({sid:s.sid,store:stores.get(String(s.sid))?.name||s.sid,sku:s.sku,asin:p.asin,title:p.title,
+      orders7,orders14,units7:has7?s.units7:null,units14:has14?s.units14:null,units,days7,days14,riskDays,priority});
+  }
+  rows.sort((a,b)=>(a.riskDays??Infinity)-(b.riskDays??Infinity)||String(a.sku).localeCompare(String(b.sku)));
+  return {rows,end,start7,start14,has7,has14};
+}

@@ -459,3 +459,26 @@ test('无实物退货也可退款；缺少订单的退货保留单号和缺项',
   assert.equal(b.orderId,'B');assert.equal(b.profit,null);assert.equal(b.returnUnits,1);
   line.refundTotal=null;assert.equal(buildReturnOrders(ws)[0].profit,null);
 });
+
+import {fastSellerCoverage} from './warehouse-model.mjs';
+test('畅销筛选以单数去重，库存预测按件数，30天和60天属于下一档',()=>{
+  const end='2026-11-14';
+  const orders=Array.from({length:22},(_,i)=>({sid:'1',sku:'X',orderId:String(i),lineId:'L',quantity:2,orderDate:end}));
+  const snap={sid:'1',sku:'X',warehouseId:'W',date:end,availableQty:200};
+  const facts={dataAsOf:end,stores:[],products:[],orders:[...orders,orders[0],{...orders[0],lineId:'L2',quantity:5},
+    {...orders[0],orderId:'void',status:'cancelled'}],orderCoverage:{from:'2026-11-01',to:end},inventorySnapshots:[snap]};
+  const read=()=>fastSellerCoverage(facts).rows[0];
+  assert.deepEqual([read().orders7,read().units7,read().orders14,read().priority],[22,49,22,'P0']);
+  snap.availableQty=210;assert.equal(read().priority,'P1');
+  snap.availableQty=420;assert.equal(read().priority,'P2');
+  snap.date='2026-11-13';assert.equal(read().priority,'待核');
+  facts.orders=orders.slice(0,21);assert.equal(read(),undefined);
+});
+test('14天独立达标；覆盖不足不外推，近期变慢仍按较短窗口预警',()=>{
+  const end='2026-11-14',facts={dataAsOf:end,orderCoverage:{from:'2026-11-01',to:end},stores:[],products:[],
+    orders:Array.from({length:43},(_,i)=>({sid:'1',sku:'A',orderId:String(i),quantity:1,orderDate:'2026-11-03'})),
+    inventorySnapshots:[{sid:'1',sku:'A',warehouseId:'W',date:end,availableQty:0}]};
+  const row=fastSellerCoverage(facts).rows[0];assert.equal(row.days7,null);assert.equal(row.days14,0);assert.equal(row.priority,'P0');
+  facts.orderCoverage.from='2026-11-06';assert.equal(fastSellerCoverage(facts).rows.length,0);
+  facts.orders.forEach(o=>o.orderDate=end);assert.equal(fastSellerCoverage(facts).rows[0].orders14,null);
+});

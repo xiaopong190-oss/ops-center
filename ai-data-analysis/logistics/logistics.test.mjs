@@ -1089,6 +1089,12 @@ test('场景10：真实模式拒绝演示同步写入，演示账簿与真实账
   assert.equal((await post(liveBase, '/api/logistics/sync', { mode: 'live' })).status, 200);
   assert.equal((await post(demoBase, '/api/logistics/sync', { mode: 'demo' })).status, 200);
 
+  const workspace = await (await fetch(liveBase + '/api/workspace')).json();
+  assert.equal(workspace.logistics.shipmentCount, 1);
+  assert.equal(workspace.logistics.dataMode, 'live');
+  const refreshed = await (await fetch(liveBase + '/api/logistics/overview')).json();
+  assert.equal(workspace.logistics.lastSyncedAt, refreshed.lastSyncedAt);
+
   const liveShips = (await (await fetch(liveBase + '/api/logistics/shipments')).json()).items;
   const demoShips = (await (await fetch(demoBase + '/api/logistics/shipments')).json()).items;
   assert.equal(liveShips.length, 1);

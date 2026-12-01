@@ -61,17 +61,35 @@ export function createLogisticsRouter({ directory, client = null, providers = nu
     if (useDemo) {
       return { effectiveClient: createDemoLogisticsClient(), dataMode: 'demo' };
     }
+    // Fallback for unit/integration tests that inject a mock client directly (not providers.source)
+    if (!demo && client && client !== providers?.source) {
+      return { effectiveClient: client, dataMode: 'live' };
+    }
     // Strictly call Lingxing via shared providers.source when configured
     const desc = providers?.describe?.();
     const selectedProvider = desc?.providers?.find(p => p.id === desc.selected);
     if (selectedProvider?.configured && providers?.source) {
       return { effectiveClient: providers.source, dataMode: 'live' };
     }
-    // Fallback for unit/integration tests that inject a mock client directly (not providers.source)
-    if (!demo && client && client !== providers?.source) {
-      return { effectiveClient: client, dataMode: 'live' };
-    }
     return { effectiveClient: null, dataMode: 'unconfigured' };
+  }
+
+  function synchronize(effectiveClient,dataMode,startDate,endDate,pageSize=200,seedDemoPricing=false){
+        activeSync ??= syncAllShops({
+          client: effectiveClient,
+          store,
+          startDate,
+          endDate,
+          pageSize: pageSize,
+          dataMode
+        }).then(result => {
+          if (dataMode === 'demo' && seedDemoPricing) {
+            seedDemoPricingAndFees(store);
+          }
+          return result;
+        }).finally(() => { activeSync = null; });
+
+    return activeSync;
   }
 
   async function handle(req, res, url, send) {
@@ -119,21 +137,7 @@ export function createLogisticsRouter({ directory, client = null, providers = nu
         const endDate = body.endDate || new Date().toISOString().slice(0, 10);
         const startDate = body.startDate || new Date(Date.now() - 90 * 86400000).toISOString().slice(0, 10);
 
-        activeSync ??= syncAllShops({
-          client: effectiveClient,
-          store,
-          startDate,
-          endDate,
-          pageSize: Number(body.pageSize) || 200,
-          dataMode
-        }).then(result => {
-          if (dataMode === 'demo' && body.seedDemoPricing !== false) {
-            seedDemoPricingAndFees(store);
-          }
-          return result;
-        }).finally(() => { activeSync = null; });
-
-        const result = await activeSync;
+        const result = await synchronize(effectiveClient,dataMode,startDate,endDate,Number(body.pageSize)||200,body.seedDemoPricing!==false);
         send(200, result);
         return true;
       }
@@ -415,6 +419,10 @@ export function createLogisticsRouter({ directory, client = null, providers = nu
     store.close();
   }
 
-  return { handle, store, scheduler, close };
+  return { handle, store, scheduler, close, syncLive(start,end){
+    const {effectiveClient}=resolveClient('live');
+    if(!effectiveClient)throw Error('领星物流连接未配置');
+    return synchronize(effectiveClient,'live',start,end);
+  } };
 }
 

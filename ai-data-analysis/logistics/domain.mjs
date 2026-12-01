@@ -580,6 +580,7 @@ export function computeCarrierRatings(records, config = DEFAULT_CONFIG, samplePe
           carrierId: cid,
           carrierName: row.carrierName || cid,
           totalShipments: 0,
+          shipmentKeys: new Set(),
           determinableDelivered: 0,
           onTimeOrEarly: 0,
           delayed: 0,
@@ -588,11 +589,18 @@ export function computeCarrierRatings(records, config = DEFAULT_CONFIG, samplePe
           unknownArrival: 0,
           totalWeight: 0,
           totalEffectiveFreight: 0,
-          pricedShipments: 0,
           liableDefectShipments: new Set()
         });
       }
       const stat = byCarrier.get(cid);
+      if (row.weightNum > 0 && row.effectiveFreightNum != null && row.effectiveFreightNum >= 0) {
+        stat.totalWeight += row.weightNum;
+        stat.totalEffectiveFreight += row.effectiveFreightNum;
+      }
+      const shipmentKey = row.shipmentKey ?? row;
+      if (row.hasVerifiedLiableDefect) stat.liableDefectShipments.add(shipmentKey);
+      if (stat.shipmentKeys.has(shipmentKey)) continue;
+      stat.shipmentKeys.add(shipmentKey);
       stat.totalShipments += 1;
 
       if (row.arrivalStatus === 'early' || row.arrivalStatus === 'on_time') {
@@ -609,15 +617,6 @@ export function computeCarrierRatings(records, config = DEFAULT_CONFIG, samplePe
         stat.unknownArrival += 1;
       }
 
-      if (row.weightNum > 0 && row.effectiveFreightNum != null && row.effectiveFreightNum >= 0) {
-        stat.totalWeight += row.weightNum;
-        stat.totalEffectiveFreight += row.effectiveFreightNum;
-        stat.pricedShipments += 1;
-      }
-
-      if (row.hasVerifiedLiableDefect) {
-        stat.liableDefectShipments.add(row.shipmentKey);
-      }
     }
 
     // Compute peer-group weighted unit prices for median benchmark

@@ -13,7 +13,7 @@ import {nativeGateway} from './native-gateway.mjs';
 import {createLogisticsRouter} from '../logistics/router.mjs';
 
 const trackerPage = new URL('../../modules/new-product-tracker/index.html',import.meta.url);
-const systemFiles = new Set(['home.html','home.css','home.js','Main.dc.html','advertising.html','tracker.html','logistics.html','logistics.css','logistics.js','connections.html','connections.js','global-navigation.css','global-navigation.js','support.js','vendor/react.js','vendor/react-dom.js']);
+const systemFiles = new Set(['home.html','home.css','home.js','Main.dc.html','advertising.html','tracker.html','logistics.html','logistics.css','logistics.js','logistics-home.js','connections.html','connections.js','global-navigation.css','global-navigation.js','support.js','vendor/react.js','vendor/react-dom.js']);
 export function service({directory,providers=connections(),client=providers.source,demo=false,loadModel}) {
   const logistics=createLogisticsRouter({directory,client,providers,demo});
 
@@ -69,6 +69,7 @@ export function service({directory,providers=connections(),client=providers.sour
   async function workspace(){
     await initialize();
     const {nativeAds,...publicData}=published;
+    publicData.logistics=logistics.store.getStats();
     return {...publicData,...(lastError?{syncError:lastError,...(!published.syncedAt?{error:lastError}:{})}:{}),fees:await fees()};
   }
   async function bootstrap(){

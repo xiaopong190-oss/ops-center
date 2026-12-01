@@ -47,7 +47,7 @@ async function fetchDispatchIndex({ client, shopSid, startDate, endDate, pageSiz
   const snToFbaIds = new Map(); // shipment_sn -> Set<fba_shipment_id>
   let offset = 0;
   let pages = 0;
-  while (pages < 200) {
+  while (true) {
     const resp = await callWithRetry(
       () => client.read(FBA_DISPATCH_LIST_PATH, {
         sids: shopSid,
@@ -72,8 +72,16 @@ async function fetchDispatchIndex({ client, shopSid, startDate, endDate, pageSiz
     }
     offset += list.length;
     pages += 1;
-    const total = Number(resp.total ?? resp.data?.total ?? list.length);
-    if (list.length === 0 || offset >= total) break;
+    const rawTotal = resp.total ?? resp.data?.total;
+    if (rawTotal != null) {
+      const total = Number(rawTotal);
+      if (!Number.isSafeInteger(total) || total < 0) throw new Error('领星发货单分页总数无效');
+      if (offset >= total) break;
+      if (!list.length) throw new Error('领星发货单分页中断');
+    } else if (list.length < pageSize) {
+      break;
+    }
+    if (pages >= 2000) throw new Error('领星发货单索引超过分页上限，请缩短同步范围');
   }
   return { fbaIdToSns, snToFbaIds };
 }
@@ -129,6 +137,9 @@ export async function syncShopShipments({
       throw new Error('领星 FBA 货件列表分页 total 缺失或无效');
     }
     expectedTotal = pageTotal;
+    if (!rawList.length && offset < expectedTotal) {
+      throw new Error(`领星 FBA 货件分页中断（已读 ${offset} / 共 ${expectedTotal}）`);
+    }
 
     const rows = rawList.filter(r => String(r.sid ?? r.store_id ?? shopSid) === shopSid);
 
@@ -203,7 +214,7 @@ export async function syncShopShipments({
     }
 
     const nextOffset = offset + rawList.length;
-    const isCompleted = rawList.length === 0 || nextOffset >= expectedTotal;
+    const isCompleted = nextOffset >= expectedTotal;
     const latestSourceUpdated = normalized.reduce(
       (max, item) => (item.sourceUpdatedAt > max ? item.sourceUpdatedAt : max),
       ''
@@ -227,9 +238,6 @@ export async function syncShopShipments({
     offset = nextOffset;
 
     if (isCompleted) break;
-    if (rawList.length === 0 && offset < expectedTotal) {
-      throw new Error(`领星 FBA 货件分页中断（已读 ${offset} / 共 ${expectedTotal}）`);
-    }
   }
 
   return {

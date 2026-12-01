@@ -1,31 +1,31 @@
 {
-  "updatedAt": "2026-11-30T06:17:00.825Z",
+  "updatedAt": "2026-12-01T14:22:04.033Z",
   "source": "aboutamazon.com/news/feed",
   "sourceLabel": "Amazon 官方新闻",
   "items": [
     {
-      "title": "How the AWS Nitro System protects customers’ most sensitive data",
-      "link": "https://www.aboutamazon.com/news/aws/aws-nitro-system-customer-data-privacy?utm_source=rss",
-      "pubDate": "Wed, 25 Nov 2026 20:16:16 GMT",
-      "date": "11/25",
-      "summary": "Designed so AWS operators cannot access customer data, the Nitro System is the first formally verified hypervisor deployed in a commercial c",
+      "title": "What’s new on Prime Video in December 2026, including the final season of ‘Maxton Hall’ and new holiday movie ‘The Man with the Bag’",
+      "link": "https://www.aboutamazon.com/news/entertainment/prime-video-december-films-shows-sports-2026?utm_source=rss",
+      "pubDate": "Tue, 01 Dec 2026 10:32:00 GMT",
+      "date": "12/1",
+      "summary": "From Arnold Schwarzenegger’s holiday heist comedy to ‘The Devil’s Hour’ Season 3, here is everything coming to Prime Video in December.",
+      "category": "Entertainment"
+    },
+    {
+      "title": "The most-streamed artists, songs, and albums of 2026 on Amazon Music",
+      "link": "https://www.aboutamazon.com/news/entertainment/amazon-music-most-streamed-2026?utm_source=rss",
+      "pubDate": "Tue, 01 Dec 2026 05:00:07 GMT",
+      "date": "12/1",
+      "summary": "You can also see your top artists, songs, albums, podcasts, audiobooks, and more with your personalized 2026 Delivered recap.",
+      "category": "Entertainment"
+    },
+    {
+      "title": "AWS re:Invent 2026: AI innovations, AWS news and launches",
+      "link": "https://www.aboutamazon.com/news/aws/aws-re-invent-2026-ai-news-updates?utm_source=rss",
+      "pubDate": "Tue, 01 Dec 2026 03:31:51 GMT",
+      "date": "12/1",
+      "summary": "Catch up on the biggest announcements from day 1 of AWS re:Invent 2026, including AWS Amplify, Project C2, AWS Quick updates, and Shared Kir",
       "category": "AWS"
-    },
-    {
-      "title": "Amazon Autos is coming to the UK—the first country outside the US",
-      "link": "https://www.aboutamazon.com/news/retail/amazon-autos-uk?utm_source=rss",
-      "pubDate": "Wed, 25 Nov 2026 05:50:05 GMT",
-      "date": "11/25",
-      "summary": "UK customers will be able to browse real-time dealer inventory, see upfront pricing, get an instant trade-in valuation, and connect with a l",
-      "category": "Retail"
-    },
-    {
-      "title": "How Amazon Leo's satellites launch with help from 13 European countries",
-      "link": "https://www.aboutamazon.com/news/amazon-leo/amazon-leo-ariane-space?utm_source=rss",
-      "pubDate": "Tue, 24 Nov 2026 21:21:07 GMT",
-      "date": "11/24",
-      "summary": "More than 600 European businesses help build the rockets that carry Amazon Leo satellites into orbit—working together 'like an orchestra.'",
-      "category": "Amazon Leo"
     }
   ]
 }

@@ -456,7 +456,7 @@ const axMoney=v=>Math.abs(v)>=10000?(v/10000).toFixed(Math.abs(v)%10000?1:0)+'�
 const axPct=v=>(v*100).toFixed(Math.abs(v)<0.1&&v!==0?1:0)+'%';
 function tipFor(l,r){const c=perfCalc(l,[r]);
   return `${r.from} ~ ${r.to||''}\n销售额 ${moneyS(c.S.sales)} · ${c.S.units} 件\n净利润 ${moneyS(c.net)}\nTACoS ${pct(c.tacos)} · 保本 ${pct(c.beTacos)}\nCPA ${money2(c.cpa)} · CVR ${pct(c.cvr)}\n退货率 ${pct(c.retRate)}`;}
-function productFor(l){return window.systemData?.products?.find(p=>p.id===l?.id||(p.sid===l?.sid&&p.sku===l?.sku));}
+function productFor(l){return window.systemData?.products?.find(p=>p.id===l?.id||(p.sid===l?.sid&&p.sku===l?.sku&&(!l.asin||l.asin===p.asin)));}
 function norm(id,raw){
   const d=merge(defaults(),raw||{});d.id=id;
   for(const key of ['logistics','content','promo','reviews','econ'])if(!isObj(d[key]))d[key]=defaults()[key];
@@ -478,7 +478,7 @@ function norm(id,raw){
   ['bad','plan'].forEach(k=>{if(!Array.isArray(d.reviews[k]))d.reviews[k]=[];});
   const p=productFor(d);
   if(p){
-    Object.assign(d,{sid:p.sid,sku:p.sku,asin:p.asin,name:p.name,site:p.site,store:window.systemData.shops.find(s=>s.sid===p.sid)?.name});
+    Object.assign(d,{sid:p.sid,sku:p.sku,asin:p.asin,name:p.name,owner:p.operatorName||d.owner,site:p.site,store:window.systemData.shops.find(s=>s.sid===p.sid)?.name});
     d.content.frontUrl=p.url;
     Object.assign(d.econ,{price:p.price,cogs:p.cogs,head:p.head,fba:p.fba,commission:p.price>0?100*p.commission/p.price:null});
   }
@@ -573,6 +573,7 @@ function strip(l){const c=clone(l);delete c.id;return c;}
 
 /* ---------- render ---------- */
 function isEditing(){const a=document.activeElement;return a&&document.getElementById('app').contains(a)&&/^(INPUT|TEXTAREA|SELECT)$/.test(a.tagName)&&a.type!=='checkbox';}
+function flushPendingRender(){if(pending)render();}
 function render(force){
   if(!force&&(isEditing()||pointerBusy)){pending=true;return;}
   pending=false;
@@ -1135,7 +1136,7 @@ function perfView(l,editorsOnly=false,previewOnly=false){
   };
   let h=`<div class="panel"><div class="ph"><h2>经营数据</h2>${seg([['4w','近 4 周'],['12w','近 12 周'],['all','全部']],state.range,'range','时间范围')}</div>
    ${master?`<div class="kpis">
-    ${kpi('订单数',selectedShop&&!master.error?new Set(orders.map(r=>r.orderId)).size:'—',selectedShop?selectedShop.name:'待匹配领星店铺')}
+    ${kpi('订单数',selectedShop&&!master.error?new Set(orders.map(r=>r.orderId)).size:'—',selectedShop?esc(selectedShop.name):'待匹配领星店铺')}
     ${kpi('销售件数',selectedShop&&!master.error?units:'—',start+' 至 '+end)}
     ${kpi('销售额',total('sales'),'订单商品行合计')}
     ${kpi('领星毛利',total('profit'),'订单原币')}
@@ -1260,9 +1261,9 @@ function perfLiveInput(changedField=''){
 const app=document.getElementById('app');
 app.addEventListener('input',event=>{if(event.target.dataset.f?.startsWith('econ.'))perfLiveInput(event.target.dataset.f);else if(event.target.dataset.pf)perfPreviewPeriodInput(event.target);});
 document.addEventListener('pointerdown',()=>{pointerBusy=true;},true);
-document.addEventListener('pointerup',()=>{setTimeout(()=>{pointerBusy=false;flush();},0);},true);
-document.addEventListener('pointercancel',()=>{pointerBusy=false;flush();},true);
-app.addEventListener('focusout',()=>setTimeout(flush,0));
+document.addEventListener('pointerup',()=>{setTimeout(()=>{pointerBusy=false;flushPendingRender();},0);},true);
+document.addEventListener('pointercancel',()=>{pointerBusy=false;flushPendingRender();},true);
+app.addEventListener('focusout',()=>setTimeout(flushPendingRender,0));
 
 app.addEventListener('click',e=>{
   const t=e.target.closest('[data-act]');if(!t)return;const a=t.dataset.act;
@@ -1395,12 +1396,16 @@ app.addEventListener('submit',e=>{
 const LOCAL=!(window.claude&&window.claude.use);
 function localDb(){
   const KEY=window.trackerSourceMode?'ai-tracker-'+(window.systemData?.dataset||window.trackerSourceMode):'xinpin-tracker-db';let data={};try{data=JSON.parse(localStorage.getItem(KEY)||'{}')||{};}catch(e){data={};}
-  if(window.systemData?.products && data.catalogVersion!==window.systemData.demoCatalogVersion){
+  const version=window.systemData?.mode==='live'?window.systemData.syncedAt:window.systemData?.demoCatalogVersion;
+  if(window.systemData?.products && data.catalogVersion!==version){
     for(const p of window.systemData.products){
-      const tracked=Object.entries(data).some(([key,l])=>key.startsWith('links/')&&(key==='links/'+p.id||(l.sid===p.sid&&l.sku===p.sku)));
-      if(!tracked)data['links/'+p.id]={sid:p.sid,sku:p.sku};
+      const tracked=Object.entries(data).some(([key,l])=>key.startsWith('links/')&&(key==='links/'+p.id||(l.sid===p.sid&&l.sku===p.sku&&(!l.asin||l.asin===p.asin))));
+      if(!tracked){
+        const id=window.systemData.mode==='live'?encodeURIComponent(p.id):p.id;
+        data['links/'+id]={sid:p.sid,sku:p.sku,asin:p.asin};
+      }
     }
-    data.catalogVersion=window.systemData.demoCatalogVersion;
+    data.catalogVersion=version;
     localStorage.setItem(KEY,JSON.stringify(data));
   }
   const subs=new Set();

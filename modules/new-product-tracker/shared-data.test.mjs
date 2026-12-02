@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
 import vm from 'node:vm';
 
-test('live snapshots retain tracking edits and distinguish shop, ASIN and SKU', () => {
+test('旧目录、人工编辑与历史货件不进入新名单，重新指定的款跨刷新保留', () => {
   const html = readFileSync(new URL('./index.html', import.meta.url), 'utf8');
   const factory = html.slice(html.indexOf('function localDb(){')).split('return{')[0];
   const storage = new Map();
@@ -18,11 +18,10 @@ test('live snapshots retain tracking edits and distinguish shop, ASIN and SKU', 
   const previous={catalogVersion:'first','links/unselected':record,
     'links/edited':{...record,owner:'负责人'},'links/referenced':record,'ships/one':{linkId:'referenced'}};
   storage.set('ai-tracker-live',JSON.stringify(previous));
-  const next=hydrate();
-  assert.equal(next['links/unselected'],undefined);
-  assert.equal(next['links/edited'].owner,'负责人');
-  assert.equal(next['links/referenced'].asin,'A');
-  assert.equal(next['ships/one'].linkId,'referenced');
+  assert.deepEqual(Object.keys(hydrate()),[]);
+  assert.deepEqual(JSON.parse(storage.get('ai-tracker-live')),previous);
+  const designated={'links/designated':record};
+  storage.set('ai-tracker-designated-v1-live',JSON.stringify(designated));
   master.syncedAt='second';
-  assert.deepEqual(Object.keys(hydrate()),Object.keys(next));
+  assert.deepEqual(JSON.parse(JSON.stringify(hydrate())),designated);
 });

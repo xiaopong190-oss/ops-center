@@ -1,6 +1,7 @@
 import { createHash, createCipheriv } from 'node:crypto';
 
 const ORIGIN = 'https://openapi.lingxing.com';
+export const trackerTrendPath='/basicOpen/salesAnalysis/productPerformance/performanceTrendByHour';
 const shopsPath='/erp/sc/data/seller/lists';
 const FBA_LIST_PATH='/erp/sc/data/fba_report/shipmentList';
 const FBA_DISPATCH_LIST_PATH='/erp/sc/routing/storage/shipment/getInboundShipmentList';
@@ -9,7 +10,7 @@ const LOGISTICS_PATHS = new Set([FBA_LIST_PATH, FBA_DISPATCH_LIST_PATH, FBA_DETA
 const READ_PATHS = new Set([
   '/erp/sc/data/mws/orderDetail',
   '/erp/sc/data/mws/orders',
-  shopsPath,
+  trackerTrendPath, shopsPath,
   ...LOGISTICS_PATHS
 ]);
 export function sign(params, appId) {
@@ -66,6 +67,8 @@ export class LingxingClient {
     const result=await response.json();
     if (String(result.code) === '3001008' && attempt < 3) { await this.pause(1100 * 2 ** attempt); return this.read(path,body,attempt+1); }
     if (String(result.code) !== '0') throw new Error(`领星业务返回错误码 ${String(result.code).replace(/[^\w-]/g,'').slice(0,32)}`);
+    if (path === trackerTrendPath && !Array.isArray(result.data?.list))throw Error('领星 360 小时数据格式无效');
+    if (path === trackerTrendPath)return result;
     if (path === FBA_LIST_PATH) {
       if (!result.data || typeof result.data !== 'object' || Array.isArray(result.data) || !Array.isArray(result.data.list)) {
         throw new Error('领星货件列表响应结构变化（缺少 data.list），已停止同步');

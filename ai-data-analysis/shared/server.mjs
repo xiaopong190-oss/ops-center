@@ -1,3 +1,4 @@
+import {trackerTrendPath} from './lingxing.mjs';
 import http from 'node:http';
 import {warehouseProjection} from './warehouse-projection.mjs';
 import {financeProjection} from './finance-projection.mjs';
@@ -74,9 +75,13 @@ export function service({directory,providers=connections(),client=providers.sour
     publicData.logistics=logistics.store.getStats();
     return {...publicData,...(lastError?{syncError:lastError,...(!published.syncedAt?{error:lastError}:{})}:{}),fees:await fees()};
   }
-  async function bootstrap(){
+  function trackerMeta(master){
+    const {shops,mode,dataset,transport,from,to,syncedAt,error,syncError}=master;
+    return {shops,mode,dataset,transport,from,to,syncedAt,error,syncError,trackerScoped:true};
+  }
+  async function bootstrap(scoped=false){
     const master=await workspace();
-    const data=JSON.stringify(master).replaceAll('<','\\u003c');
+    const data=JSON.stringify(scoped?trackerMeta(master):master).replaceAll('<','\\u003c');
     return '<script>window.systemData='+data+';window.trackerSourceMode=window.systemData.mode;</script>';
   }
   async function savedRanges(){
@@ -131,6 +136,34 @@ export function service({directory,providers=connections(),client=providers.sour
         await synchronize();
         return send(lastError?502:200,{syncedAt:published.syncedAt,error:lastError});
       }
+      if(path.startsWith('/api/tracker/') && req.headers['sec-fetch-site']==='cross-site')return send(403,{error:'请从新品跟踪页查询'});
+      if(path==='/api/tracker/hourly' && req.method==='GET'){
+        const {sid,sku,asin,range}=Object.fromEntries(url.searchParams);
+        if(!/^\d+$/.test(sid||'') || !published.shops.some(s=>String(s.sid)===sid) ||
+          !sku?.trim() || sku.length>200 || (asin && !/^[A-Z0-9]{10}$/.test(asin)) ||
+          !['4w','12w','all'].includes(range))return send(400,{error:'请指定有效店铺、产品和日期范围'});
+        if(demo || !published.syncedAt)return send(503,{error:'小时趋势需要已连接的真实领星数据源'});
+        const end=published.to,days=range==='4w'?28:84;
+        const cutoff=new Date(Date.parse(end)-(days-1)*86400000).toISOString().slice(0,10);
+        const start=range==='all'||cutoff<published.from?published.from:cutoff;
+        const args={sids:sid,date_start:start,date_end:end,summary_field:asin?'asin':'msku',summary_field_value:asin||sku};
+        const reply=client.report?await client.report('analytics_trend_hour_info',args):await client.read(trackerTrendPath,args);
+        if(!Array.isArray(reply?.data?.list))return send(502,{error:'领星未返回小时趋势'});
+        return send(200,{from:start,to:end,currency:reply.data.currency_icon||'',hours:reply.data.list.map(({r_date,order_items,volume,amount})=>({hour:r_date,orders:order_items,units:volume,sales:amount}))});
+      }
+      if(path==='/api/tracker/product' && req.method==='GET'){
+        const sid=url.searchParams.get('sid'),sku=url.searchParams.get('sku'),asin=url.searchParams.get('asin');
+        if(!sid?.trim() || !sku?.trim())return send(400,{error:'请指定店铺和 SKU'});
+        const master=published;
+        if(!master.syncedAt)return send(503,{error:lastError||'等待全局领星数据同步'});
+        const matches=item=>String(item.sid)===sid && item.sku===sku && (!asin || item.asin===asin);
+        const products=(master.products||[]).filter(matches);
+        const rows=(master.rows||[]).filter(matches);
+        if(new Set([...products,...rows].map(item=>item.asin).filter(Boolean)).size>1)
+          return send(409,{error:'同店铺 SKU 对应多个 ASIN，请在编辑信息中指定 ASIN'});
+        const ids=new Set(products.map(p=>p.id));
+        return send(200,{products,rows,performance:(master.performance||[]).filter(r=>ids.has(r.linkId))});
+      }
       if(path==='/api/workspace' && req.method==='GET'){
         if(req.headers['sec-fetch-site']==='cross-site')return send(403,{error:'仅支持系统内访问'});
         const master=await workspace();
@@ -142,7 +175,7 @@ export function service({directory,providers=connections(),client=providers.sour
       }
       if (req.method==='GET' && path==='/system/board') {
         const page=await readFile(trackerPage,'utf8');
-        return send(200,'<!doctype html><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">'+await bootstrap()+page,'text/html; charset=utf-8');
+        return send(200,'<!doctype html><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">'+await bootstrap(true)+page,'text/html; charset=utf-8');
       }
       if (req.method==='GET' && path==='/system/growth.html') {
         res.writeHead(302,{Location:'/system/tracker.html'});return res.end();
@@ -153,7 +186,7 @@ export function service({directory,providers=connections(),client=providers.sour
         const type=file.endsWith('.css')?'text/css':/\.m?js$/.test(file)?'application/javascript':'text/html';
         let asset=await readFile(new URL('../'+file,import.meta.url));
         if(file==='home.html' || file==='Main.dc.html' || file==='advertising.html' || file==='tracker.html' || file==='logistics.html'){
-          asset=asset.toString().replace('<head>','<head>'+await bootstrap());
+          asset=asset.toString().replace('<head>','<head>'+await bootstrap(file==='tracker.html'));
         }
         return send(200,asset,type+'; charset=utf-8');
       }

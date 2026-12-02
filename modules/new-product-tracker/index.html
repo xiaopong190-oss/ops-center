@@ -301,7 +301,7 @@ const PHASES=[
   {name:'推排名 · 第 3–4 周',tactics:'核心词精准加价、SB 品牌 / SD 再营销、秒杀'},
   {name:'稳定期',tactics:'否定低转化词、品牌词防御、ACoS 控至目标'}
 ];
-const VIEWS=[['overview','总览'],['logistics','物流 · 到港'],['content','基础交付'],['promo','推广方案'],['reviews','评论维护'],['perf','经营数据']];
+const VIEWS=[['overview','总览'],['logistics','物流 · 到港'],['content','基础交付'],['promo','推广方案'],['reviews','评论维护'],['perf',window.systemData?.trackerScoped?'领星 ASIN 360':'经营数据']];
 const PF=['sessions','units','sales','adSpend','adSales','adOrders','returns'];
 const PF_NAME={sessions:'访客',units:'订单（件）',sales:'销售额',adSpend:'广告花费',adSales:'广告销售额',adOrders:'广告订单',returns:'退货（件）'};
 const METRICS=[['net','净利润'],['tacos','TACoS vs 保本'],['cvr','CVR'],['ret','退货率'],['cpa','CPA']];
@@ -456,6 +456,7 @@ const axMoney=v=>Math.abs(v)>=10000?(v/10000).toFixed(Math.abs(v)%10000?1:0)+'�
 const axPct=v=>(v*100).toFixed(Math.abs(v)<0.1&&v!==0?1:0)+'%';
 function tipFor(l,r){const c=perfCalc(l,[r]);
   return `${r.from} ~ ${r.to||''}\n销售额 ${moneyS(c.S.sales)} · ${c.S.units} 件\n净利润 ${moneyS(c.net)}\nTACoS ${pct(c.tacos)} · 保本 ${pct(c.beTacos)}\nCPA ${money2(c.cpa)} · CVR ${pct(c.cvr)}\n退货率 ${pct(c.retRate)}`;}
+function trackerQuery(l){return l.sid&&l.sku?new URLSearchParams({sid:l.sid,sku:l.sku,...(l.asin?{asin:l.asin}:{})}).toString():'';}
 function productFor(l){return window.systemData?.products?.find(p=>p.id===l?.id||(p.sid===l?.sid&&p.sku===l?.sku&&(!l.asin||l.asin===p.asin)));}
 function norm(id,raw){
   const d=merge(defaults(),raw||{});d.id=id;
@@ -635,7 +636,7 @@ function addForm(){
   const f=(id,label,ph,req,type)=>`<label class="fact" for="add-${id}">${label}<input class="in" id="add-${id}" name="${id}" type="${type||'text'}" placeholder="${esc(ph)}"${req?' required':''}></label>`;
   return `<form class="panel addbox" data-form="add">
   <div class="ph"><h2>新增链接</h2><span class="hint">一个 SKU 在一个帐号 / 店铺 / 站点下算一条链接</span></div>
-  <div class="facts">${f('sku','SKU *','如 TCQ100',true)}${f('name','品名','如 探测器')}${f('account','帐号','如 烈森拓创')}${window.systemData?`<label class="fact">店铺 / 站点<select name="sid" required><option value="">选择店铺</option>${window.systemData.shops.map(s=>`<option value="${esc(s.sid)}">${esc(s.name)} · ${esc(s.site)} · ${esc(s.sid)}</option>`).join('')}</select></label>`:f('store','店铺','如 HS')+f('site','站点 *','如 US / UK / DE',true)}${f('owner','负责运营','如 stella')}${f('launchDate','计划上架日','', false,'date')}${f('issue','当前问题点','如 缺红人视频')}</div>
+  <div class="facts">${f('sku','SKU *','如 TCQ100',true)}${window.systemData?.trackerScoped?f('asin','ASIN','选填，用于区分同店铺 SKU'):''}${f('name','品名','如 探测器')}${f('account','帐号','如 烈森拓创')}${window.systemData?`<label class="fact">店铺 / 站点<select name="sid" required><option value="">选择店铺</option>${window.systemData.shops.map(s=>`<option value="${esc(s.sid)}">${esc(s.name)} · ${esc(s.site)} · ${esc(s.sid)}</option>`).join('')}</select></label>`:f('store','店铺','如 HS')+f('site','站点 *','如 US / UK / DE',true)}${f('owner','负责运营','如 stella')}${f('launchDate','计划上架日','', false,'date')}${f('issue','当前问题点','如 缺红人视频')}</div>
   <div class="acts"><button class="btn primary" type="submit">创建</button><button class="btn" type="button" data-act="add-cancel">取消</button></div></form>`;
 }
 
@@ -745,7 +746,7 @@ const dateIn=(name)=>`<input class="in w-date" type="date" name="${name}" value=
 
 function stageView(L){
   if(!state.loaded)return emptyBox('正在读取共享数据…','稍等片刻。');
-  if(!L.length)return state.links.length?emptyBox('没有符合筛选的链接','换一个运营或站点试试。'):emptyBox('还没有新品链接','先新增一条链接，再来这里填写进度。',true);
+  if(!L.length)return state.links.length?emptyBox('没有符合筛选的链接','换一个运营或站点试试。'):emptyBox('还没有新品链接','运营选定店铺并录入 SKU 后，该产品才会加入跟踪。',true);
   const l=current(L);const s=derive(l);const v=state.view;
   const list=L.map(x=>{const xs=derive(x);const c=v==='perf'?perfHealth(x):stageOf(v,xs);
     return `<button class="li${x.id===l.id?' on':''}" data-act="sel" data-id="${esc(x.id)}"><span class="r1"><span class="sku">${esc(x.sku)}</span>${chip(c.tone,c.label)}</span><span class="ac">${esc(acct(x))}</span>${c.sub?`<span class="br">${esc(c.sub)}</span>`:''}</button>`;}).join('');
@@ -754,7 +755,7 @@ function stageView(L){
     <div class="detail">${detailHead(l,v==='perf'?perfHealth(l):stageOf(v,s))}${body}</div></section>`;
 }
 function detailHead(l,c){
-  const info=state.editInfo?`<div class="facts">${fact('SKU',inp(l,'sku'))}${fact('品名',inp(l,'name'))}${fact('帐号',inp(l,'account'))}${window.systemData?fact('店铺 / 站点','<select class="in" data-shared-shop="'+esc(l.id)+'" '+(productFor(l)?'disabled':'')+'><option value="">选择店铺</option>'+window.systemData.shops.map(s=>'<option value="'+esc(s.sid)+'" '+(shopFor(l)?.sid===s.sid?'selected':'')+'>'+esc(s.name+' · '+s.site+' · '+s.sid)+'</option>').join('')+'</select>'):fact('店铺',inp(l,'store'))+fact('站点',inp(l,'site'))}${fact('负责运营',inp(l,'owner'))}${fact('计划上架日',inp(l,'launchDate',{type:'date'}))}${fact('当前问题点',inp(l,'issue',{ph:'显示在总览矩阵里'}))}</div>`:'';
+  const info=state.editInfo?`<div class="facts">${fact('SKU',inp(l,'sku'))}${window.systemData?.trackerScoped?fact('ASIN',inp(l,'asin')):''}${fact('品名',inp(l,'name'))}${fact('帐号',inp(l,'account'))}${window.systemData?fact('店铺 / 站点','<select class="in" data-shared-shop="'+esc(l.id)+'" '+(productFor(l)?'disabled':'')+'><option value="">选择店铺</option>'+window.systemData.shops.map(s=>'<option value="'+esc(s.sid)+'" '+(shopFor(l)?.sid===s.sid?'selected':'')+'>'+esc(s.name+' · '+s.site+' · '+s.sid)+'</option>').join('')+'</select>'):fact('店铺',inp(l,'store'))+fact('站点',inp(l,'site'))}${fact('负责运营',inp(l,'owner'))}${fact('计划上架日',inp(l,'launchDate',{type:'date'}))}${fact('当前问题点',inp(l,'issue',{ph:'显示在总览矩阵里'}))}</div>`:'';
   const del=state.delAsk===l.id?`<span class="hint">删除这条链接和它所有阶段的记录？</span><button class="btn danger" data-act="del-yes">删除</button><button class="btn" data-act="del-no">取消</button>`
     :`<button class="btn" data-act="info">${state.editInfo?'收起':'编辑信息'}</button><button class="btn" data-act="del-ask">删除</button>`;
   return `<div class="panel"><div class="dh"><div style="display:flex;flex-direction:column;gap:4px;min-width:0">
@@ -1124,23 +1125,24 @@ function perfView(l,editorsOnly=false,previewOnly=false){
   const tacosCls=num(c.tacos)&&num(c.beTacos)?(c.tacos>c.beTacos?'bad':c.tacos>c.beTacos*0.8?'warn':'ok'):'';
   const master=window.systemData;
   const selectedShop=shopFor(l);
+  const unavailable=master?.error||window.trackerProductStatus?.(l);
   const end=master?.to||TODAY;
   const requestedStart=state.range==='all'?master?.from:addDays(end,state.range==='12w'?-83:-27);
   const start=master && requestedStart<master.from?master.from:requestedStart;
-  const orders=(master?.rows||[]).filter(r=>r.sid===selectedShop?.sid && r.sku===l.sku && (!l.asin || r.asin===l.asin) && String(r.date).slice(0,10)>=start && String(r.date).slice(0,10)<=end);
+  const orders=(window.trackerProductRows?.(l)||master?.rows||[]).filter(r=>r.sid===selectedShop?.sid && r.sku===l.sku && (!l.asin || r.asin===l.asin) && String(r.date).slice(0,10)>=start && String(r.date).slice(0,10)<=end);
   const units=orders.reduce((n,r)=>n+Number(r.quantity),0);
   const total=key=>{
-    if(!selectedShop || master.error || !orders.length || orders.some(r=>r[key]==null || !Number.isFinite(Number(r[key]))))return '—';
+    if(!selectedShop || unavailable || !orders.length || orders.some(r=>r[key]==null || !Number.isFinite(Number(r[key]))))return '—';
     const currencies=new Set(orders.map(r=>r.orderCurrency));
     return currencies.size===1 && orders[0].orderCurrency?orders[0].orderCurrency+' '+orders.reduce((n,r)=>n+Number(r[key]),0).toFixed(2):'—';
   };
-  let h=`<div class="panel"><div class="ph"><h2>经营数据</h2>${seg([['4w','近 4 周'],['12w','近 12 周'],['all','全部']],state.range,'range','时间范围')}</div>
+  let h=`<div class="panel"><div class="ph"><h2>${master?.trackerScoped?'领星 ASIN 360':'经营数据'}</h2>${seg([['4w','近 4 周'],['12w','近 12 周'],['all','全部']],state.range,'range','时间范围')}</div>
    ${master?`<div class="kpis">
-    ${kpi('订单数',selectedShop&&!master.error?new Set(orders.map(r=>r.orderId)).size:'—',selectedShop?esc(selectedShop.name):'待匹配领星店铺')}
-    ${kpi('销售件数',selectedShop&&!master.error?units:'—',start+' 至 '+end)}
+    ${kpi('订单数',selectedShop&&!unavailable?new Set(orders.map(r=>r.orderId)).size:'—',selectedShop?esc(selectedShop.name):'待匹配领星店铺')}
+    ${kpi('销售件数',selectedShop&&!unavailable?units:'—',start+' 至 '+end)}
     ${kpi('销售额',total('sales'),'订单商品行合计')}
     ${kpi('领星毛利',total('profit'),'订单原币')}
-   </div>${master.error?'<p class="hint">'+esc(master.error)+'</p>':''}`:
+   </div>${unavailable?'<p class="hint">'+esc(unavailable)+'</p>':''}`:
    recs.length?`<div class="kpis">
     ${kpi('销售额',moneyS(S.sales),S.units+' 件 · 均价 '+money2(c.price))}
     ${kpi('净利润',moneyS(c.net),'净利率 '+pct(c.margin),'',num(c.net)?(c.net<0?'neg':'pos'):'')}
@@ -1151,6 +1153,15 @@ function perfView(l,editorsOnly=false,previewOnly=false){
     ${kpi('ACoS',pct(c.acos),'广告销售额 '+moneyS(S.adSales))}
    </div>`:`<p class="hint">${all.length?'这个时间范围内没有记录，换「全部」看看。':'还没有经营数据。在下方「周期数据」里按周录入访客、订单、销售额、广告和退货，再把单件成本填好，就能算出 CPA、保本 TACoS 和净利润。'}</p>`}</div>`;
 
+  if(master?.trackerScoped){
+    const key=trackerQuery(l)+'&range='+state.range;
+    const trend=hourlyTrends.get(key);
+    h+='<section class="panel"><div class="ph"><h2>分时表现</h2><button class="btn" data-act="hourly" '+(trend?.loading?'disabled':'')+'>查询领星小时趋势</button></div>';
+    if(trend?.hours?.length){
+      h+='<p>'+esc(trend.from)+' 至 '+esc(trend.to)+' · '+esc(l.asin||l.sku)+'</p><table><thead><tr><th>小时</th><th>订单量</th><th>销量</th><th>销售额 '+esc(trend.currency)+'</th></tr></thead><tbody>'+trend.hours.map(r=>'<tr>'+[r.hour,r.orders,r.units,r.sales].map(v=>'<td>'+esc(v??'—')+'</td>').join('')+'</tr>').join('')+'</tbody></table>';
+    }else if(trend)h+='<p role="status">'+esc(trend.error||(trend.loading?'正在查询…':'所选时段没有数据'))+'</p>';
+    h+='</section>';
+  }
   const trialEcon=perfPreviewEcon(e),trial=perfTrialContext({...l,econ:trialEcon},c,recs),trialPrice=trial.price,trialUE=unitEcon({...l,econ:trialEcon},trialPrice,trial.rate);
   const linked=perfLinkedAnalysis(trialEcon,trial.c,trialUE,trial.recs);
   let be=editorsOnly?'':perfAnalysisHTML(trialEcon,trial.c,trialUE,trial.recs);
@@ -1265,8 +1276,21 @@ document.addEventListener('pointerup',()=>{setTimeout(()=>{pointerBusy=false;flu
 document.addEventListener('pointercancel',()=>{pointerBusy=false;flushPendingRender();},true);
 app.addEventListener('focusout',()=>setTimeout(flushPendingRender,0));
 
-app.addEventListener('click',e=>{
+const hourlyTrends=new Map();
+app.addEventListener('click',async e=>{
   const t=e.target.closest('[data-act]');if(!t)return;const a=t.dataset.act;
+  if(a==='hourly'){
+    const l=state.links.find(item=>item.id===state.sel);
+    if(!l?.sku||!l.sid)return;
+    const key=trackerQuery(l)+'&range='+state.range;
+    hourlyTrends.set(key,{loading:true});render(true);
+    try{
+      const response=await fetch('/api/tracker/hourly?'+key);
+      const result=await response.json();
+      hourlyTrends.set(key,response.ok?result:{error:result.error||'领星查询失败'});
+    }catch{hourlyTrends.set(key,{error:'领星查询失败，请重试'});}
+    render(true);return;
+  }
   if(a==='view'){state.view=t.dataset.v;state.delAsk=null;try{localStorage.setItem('xp-view',state.view);}catch(_){}render(true);window.scrollTo(0,0);}
   else if(a==='go'){state.view=t.dataset.v;state.sel=t.dataset.id;state.delAsk=null;state.shipSel=t.dataset.ship||null;state.shipFilter='all';try{localStorage.setItem('xp-view',state.view);}catch(_){}render(true);window.scrollTo(0,0);}
   else if(a==='sel'){state.sel=t.dataset.id;state.rejecting=null;state.delAsk=null;state.editInfo=false;state.shipSel=null;state.addingShip=false;state.shipFilter='all';render(true);}
@@ -1337,11 +1361,15 @@ app.addEventListener('submit',e=>{
   e.preventDefault();const f=e.target;const fd=Object.fromEntries(new FormData(f).entries());
   Object.keys(fd).forEach(k=>{fd[k]=String(fd[k]).trim();});
   if(f.dataset.form==='add'){
+    if(window.systemData?.trackerScoped && fd.asin){
+      fd.asin=fd.asin.toUpperCase();
+      if(!/^[A-Z0-9]{10}$/.test(fd.asin)){toast('ASIN 需要 10 位字母或数字');return;}
+    }
     if(window.systemData){const shop=shopFor(fd);if(!shop)return;fd.store=shop.name;fd.site=shop.site;}
     if(!fd.sku||!fd.site)return;
     const id=(fd.sku+'-'+(fd.store||fd.account||'x')+'-'+fd.site).toLowerCase().replace(/[^a-z0-9_-]+/g,'-').replace(/^-+|-+$/g,'').slice(0,60)+'-'+Math.random().toString(36).slice(2,6);
     const doc=Object.assign(strip(norm(id,{})),fd,{updatedAt:new Date().toISOString()});
-    state.links.push(norm(id,doc));state.adding=false;state.sel=id;state.view='logistics';
+    state.links.push(norm(id,doc));state.adding=false;state.sel=id;state.view=window.systemData?.trackerScoped?'perf':'logistics';
     try{localStorage.setItem('xp-view',state.view);}catch(_){}
     render(true);
     if(db)db.doc('links/'+id).set(doc).then(()=>toast('已创建 '+fd.sku),writeErr);
@@ -1396,16 +1424,14 @@ app.addEventListener('submit',e=>{
 const LOCAL=!(window.claude&&window.claude.use);
 function localDb(){
   const KEY=window.trackerSourceMode?'ai-tracker-'+(window.systemData?.dataset||window.trackerSourceMode):'xinpin-tracker-db';let data={};try{data=JSON.parse(localStorage.getItem(KEY)||'{}')||{};}catch(e){data={};}
-  const version=window.systemData?.mode==='live'?window.systemData.syncedAt:window.systemData?.demoCatalogVersion;
-  if(window.systemData?.products && data.catalogVersion!==version){
-    for(const p of window.systemData.products){
-      const tracked=Object.entries(data).some(([key,l])=>key.startsWith('links/')&&(key==='links/'+p.id||(l.sid===p.sid&&l.sku===p.sku&&(!l.asin||l.asin===p.asin))));
-      if(!tracked){
-        const id=window.systemData.mode==='live'?encodeURIComponent(p.id):p.id;
-        data['links/'+id]={sid:p.sid,sku:p.sku,asin:p.asin};
-      }
+  // Old catalog imports contained only these three fields. Preserve links with operator work.
+  if(window.systemData?.trackerScoped && data.catalogVersion!=null){
+    const referenced=new Set(Object.entries(data).filter(([key])=>/^(perf|ships)\//.test(key)).map(([,record])=>record.linkId));
+    for(const [key,record] of Object.entries(data)){
+      if(key.startsWith('links/') && !referenced.has(key.slice(6)) &&
+         Object.keys(record).every(field=>['sid','sku','asin'].includes(field)))delete data[key];
     }
-    data.catalogVersion=version;
+    delete data.catalogVersion;
     localStorage.setItem(KEY,JSON.stringify(data));
   }
   const subs=new Set();
@@ -1430,9 +1456,41 @@ render(true);
     db=await window.claude.use('db');
   }catch(e){db=null;}
   if(!db){state.loaded=true;state.live=false;render();return;}
-  db.collection('links').onSnapshot(snap=>{
-    state.links=snap.docs.filter(d=>d.exists).map(d=>norm(d.id,d.data()));
+  const productCache=new Map();
+  let latestLinks=[];
+  function applyLinks(){
+    const master=window.systemData;
+    if(master?.trackerScoped){
+      const values=[...productCache.values()];
+      for(const field of ['rows','performance','products'])master[field]=values.flatMap(entry=>entry[field]||[]);
+    }
+    state.links=latestLinks.map(d=>norm(d.id,d.data()));
     state.loaded=true;state.live=true;render();
+  }
+  function refreshProducts(){
+    const wanted=new Set(latestLinks.map(d=>trackerQuery(d.data())).filter(Boolean));
+    for(const key of productCache.keys())if(!wanted.has(key))productCache.delete(key);
+    for(const key of wanted){
+      if(productCache.has(key))continue;
+      const entry={};productCache.set(key,entry);
+      fetch('/api/tracker/product?'+key).then(async response=>{
+        const result=await response.json();
+        if(!response.ok)throw Error(result.error||'领星数据读取失败');
+        Object.assign(entry,result);
+      }).catch(error=>{entry.error=error.message;}).finally(()=>{
+        if(productCache.get(key)===entry)applyLinks();
+      });
+    }
+    window.trackerProductRows=l=>productCache.get(trackerQuery(latestLinks.find(d=>d.id===l.id)?.data()||l))?.rows||[];
+    window.trackerProductStatus=l=>{
+      const entry=productCache.get(trackerQuery(latestLinks.find(d=>d.id===l.id)?.data()||l));
+      return entry?.error || (entry?.rows?'':'等待读取指定产品');
+    };
+  }
+  db.collection('links').onSnapshot(snap=>{
+    latestLinks=snap.docs.filter(d=>d.exists);
+    if(window.systemData?.trackerScoped)refreshProducts();
+    applyLinks();
   },err=>{state.loaded=true;state.live=false;render();toast(err&&err.code==='revoked'?'访问权限已变更，页面变为只读。':'和共享存储的连接中断了，请刷新页面。');});
   db.collection('ships').onSnapshot(snap=>{
     state.ships=snap.docs.filter(d=>d.exists).map(d=>normShip(d.id,d.data()));render();

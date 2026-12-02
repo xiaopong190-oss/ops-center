@@ -63,13 +63,15 @@ if (source) {
   const settingsLink=document.createElement('a');
   settingsLink.href='./connections.html';
   settingsLink.textContent='API 与模型接入';
-  globalPanel.append(heading, status, settingsLink, button);
+  globalPanel.append(heading, status, settingsLink);
+  if (!source.trackerScoped) globalPanel.append(button);
   const channel = typeof BroadcastChannel === 'function' ? new BroadcastChannel('workspace-sync') : null;
   async function update(result) {
     if (result.error) {
       status.textContent = '同步失败 · ' + result.error + ' · ' + version;
     } else if (result.syncedAt && result.syncedAt !== source.syncedAt) {
       const app=document.querySelector('iframe');
+      if(source.trackerScoped){location.reload();return;}
       if(app){
         const response=await fetch('/api/workspace');
         if(!response.ok)throw Error('共享版本读取失败');

@@ -179,3 +179,31 @@ test('经营首页作为统一入口，三个模块均可独立打开并返回�
     assert.equal((await fetch(base+'/system/'+file)).status,200);
   }
 });
+
+test('新品入口按指定商品取数，小时趋势只请求所选单店铺和单品',async t=>{
+  const dir=await mkdtemp(join(tmpdir(),'tracker-scope-'));
+  const requests=[];
+  const client={read:async(path,args)=>{
+    requests.push({path,args});
+    return {data:{list:[{r_date:'09',volume:2,order_items:1,amount:'12.00'}],currency_icon:'$'}};
+  }};
+  const products=['A','B'].map(sku=>({sid:'1',sku,id:sku,asin:'B00000000'+sku}));
+  const server=service({directory:dir,client,loadModel:async()=>({shops:[{sid:'1'}],products,rows:products,
+    performance:products.map(p=>({linkId:p.id})),from:'2026-10-01',to:'2026-10-31'})});
+  server.listen(0,'127.0.0.1');await once(server,'listening');
+  t.after(async()=>{await new Promise(r=>server.close(r));await rm(dir,{recursive:true,force:true});});
+  const get=path=>fetch('http://127.0.0.1:'+server.address().port+path);
+  for(const path of ['/system/tracker.html','/system/board']){
+    const html=await(await get(path)).text();
+    const bootstrap=JSON.parse(html.match(/window.systemData=(.*?);window.trackerSourceMode=/)[1]);
+    assert.equal(bootstrap.trackerScoped,true);assert.equal(bootstrap.products,undefined);assert.equal(bootstrap.rows,undefined);
+  }
+  assert.equal((await get('/api/tracker/product')).status,400);
+  const selected=await(await get('/api/tracker/product?sid=1&sku=B')).json();
+  assert.deepEqual(selected.products,[products[1]]);assert.deepEqual(selected.rows,[products[1]]);
+  assert.deepEqual(selected.performance,[{linkId:'B'}]);assert.equal(requests.length,0);
+  assert.equal((await get('/api/tracker/hourly?sid=1,2&sku=B&range=4w')).status,400);
+  const trend=await(await get('/api/tracker/hourly?sid=1&sku=B&asin=B00000000B&range=4w')).json();
+  assert.deepEqual(trend.hours,[{hour:'09',orders:1,units:2,sales:'12.00'}]);
+  assert.deepEqual(requests[0].args,{sids:'1',date_start:'2026-10-04',date_end:'2026-10-31',summary_field:'asin',summary_field_value:'B00000000B'});
+});

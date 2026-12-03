@@ -318,6 +318,10 @@ body.orbit{margin:0;padding:18px clamp(12px,2.2vw,40px) 48px}
 .freight-events li{display:grid;grid-template-columns:minmax(116px,auto) 16px 1fr;gap:12px;align-items:center;min-height:48px}
 .freight-events time,.freight-events small{color:var(--muted);font-family:var(--mono);font-size:12px}
 .freight-events small{display:block;margin-top:3px}
+.freight-journey{border-top:1px solid var(--line);padding-top:12px;margin-top:14px}
+.freight-journey h3{margin:0;font-family:var(--mono)}
+.freight-journey>small{color:var(--muted)}
+.freight-events .undated i::after{background:var(--panel);outline:1px solid var(--muted)}
 .freight-events i{position:relative;align-self:stretch;border-left:1px solid var(--line)}
 .freight-events i::after{content:'';position:absolute;top:50%;left:-4px;width:7px;height:7px;border-radius:50%;background:var(--accent)}
 </style>
@@ -1086,16 +1090,22 @@ function liveFreightView(l,s){
   const phases={READY_TO_SHIP:'待发货',WORKING:'待发货',SHIPPED:'在途',IN_TRANSIT:'在途',DELIVERED:'到仓处理中',CHECK_IN:'到仓处理中',CHECKED_IN:'到仓处理中',RECEIVING:'到仓处理中',CLOSED:'已关闭',ERROR:'异常'};
   const ships=[...groups.values()].map(items=>{
     const r=items[0],phase=phases[String(r[1]).toUpperCase()]||r[1]||'未知状态';
-    return {id:r[0],phase,warehouse:r[2],planned:sum(items,4),received:sum(items,5),created:r[6],shipped:r[7],eta:r[8],arrived:r[9],firstReceipt:r[10]};
+    return {id:r[0],phase,warehouse:r[2],planned:sum(items,4),received:sum(items,5),created:r[6],shipped:r[7],eta:r[8],arrived:r[9],firstReceipt:r[10],putaway:r[11]};
   }).sort((a,b)=>String(b.created||'').localeCompare(String(a.created||'')));
   const buttons=['全部',...new Set(ships.map(x=>x.phase))],selected=buttons.includes(freightFilter)?freightFilter:'全部';
   const visible=ships.filter(x=>selected==='全部'||x.phase===selected);
   const error=cached?.error||data?.error;
   const stamp=data?.syncedAt?new Date(data.syncedAt).toLocaleString('zh-CN'):'';
   const summary=(label,value)=>'<div class="kpi"><span class="k">'+esc(label)+'</span><strong class="v">'+esc(data?.rows?value:'—')+'</strong></div>';
-  const events=visible.flatMap(sh=>[['创建',sh.created],['发货',sh.shipped],['实际到仓',sh.arrived],['首次接收',sh.firstReceipt]].filter(([,d])=>d).map(([label,d])=>[d,label,sh.id,sh.warehouse])).sort((a,b)=>String(b[0]).localeCompare(String(a[0])));
   const tableData=rows=>data?.rows?{rows}:{error:error||'正在读取领星货件…'};
-  const timeline=events.length?'<h2>货件时间线</h2><ol class="freight-events">'+events.map(([date,label,id,warehouse])=>'<li><time>'+esc(date)+'</time><i aria-hidden="true"></i><div><strong>'+esc(label)+'</strong><small>'+esc([id,warehouse].filter(Boolean).join(' · '))+'</small></div></li>').join('')+'</ol>':orbitDetail('货件时间线',[],data?.rows?{error:'该筛选下暂无已记录的时间节点'}:tableData([]));
+  const quantity=n=>n==null?'件数未返回':n+' 件';
+  const timeline=visible.length?'<h2>货件时间线</h2>'+visible.map(sh=>{
+    const nodes=[['创建',sh.created],['抵达',sh.arrived,sh.eta?'预计到仓 '+sh.eta:''],
+      ['应收货件',sh.shipped,quantity(sh.planned)+' · 按申报发货量','发货'],
+      ['实收件',sh.firstReceipt,quantity(sh.received)+' · 累计接收','首次接收'],['上架',sh.putaway]];
+    return '<section class="freight-journey"><h3>'+esc(sh.id)+'</h3><small>'+esc([sh.warehouse,sh.phase].filter(Boolean).join(' · '))+'</small><ol class="freight-events">'+nodes.map(([label,date,detail,when])=>
+      '<li class="'+(date?'recorded':'undated')+'"><time>'+esc(date?(when?when+' ':'')+date:'时间未返回')+'</time><i aria-hidden="true"></i><div><strong>'+label+'</strong>'+(detail?'<small>'+esc(detail)+'</small>':'')+'</div></li>').join('')+'</ol></section>';
+  }).join(''):orbitDetail('货件时间线',[],tableData([]));
   return '<div class="panel"><div class="ph"><div><h2>FBA 货件概况</h2><span class="hint">近 90 天创建 · '+esc(stamp?'更新于 '+stamp:'等待读取')+' · 每 5 分钟刷新</span></div><button class="btn" data-act="refresh-freight">刷新货件</button></div>'+
     (error?'<p role="status">'+esc('货件更新失败：'+error)+'</p>':'')+'<div class="kpis">'+summary('有效货件',ships.length+' 票')+['待发货','在途','到仓处理中','已关闭'].map(p=>summary(p,ships.filter(x=>x.phase===p).length+' 票')).join('')+'</div></div>'+
     '<div class="panel"><div class="ph"><h2>货件列表</h2><div class="seg">'+buttons.map(b=>'<button data-act="freight-filter" data-v="'+esc(b)+'" aria-pressed="'+(b===selected)+'" class="'+(b===selected?'on':'')+'">'+esc(b)+'</button>').join('')+'</div></div>'+

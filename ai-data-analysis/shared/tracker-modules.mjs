@@ -21,8 +21,14 @@ export async function loadTrackerShipments(call,{sid,field,value,end}){
     'shipment_status[]':'',is_sta:'',is_closed:'',application_diff:'',received_diff:'',application_received_diff:'',
     is_relate_packing_task_sn:'',has_shipto_address:'',is_shipto_diff:'',is_add_tracking:'',is_update_shipment_tracking_no:'',
     is_relate_shipment:'',is_uploaded_box:'',sort_field:'create_date',sort_type:'desc'},'ship');
-  return rows.filter(r=>String(r.sid)===sid && !/^(CANCELLED|CANCELED|DELETED|VOIDED|已取消|已删除)$/i.test(String(r.shipment_status).trim())).flatMap(r=>(r.item_list||[]).filter(i=>i[field]===value).map(i=>[
-    r.shipment_id,r.shipment_status,r.destination_fulfillment_center_id,i.msku,i.quantity_shipped,i.quantity_received,r.gmt_create,r.shipped_at,r.expected_arrival_date??r.promised_arrival_end,r.actual_delivered_at,r.first_received_at]));
+  return rows.filter(r=>String(r.sid)===sid && !/^(CANCELLED|CANCELED|DELETED|VOIDED|已取消|已删除)$/i.test(String(r.shipment_status).trim())).flatMap(r=>{
+    const dates=Array.isArray(r.date_info)?r.date_info:[];
+    const timeFor=status=>dates.find(e=>e.status_name===status && e.status_time)?.status_time;
+    return (r.item_list||[]).filter(i=>i[field]===value).map(i=>[
+      r.shipment_id,r.shipment_status,r.destination_fulfillment_center_id,i.msku,i.quantity_shipped,i.quantity_received,
+      r.gmt_create,r.shipped_at||timeFor('SHIPPED'),r.expected_arrival_date||r.promised_arrival_end||r.sta_delivery_end_date,
+      r.actual_delivered_at||r.signed_at||timeFor('DELIVERED'),r.first_received_at||timeFor('RECEIVING'),r.putaway_at]);
+  });
 }
 export async function loadTrackerModules(call,{sid,asin,msku,byAsin,start,end,currency}){
   const field=byAsin?'asin':'msku',value=byAsin?asin:msku;

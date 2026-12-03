@@ -16,7 +16,7 @@ test('模块查询仅归集指定店铺的商品行，空评论与调用失败�
     }
     if(tool==='get_fba_shipment_list'){
       assert.deepEqual(JSON.parse(args['seniorSearchList[]']).search_value,['sku']);
-      return {data:{total:3,list:[{sid:7,shipment_id:'ok',item_list:[{msku:'sku',quantity_shipped:3},{msku:'other'}]},
+      return {data:{total:3,list:[{sid:7,shipment_id:'ok',shipment_status:'CLOSED',date_info:[{status_name:'DELIVERED',status_time:'2026-11-05'},{status_name:'RECEIVING',status_time:'2026-11-06'}],item_list:[{msku:'sku',quantity_shipped:3},{msku:'other'}]},
         {sid:7,shipment_id:'cancelled',shipment_status:'CANCELLED',item_list:[{msku:'sku',quantity_shipped:180}]},
         {sid:8,item_list:[{msku:'sku'}]}]}};
     }
@@ -26,6 +26,7 @@ test('模块查询仅归集指定店铺的商品行，空评论与调用失败�
   };
   const m=await loadTrackerModules(call,scope);
   assert.equal(calls.length,11);assert.equal(m.shipments.rows.length,1);
+  assert.deepEqual(m.shipments.rows[0].slice(9),['2026-11-05','2026-11-06',undefined]);
   assert.equal(m.keywords.rows[0][1],0);assert.equal(m.stockAge.rows[0][1],2);
   assert.equal(m.shipments.rows[0][4],3);assert.deepEqual(m.reviews.rows,[]);assert.equal(m.dispatch.error,'服务不可用');
 });

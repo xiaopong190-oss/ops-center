@@ -17,12 +17,14 @@ async function pages(call,tool,args,kind){
 export async function loadTrackerModules(call,{sid,asin,msku,byAsin,start,end,currency}){
   const field=byAsin?'asin':'msku',value=byAsin?asin:msku;
   const subjects={};
-  async function load(key,fn){
-    try{if(!call)throw Error('当前连接未提供按商品读取明细的能力');subjects[key]={rows:await fn()};}
-    catch(e){subjects[key]={error:e.message};}
+  function load(key,fn){
+    return async()=>{
+      try{if(!call)throw Error('当前连接未提供按商品读取明细的能力');subjects[key]={rows:await fn()};}
+      catch(e){subjects[key]={error:e.message};}
+    };
   }
   const dashboard={sids:[Number(sid)],searchField:field,searchValue:[value],currencyCode:currency,principalUids:[],mids:[],bids:[],cids:[],listingTagIds:[]};
-  await Promise.all([
+  const jobs=[
     load('warehouses',async()=>{
       const reply=await call('business_dashboard_stock_distribution',dashboard);
       const data=reply.data??reply;
@@ -147,6 +149,10 @@ export async function loadTrackerModules(call,{sid,asin,msku,byAsin,start,end,cu
       return rows.filter(r=>r.product_info?.asin===asin).flatMap(r=>Object.entries(r.log_data||{}).flatMap(([date,day])=>
         (Array.isArray(day.log_data)?day.log_data:day.log_data?[day.log_data]:[]).map(log=>[date,typeof log==='string'?log:JSON.stringify(log)])));
     })
-  ]);
+  ];
+  async function worker(){
+    while(jobs.length)await jobs.shift()();
+  }
+  await Promise.all([worker(),worker(),worker()]);
   return subjects;
 }

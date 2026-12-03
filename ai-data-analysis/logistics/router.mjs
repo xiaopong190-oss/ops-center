@@ -1,5 +1,7 @@
 // HTTP API router for /api/logistics/* mounted on the shared gateway (shared/server.mjs).
 
+import {startDailyReads} from './cadence.mjs';
+import {retentionWindow} from './retention.mjs';
 import { openLogisticsStore } from './store.mjs';
 import { syncAllShops } from './sync.mjs';
 import { createDemoLogisticsClient, seedDemoPricingAndFees } from './demo-data.mjs';
@@ -39,8 +41,20 @@ async function readJsonBody(req, maxBytes = 1024 * 1024) {
 export function createLogisticsRouter({ directory, client = null, providers = null, demo = false, enableScheduler = true }) {
   // Physically isolate demo ledger from live ledger
   const store = openLogisticsStore(directory, demo ? 'logistics-demo.db' : 'logistics-live.db');
-  const scheduler = enableScheduler ? startMonthlyScheduler(store) : null;
+  const scheduler = demo && enableScheduler ? startMonthlyScheduler(store) : null;
   let activeSync = null;
+
+  async function readShipments() {
+    const {effectiveClient} = resolveClient('live');
+    const {start,end} = retentionWindow();
+    const result = await synchronize(effectiveClient,'live',start,end);
+    store.saveCursor('all','gateway-success',{lastOffset:result.shopCount,completed:true});
+  }
+  const updates = !demo && enableScheduler ? startDailyReads({
+    store, busy:() => Boolean(activeSync), configured:isLiveConfigured, stopping:{value:false},
+    status:{intervalHours:24,lastCheckedAt:null,error:null},
+    jobs:[['shipments','gateway-success','error',readShipments]]
+  }) : null;
 
   function isLiveConfigured() {
     const desc = providers?.describe?.();
@@ -116,6 +130,8 @@ export function createLogisticsRouter({ directory, client = null, providers = nu
           ...stats,
           demo,
           liveConfigured,
+          automaticUpdates:updates?.status || null,
+          monthlyCloseSource:demo ? null : '领星头程接口未提供关账状态，可手动生成对账草稿',
           config: cfg,
           suggestedSettlementMonth: previousMonthInTimezone(new Date().toISOString(), cfg.settlementTimezone)
         });
@@ -416,10 +432,18 @@ export function createLogisticsRouter({ directory, client = null, providers = nu
 
   function close() {
     scheduler?.stop?.();
-    store.close();
+    if (updates) updates.stop().finally(() => store.close());
+    else store.close();
   }
 
-  return { handle, store, scheduler, close, syncLive(start,end){
+  return { handle, store, scheduler, close, async syncLive(start,end){
+    if (activeSync) return activeSync;
+    if (updates) {
+      await updates.tick();
+      const last = store.getCursor('all','gateway-success');
+      if (updates.status.error || !last) throw Error(updates.status.error || '物流同步尚未成功');
+      return {shopCount:last.last_offset,syncedAt:last.updated_at};
+    }
     const {effectiveClient}=resolveClient('live');
     if(!effectiveClient)throw Error('领星物流连接未配置');
     return synchronize(effectiveClient,'live',start,end);

@@ -1007,13 +1007,16 @@ function hourlyOverview(l,snap){
   const note=peak?'出单最多：'+top.join('、')+'（每个时段 '+peak+' 单）':counts.size?'已返回时段均为 0 单':'领星尚未返回小时订单';
   return '<p>'+esc(note)+'</p><span class="hint">'+esc(snap.from+' 至 '+snap.to)+' · 按领星报表小时累计</span>'+chart360([...counts].map(([hour,orders])=>({hour,orders})),'orders','订单量');
 }
+let selectedBudgetCampaign='';
 function hourlyBudgetForm(l,snap){
-  const scope=syncScope(l),currency=snap.metrics.currency||snap.currency||'';
-  const saved=l.hourlyBudget?.scope===scope&&l.hourlyBudget.currency===currency?l.hourlyBudget.amounts:[];
+  const source=snap.modules?.campaignBudgets,items=source?.rows||[];
+  if(!items.length)return '<p class="hint">'+esc(source?.error||(source?'当前商品没有可设置的每日预算活动':'请点击顶部「更新领星数据」读取活动预算'))+'</p>';
+  const item=items.find(x=>x.key===selectedBudgetCampaign)||items[0];
+  const draft=l.campaignBudgetDrafts?.[item.key],saved=draft?.percentages||[];
   const byHour=new Map((snap.hours||[]).map(r=>[Number(r.hour),r.orders]));
-  return '<form data-form="hour-budget" data-id="'+esc(l.id)+'" class="hour-budget"><h4>每日分时预算计划（'+esc(currency)+'）</h4><p class="hint">按领星报表小时填写，空白表示未设置。计划保存在当前商品，广告平台投放预算需另行设置。</p><div class="hours-grid">'+
-    Array.from({length:24},(_,h)=>'<label>'+String(h).padStart(2,'0')+':00 <small>'+esc(byHour.get(h)??'—')+' 单</small><input type="number" min="0" step="0.01" class="in" name="h'+h+'" value="'+esc(saved?.[h]??'')+'" aria-label="'+h+' 点预算"></label>').join('')+
-    '</div><button class="btn primary">保存分时预算</button></form>';
+  return '<form data-form="hour-budget" data-id="'+esc(l.id)+'" class="hour-budget"><h4>广告活动分时预算</h4><label>广告活动 <select class="in" name="campaign" data-budget-campaign>'+items.map(x=>'<option value="'+esc(x.key)+'" '+(x.key===item.key?'selected':'')+'>'+esc(x.name)+'</option>').join('')+'</select></label><p>活动基础日预算 '+esc(snap.metrics.currency||'')+esc(item.base)+' · 100% 为基础预算，200% 为两倍</p><p class="hint">小时旁为商品订单量。当前为草稿。请在领星「广告 → 工具 → 分时策略」创建并应用到该活动。<a href="https://www.lingxing.com/help/article/timingTactics-1" target="_blank" rel="noopener noreferrer">领星操作说明</a></p><div class="hours-grid">'+
+    Array.from({length:24},(_,h)=>'<label>'+String(h).padStart(2,'0')+':00 <small>'+esc(byHour.get(h)??'—')+' 单</small><input type="number" min="1" max="200" step="any" placeholder="1–200%" class="in" name="h'+h+'" value="'+esc(saved[h]??'')+'" aria-label="'+h+' 点预算百分比"></label>').join('')+
+    '</div><button class="btn primary">保存百分比草稿</button></form>';
 }
 function dashboard360(l,links){
   const snap=l.lingxingUpdate?.scope===syncScope(l)?l.lingxingUpdate:null;
@@ -1773,6 +1776,7 @@ app.addEventListener('click',async e=>{
 });
 
 app.addEventListener('change',e=>{
+  if(e.target.hasAttribute('data-budget-campaign')){selectedBudgetCampaign=e.target.value;render(true);return;}
   const t=e.target;
   if(t.dataset.import!==undefined&&LOCAL&&t.files&&t.files[0]){const fr=new FileReader();fr.onload=()=>{try{const o=JSON.parse(fr.result);if(!isObj(o))throw 0;db._load(o);toast('已导入 '+Object.keys(o).length+' 条记录');}catch(e){toast('文件格式不对，需要本工具导出的 JSON');}};fr.readAsText(t.files[0]);t.value='';return;}
   if(t.dataset.sharedShop){const shop=window.systemData?.shops.find(s=>s.sid===t.value);if(shop)save(t.dataset.sharedShop,{sid:shop.sid,store:shop.name,site:shop.site});return;}
@@ -1817,11 +1821,12 @@ app.addEventListener('submit',e=>{
   if(f.dataset.form==='hour-budget'){
     const l=state.links.find(x=>x.id===state.sel&&x.id===f.dataset.id);
     if(!l||l.lingxingUpdate?.scope!==syncScope(l)||!f.reportValidity())return;
-    const amounts=Array.from({length:24},(_,h)=>fd['h'+h]===''?null:Number(fd['h'+h]));
-    if(amounts.some(v=>v!==null&&(!Number.isFinite(v)||v<0)))return;
-    budgetEditorFor='';
-    save(l.id,{hourlyBudget:{scope:syncScope(l),currency:l.lingxingUpdate.metrics.currency||l.lingxingUpdate.currency||'',amounts}});
-    toast('已保存当前商品的分时预算计划');return;
+    const item=l.lingxingUpdate.modules?.campaignBudgets?.rows?.find(x=>x.key===fd.campaign);
+    if(!item)return;
+    const percentages=Array.from({length:24},(_,h)=>fd['h'+h]===''?null:Number(fd['h'+h]));
+    if(percentages.some(v=>v!==null&&(!Number.isFinite(v)||v<1||v>200)))return;
+    save(l.id,{campaignBudgetDrafts:{...l.campaignBudgetDrafts,[item.key]:{percentages}}});
+    toast('百分比草稿已保存，尚未发布至领星');return;
   }
   Object.keys(fd).forEach(k=>{fd[k]=String(fd[k]).trim();});
   if(f.dataset.form==='add'){

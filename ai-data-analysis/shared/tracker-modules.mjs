@@ -32,6 +32,8 @@ export async function loadTrackerShipments(call,{sid,field,value,end}){
 }
 export async function loadTrackerModules(call,{sid,asin,msku,byAsin,start,end,currency}){
   const field=byAsin?'asin':'msku',value=byAsin?asin:msku;
+  let accountsRequest;
+  const adAccounts=()=>accountsRequest??=call('ad_auth_shops',{});
   const subjects={};
   function load(key,fn){
     return async()=>{
@@ -94,8 +96,30 @@ export async function loadTrackerModules(call,{sid,asin,msku,byAsin,start,end,cu
       if(!Array.isArray(list))throw Error('领星搜索词报表未返回明细');
       return list.slice(0,200).map(r=>[r.keyword_text??r.key,r.spends,r.sales,r.clicks,r.impressions]);
     }),
+    load('campaignBudgets',async()=>{
+      const reply=await adAccounts();
+      const accounts=Array.isArray(reply)?reply:reply.data;
+      const campaigns=[];
+      for(const account of accounts.filter(a=>String(a.sid)===sid)){
+        const profile=Number(account.profile_id);
+        if(!Number.isSafeInteger(profile))throw Error('广告账户标识无效');
+        for(let page=1;;page++){
+          const report=await call('ad_campaign_report',{profile_ids:[profile],...(byAsin?{asin}:{sku:[msku]}),
+            report_date:start+' - '+end,budget_type:'daily',state:'enabled_paused',page,length:100,sort_field:'spends',sort_type:'desc'});
+          if(!Array.isArray(report.data))throw Error('广告活动预算未返回');
+          for(const r of report.data){
+            if(String(r.profile_id)!==String(profile)||!/^\d+$/.test(String(r.campaign_id))||r.budget_type!=='daily')continue;
+            const base=Number(r.timing_base_value??r.daily_budget??r.budget);
+            if(Number.isFinite(base)&&base>0)campaigns.push({key:profile+'/'+r.campaign_id,name:r.name||String(r.campaign_id),base});
+          }
+          if(report.data.length<100||page*100>=Number(report.recordsFiltered))break;
+          if(page>=100)throw Error('广告活动预算分页未完成');
+        }
+      }
+      return campaigns;
+    }),
     load('campaigns',async()=>{
-      const reply=await call('ad_auth_shops',{});
+      const reply=await adAccounts();
       const accounts=Array.isArray(reply)?reply:reply.data;
       if(!Array.isArray(accounts))throw Error('广告账户未返回');
       const totals=new Map();

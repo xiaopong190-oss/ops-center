@@ -870,7 +870,6 @@ function sourcePanel(l,view){
   }
   if(all){
     h+=table('ASIN 360 小时趋势',['小时','订单','销量','销售额 '+(snap.currency||'')],snap.warning?.includes('小时趋势')?{error:snap.warning}:{rows:(snap.hours||[]).map(r=>[r.hour,r.orders,r.units,r.sales])},'所选期间没有小时数据');
-    h+='<details><summary>查看产品表现报表全部字段</summary><pre style="white-space:pre-wrap;overflow-wrap:anywhere">'+esc(JSON.stringify(report,null,2))+'</pre></details>';
   }
   return h+'</section>';
 }
@@ -973,7 +972,7 @@ function dashboard360(l,links){
     const match=(row,k)=>k==='all'||(k==='good'?Number(row[1])>=4&&Number(row[1])<=5:k==='neutral'?Number(row[1])===3:Number(row[1])>=1&&Number(row[1])<=2);
     detail+='<section class="card360"><header><h3>评分与评论</h3><span>平均星级 '+fmt(r.avg_star)+' · 评分数 '+fmt(r.reviews_count)+'</span></header>'+buttons('orbit-review',Object.fromEntries(Object.entries(groups).map(([k,v])=>[k,v+(data?.rows?' ('+data.rows.filter(row=>match(row,k)).length+')':'')])),orbitReview)+'</section>'+orbitDetail('已同步的评论正文',['日期','星级','标题','正文'],data?.rows?{rows:data.rows.filter(row=>match(row,orbitReview))}:data);
   }
-  return '<article class="o360">'+hero+dateForm+cards+'<header class="sectionbar">'+buttons('orbit-section',orbitTabs,orbitSection)+'</header>'+detail+'<details class="card360"><summary>产品表现报表全部字段</summary><pre style="white-space:pre-wrap;overflow-wrap:anywhere">'+esc(JSON.stringify(r,null,2))+'</pre></details></article>';
+  return '<article class="o360">'+hero+dateForm+cards+'<header class="sectionbar">'+buttons('orbit-section',orbitTabs,orbitSection)+'</header>'+detail+'</article>';
 }
 function stageView(L){
   if(!state.loaded)return emptyBox('正在读取共享数据…','稍等片刻。');

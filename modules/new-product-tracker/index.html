@@ -456,7 +456,7 @@ const axMoney=v=>Math.abs(v)>=10000?(v/10000).toFixed(Math.abs(v)%10000?1:0)+'�
 const axPct=v=>(v*100).toFixed(Math.abs(v)<0.1&&v!==0?1:0)+'%';
 function tipFor(l,r){const c=perfCalc(l,[r]);
   return `${r.from} ~ ${r.to||''}\n销售额 ${moneyS(c.S.sales)} · ${c.S.units} 件\n净利润 ${moneyS(c.net)}\nTACoS ${pct(c.tacos)} · 保本 ${pct(c.beTacos)}\nCPA ${money2(c.cpa)} · CVR ${pct(c.cvr)}\n退货率 ${pct(c.retRate)}`;}
-function trackerQuery(l){return l.sid&&l.sku?new URLSearchParams({sid:l.sid,sku:l.sku,...(l.asin?{asin:l.asin}:{})}).toString():'';}
+function trackerQuery(l){return l.sid&&l.sku?new URLSearchParams({sid:l.sid,sku:l.sku,...(l.byAsin?{byAsin:'1'}:{}),...(l.asin?{asin:l.asin}:{})}).toString():'';}
 function productFor(l){return window.systemData?.products?.find(p=>p.id===l?.id||(p.sid===l?.sid&&p.sku===l?.sku&&(!l.asin||l.asin===p.asin)));}
 function norm(id,raw){
   const d=merge(defaults(),raw||{});d.id=id;
@@ -616,12 +616,47 @@ function review(role,ok,note){
   save(l.id,{content:{review:{[role]:{ok:!!ok,by:myId(),at:new Date().toISOString(),note:note||''}}}});
   toast(ok?'已确认':'已退回');
 }
+const syncPending=new Set();
+const syncErrors=new Map();
+function linkAsin(value){
+  try{
+    const url=new URL(value);
+    if(!['https:','http:'].includes(url.protocol)||!/(^|\.)amazon\.(com|ca|co\.uk|de|fr|it|es|nl|pl|se|com\.au|co\.jp|co\.za|com\.br|com\.mx|in|sg|ae|sa|com\.tr|eg|be|com\.be|ie)$/i.test(url.hostname))return '';
+    return url.pathname.match(/\/(?:dp|gp\/product|gp\/aw\/d)\/([a-z0-9]{10})(?:\/|$)/i)?.[1].toUpperCase()||'';
+  }catch{return '';}
+}
+function syncScope(l){return JSON.stringify([l.sid,l.asin||'',l.sku]);}
+function syncControl(){
+  if(!window.trackerSourceMode)return '';
+  const l=current(filtered()), busy=l&&syncPending.has(l.id);
+  const snapshot=l?.lingxingUpdate?.scope===syncScope(l||{})?l?.lingxingUpdate:null;
+  const total=field=>snapshot.hours.length && snapshot.hours.every(row=>row[field]!=null && row[field]!=='' && Number.isFinite(Number(row[field])))
+    ?snapshot.hours.reduce((sum,row)=>sum+Number(row[field]),0).toLocaleString('zh-CN',{maximumFractionDigits:2}):'—';
+  const summary=snapshot?'<span>'+esc(snapshot.from)+' 至 '+esc(snapshot.to)+' · 订单 '+total('orders')+' · 销量 '+total('units')+' · 销售额 '+esc(snapshot.currency)+total('sales')+' · 更新于 '+esc(new Date(snapshot.syncedAt).toLocaleString('zh-CN'))+'</span>':'';
+  return '<div class="controls" aria-live="polite"><button class="btn primary" data-act="sync-link" '+(!l?.sid||busy?'disabled':'')+'>'+(busy?'正在同步…':'更新领星数据')+'</button><span>'+esc(l?(l.store||l.sid)+' · '+(l.asin||l.sku):'请先添加产品链接')+'</span>'+summary+(l&&syncErrors.has(l.id)?'<span>'+esc(syncErrors.get(l.id))+'</span>':'')+'</div>';
+}
+async function syncLink(){
+  const l=current(filtered());
+  if(!l?.sid||syncPending.has(l.id))return;
+  const scope=syncScope(l),id=l.id;
+  syncPending.add(id);syncErrors.delete(id);render(true);
+  try{
+    const params=new URLSearchParams({sid:l.sid,sku:l.sku,asin:l.asin||'',range:'4w',latest:'1'});
+    const response=await fetch('/api/tracker/hourly?'+params,{cache:'no-store'});
+    const result=await response.json();
+    if(!response.ok||!Array.isArray(result.hours))throw Error(result.error||'领星返回的数据无法读取');
+    const currentLink=state.links.find(item=>item.id===id);
+    if(currentLink && syncScope(currentLink)===scope)save(id,{lingxingUpdate:{...result,scope}});
+  }catch(error){syncErrors.set(id,'同步失败：'+error.message);}
+  finally{syncPending.delete(id);render(true);}
+}
 function header(){
   const owners=[...new Set(state.links.map(l=>l.owner).filter(Boolean))].sort();
   const sites=[...new Set(state.links.map(l=>l.site).filter(Boolean))].sort();
   const o=(v,cur)=>`<option value="${esc(v)}"${v===cur?' selected':''}>${esc(v)}</option>`;
   return `<header class="top">
   <div class="brand"><span class="eyebrow">NEW PRODUCT TRACKING</span><h1>新品跟踪大屏</h1><span class="sub">物流 → 到港交付 → 基础交付 → 推广方案 → 评论维护</span></div>
+  ${syncControl()}
   <div class="controls">
     <label class="fld" for="flt-owner">查看运营<select class="in" id="flt-owner" data-filter="owner"><option value="">全部运营</option>${owners.map(v=>o(v,state.f.owner)).join('')}</select></label>
     <label class="fld" for="flt-site">站点<select class="in" id="flt-site" data-filter="site"><option value="">全部站点</option>${sites.map(v=>o(v,state.f.site)).join('')}</select></label>
@@ -636,7 +671,7 @@ function addForm(){
   const f=(id,label,ph,req,type)=>`<label class="fact" for="add-${id}">${label}<input class="in" id="add-${id}" name="${id}" type="${type||'text'}" placeholder="${esc(ph)}"${req?' required':''}></label>`;
   return `<form class="panel addbox" data-form="add">
   <div class="ph"><h2>新增链接</h2><span class="hint">一个 SKU 在一个帐号 / 店铺 / 站点下算一条链接</span></div>
-  <div class="facts">${f('sku','SKU *','如 TCQ100',true)}${window.systemData?.trackerScoped?f('asin','ASIN','选填，用于区分同店铺 SKU'):''}${f('name','品名','如 探测器')}${f('account','帐号','如 烈森拓创')}${window.systemData?`<label class="fact">店铺 / 站点<select name="sid" required><option value="">选择店铺</option>${window.systemData.shops.map(s=>`<option value="${esc(s.sid)}">${esc(s.name)} · ${esc(s.site)} · ${esc(s.sid)}</option>`).join('')}</select></label>`:f('store','店铺','如 HS')+f('site','站点 *','如 US / UK / DE',true)}${f('owner','负责运营','如 stella')}${f('launchDate','计划上架日','', false,'date')}${f('issue','当前问题点','如 缺红人视频')}</div>
+  <div class="facts">${window.trackerSourceMode?f('productUrl','Amazon 产品链接','粘贴含 ASIN 的商品详情页链接'):''}${f('sku',window.trackerSourceMode?'SKU（未填链接时必填）':'SKU *','如 TCQ100',!window.trackerSourceMode)}${window.systemData?.trackerScoped?f('asin','ASIN','选填，用于区分同店铺 SKU'):''}${f('name','品名','如 探测器')}${f('account','帐号','如 烈森拓创')}${window.systemData?`<label class="fact">店铺 / 站点<select name="sid" required><option value="">选择店铺</option>${window.systemData.shops.map(s=>`<option value="${esc(s.sid)}">${esc(s.name)} · ${esc(s.site)} · ${esc(s.sid)}</option>`).join('')}</select></label>`:f('store','店铺','如 HS')+f('site','站点 *','如 US / UK / DE',true)}${f('owner','负责运营','如 stella')}${f('launchDate','计划上架日','', false,'date')}${f('issue','当前问题点','如 缺红人视频')}</div>
   <div class="acts"><button class="btn primary" type="submit">创建</button><button class="btn" type="button" data-act="add-cancel">取消</button></div></form>`;
 }
 
@@ -1129,7 +1164,7 @@ function perfView(l,editorsOnly=false,previewOnly=false){
   const end=master?.to||TODAY;
   const requestedStart=state.range==='all'?master?.from:addDays(end,state.range==='12w'?-83:-27);
   const start=master && requestedStart<master.from?master.from:requestedStart;
-  const orders=(window.trackerProductRows?.(l)||master?.rows||[]).filter(r=>r.sid===selectedShop?.sid && r.sku===l.sku && (!l.asin || r.asin===l.asin) && String(r.date).slice(0,10)>=start && String(r.date).slice(0,10)<=end);
+  const orders=(window.trackerProductRows?.(l)||master?.rows||[]).filter(r=>r.sid===selectedShop?.sid && (l.byAsin||r.sku===l.sku) && (!l.asin || r.asin===l.asin) && String(r.date).slice(0,10)>=start && String(r.date).slice(0,10)<=end);
   const units=orders.reduce((n,r)=>n+Number(r.quantity),0);
   const total=key=>{
     if(!selectedShop || unavailable || !orders.length || orders.some(r=>r[key]==null || !Number.isFinite(Number(r[key]))))return '—';
@@ -1279,6 +1314,7 @@ app.addEventListener('focusout',()=>setTimeout(flushPendingRender,0));
 const hourlyTrends=new Map();
 app.addEventListener('click',async e=>{
   const t=e.target.closest('[data-act]');if(!t)return;const a=t.dataset.act;
+  if(a==='sync-link'){syncLink();return;}
   if(a==='hourly'){
     const l=state.links.find(item=>item.id===state.sel);
     if(!l?.sku||!l.sid)return;
@@ -1361,6 +1397,15 @@ app.addEventListener('submit',e=>{
   e.preventDefault();const f=e.target;const fd=Object.fromEntries(new FormData(f).entries());
   Object.keys(fd).forEach(k=>{fd[k]=String(fd[k]).trim();});
   if(f.dataset.form==='add'){
+    if(window.trackerSourceMode){
+      if(fd.productUrl){
+        const asin=linkAsin(fd.productUrl);
+        if(!asin){toast('请填写含 ASIN 的 Amazon 商品详情页链接');return;}
+        if(fd.asin && fd.asin.toUpperCase()!==asin){toast('链接与填写的 ASIN 不一致');return;}
+        fd.asin=asin;
+        if(!fd.sku){fd.sku=asin;fd.byAsin=true;}
+      }else if(!fd.sku){toast('请填写产品链接或 SKU');return;}
+    }
     if(window.systemData?.trackerScoped && fd.asin){
       fd.asin=fd.asin.toUpperCase();
       if(!/^[A-Z0-9]{10}$/.test(fd.asin)){toast('ASIN 需要 10 位字母或数字');return;}

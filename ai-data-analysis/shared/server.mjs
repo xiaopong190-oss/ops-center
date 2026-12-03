@@ -143,20 +143,22 @@ export function service({directory,providers=connections(),client=providers.sour
           !sku?.trim() || sku.length>200 || (asin && !/^[A-Z0-9]{10}$/.test(asin)) ||
           !['4w','12w','all'].includes(range))return send(400,{error:'请指定有效店铺、产品和日期范围'});
         if(demo || !published.syncedAt)return send(503,{error:'小时趋势需要已连接的真实领星数据源'});
-        const end=published.to,days=range==='4w'?28:84;
+        const fresh=url.searchParams.get('latest')==='1';
+        const end=fresh?new Date().toISOString().slice(0,10):published.to,days=range==='4w'?28:84;
         const cutoff=new Date(Date.parse(end)-(days-1)*86400000).toISOString().slice(0,10);
-        const start=range==='all'||cutoff<published.from?published.from:cutoff;
+        const start=fresh?cutoff:range==='all'||cutoff<published.from?published.from:cutoff;
         const args={sids:sid,date_start:start,date_end:end,summary_field:asin?'asin':'msku',summary_field_value:asin||sku};
         const reply=client.report?await client.report('analytics_trend_hour_info',args):await client.read(trackerTrendPath,args);
         if(!Array.isArray(reply?.data?.list))return send(502,{error:'领星未返回小时趋势'});
-        return send(200,{from:start,to:end,currency:reply.data.currency_icon||'',hours:reply.data.list.map(({r_date,order_items,volume,amount})=>({hour:r_date,orders:order_items,units:volume,sales:amount}))});
+        return send(200,{from:start,to:end,syncedAt:new Date().toISOString(),currency:reply.data.currency_icon||'',hours:reply.data.list.map(({r_date,order_items,volume,amount})=>({hour:r_date,orders:order_items,units:volume,sales:amount}))});
       }
       if(path==='/api/tracker/product' && req.method==='GET'){
         const sid=url.searchParams.get('sid'),sku=url.searchParams.get('sku'),asin=url.searchParams.get('asin');
         if(!sid?.trim() || !sku?.trim())return send(400,{error:'请指定店铺和 SKU'});
         const master=published;
         if(!master.syncedAt)return send(503,{error:lastError||'等待全局领星数据同步'});
-        const matches=item=>String(item.sid)===sid && item.sku===sku && (!asin || item.asin===asin);
+        const byAsin=url.searchParams.get('byAsin')==='1' && /^[A-Z0-9]{10}$/.test(asin||'');
+        const matches=item=>String(item.sid)===sid && (byAsin || item.sku===sku) && (!asin || item.asin===asin);
         const products=(master.products||[]).filter(matches);
         const rows=(master.rows||[]).filter(matches);
         if(new Set([...products,...rows].map(item=>item.asin).filter(Boolean)).size>1)

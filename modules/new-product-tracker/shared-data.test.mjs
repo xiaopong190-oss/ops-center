@@ -25,3 +25,34 @@ test('旧目录、人工编辑与历史货件不进入新名单，重新指定�
   master.syncedAt='second';
   assert.deepEqual(JSON.parse(JSON.stringify(hydrate())),designated);
 });
+
+test('链接指定单品后点击更新，查询只包含选定店铺和 ASIN，失败保留上次结果',async()=>{
+  const html=readFileSync(new URL('./index.html',import.meta.url),'utf8');
+  const script=html.slice(html.indexOf('const syncPending='),html.indexOf('function header(){'));
+  const link={id:'selected',sid:'101',sku:'S1',asin:'B00000000A'};
+  const state={links:[link]};
+  const calls=[];
+  let fail=false;
+  const context=vm.createContext({window:{trackerSourceMode:'live'},state,URL,URLSearchParams,
+    filtered:()=>state.links,current:list=>list[0],render:()=>{},esc:String,
+    save:(id,patch)=>Object.assign(state.links.find(item=>item.id===id),patch),
+    fetch:async url=>{
+      calls.push(new URL(url,'http://localhost'));
+      return {ok:!fail,json:async()=>fail?{error:'断线'}:{hours:[{orders:3,units:4,sales:'12.5'}],currency:'$',syncedAt:'2026-12-02T12:00:00Z'}};
+    }});
+  vm.runInContext(script,context);
+  assert.equal(context.linkAsin('https://www.amazon.com/dp/B00000000A?ref=test'),link.asin);
+  assert.equal(context.linkAsin('https://example.com/dp/B00000000A'),'');
+  assert.equal(calls.length,0);
+  await context.syncLink();
+  assert.equal(calls[0].searchParams.get('latest'),'1');
+  assert.equal(calls[0].searchParams.get('asin'),link.asin);
+  assert.equal(calls[0].searchParams.get('sid'),link.sid);
+  assert.match(context.syncControl(),/订单 3/);
+  const previous=link.lingxingUpdate;
+  fail=true;await context.syncLink();
+  assert.equal(link.lingxingUpdate,previous);
+  assert.match(context.syncControl(),/同步失败/);
+  state.links=[];await context.syncLink();
+  assert.equal(calls.length,2);assert.match(context.syncControl(),/disabled/);
+});

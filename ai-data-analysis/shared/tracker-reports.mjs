@@ -1,6 +1,26 @@
 export const hourlyPath='/basicOpen/salesAnalysis/productPerformance/performanceTrendByHour';
 export const performancePath='/bd/productPerformance/openApi/asinList';
 
+export function trackerReads(){
+  const active=new Map(),recent=new Map();
+  return function readOnce(key,refresh,read){
+    if(active.has(key))return active.get(key);
+    const now=Date.now();
+    for(const [id,entry] of recent)if(entry.expires<=now)recent.delete(id);
+    if(!refresh&&recent.has(key))return recent.get(key).result;
+    const run=Promise.resolve().then(read).then(result=>{
+      if(result.status===200){
+        recent.delete(key);
+        recent.set(key,{result,expires:Date.now()+300000});
+        if(recent.size>64)recent.delete(recent.keys().next().value);
+      }
+      return result;
+    }).finally(()=>active.delete(key));
+    active.set(key,run);
+    return run;
+  };
+}
+
 export async function readTrackerReport(read,path,params,pause=ms=>new Promise(resolve=>setTimeout(resolve,ms))){
   try{return await read(path,params);}
   catch(error){
@@ -77,6 +97,10 @@ export async function loadTrackerDays(read,{sid,asin,msku,byAsin,start,end,curre
 
 export async function loadTrackerWeeks(read,scope){
   const days=await loadTrackerDays(read,{...scope,currency:'CNY',requireCny:true});
+  return trackerWeeks(days,scope);
+}
+
+export function trackerWeeks(days,scope){
   const byDate=new Map(days.map(row=>[row.date,row]));
   const fields={orders:'order_items',sessions:'sessions_total',units:'volume',sales:'amount',adSpend:'spend',
     adSales:'ad_sales_amount',adOrders:'ad_order_quantity',returns:'return_goods_count'};

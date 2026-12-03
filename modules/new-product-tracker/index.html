@@ -452,7 +452,7 @@ const money2=n=>num(n)?currencyLabel()+n.toFixed(2):'—';
 const moneyS=n=>num(n)?(n<0?'-':'')+money(Math.abs(n)):'—';
 function syncedReport(l){
   const r=l?.lingxingUpdate;
-  return r?.metrics && r.scope===syncScope(l) && (r.range||'4w')===state.range?r:null;
+  return r?.metrics && r.scope===syncScope(l)?r:null;
 }
 function perfOf(id){const fresh=syncedReport(state.links.find(l=>l.id===id));
   if(window.trackerSourceMode)return (fresh?.modules?.weekly?.rows||[]).map(r=>({...r,id:'lingxing-week-'+id+'-'+r.from,linkId:id}));
@@ -493,19 +493,21 @@ function perfCalc(l,recs){
   return{S,has,price,cvr,retRate,cpa,acos,tacos,adShare,ue,preAd,net,beTacos,cpaUnits,beCpa,margin,n:recs.length};
 }
 function perfHealth(l){
-  const currency=productFor(l)?.currency;
+  const snapshot=syncedReport(l);
+  const currency=window.trackerSourceMode?'¥':productFor(l)?.currency;
   const formatProfit=v=>currency?currency+' '+v.toFixed(2):moneyS(v);
-  const recs=rangeRecs(perfOf(l.id),'4w');
+  const all=perfOf(l.id),recs=window.trackerSourceMode?all:rangeRecs(all,'4w');
   if(!recs.length && window.trackerSourceMode){
-    const snapshot=l.lingxingUpdate;
-    return snapshot?.scope===syncScope(l)&&snapshot.metrics?{tone:'doing',label:'已同步',sub:snapshot.from+' 至 '+snapshot.to,c:null}:{tone:'wait',label:'待同步',sub:'等待领星经营报表',c:null};
+    return snapshot?{tone:'doing',label:'已同步',sub:snapshot.from+' 至 '+snapshot.to,c:null}:{tone:'wait',label:'待同步',sub:'等待领星经营报表',c:null};
   }
   if(!recs.length)return{tone:'wait',label:'未录入',sub:'近 4 周没有数据',c:null};
   const c=perfCalc(l,recs);
-  if(!c.ue||c.ue.missing.length)return{tone:'wait',label:'缺成本数据',sub:c.ue?'待填 '+c.ue.missing.join('、'):'待填售价或销售额',c};
-  const sub='TACoS '+pct(c.tacos)+' · 保本 '+pct(c.beTacos);
+  const period=snapshot?snapshot.from+' 至 '+snapshot.to+' · ':'';
+  if(!c.ue||c.ue.missing.length)return{tone:'wait',label:'缺成本数据',sub:period+(c.ue?'待填 '+c.ue.missing.join('、'):'待填售价或销售额'),c};
+  const sub=period+'TACoS '+pct(c.tacos)+' · 保本 '+pct(c.beTacos);
   if(num(c.net)&&c.net<0)return{tone:'block',label:'亏损 '+formatProfit(c.net),sub,c};
   if(num(c.tacos)&&num(c.beTacos)&&c.tacos>c.beTacos*0.8)return{tone:'risk',label:'接近保本',sub,c};
+  if(!num(c.net))return{tone:'wait',label:'待补经营数据',sub,c};
   return{tone:'done',label:'盈利 '+formatProfit(c.net),sub,c};
 }
 function niceTicks(lo,hi,n){
@@ -582,8 +584,8 @@ function norm(id,raw){
 
 /* ---------- derived status ---------- */
 function stageActuals(l){
-  const snap=l.lingxingUpdate;
-  if(!window.trackerSourceMode||snap?.scope!==syncScope(l)||!snap?.metrics)return null;
+  const snap=syncedReport(l);
+  if(!window.trackerSourceMode||!snap)return null;
   const m=snap.metrics,rows=new Map((snap.modules?.daily?.rows||[]).map(r=>[r.date,r]));
   const start=l.promo.start||snap.from,end=l.promo.end&&l.promo.end<snap.to?l.promo.end:snap.to;
   const sum=(key,from)=>{
@@ -599,7 +601,7 @@ function stageActuals(l){
   const spend=full?m.adSpend:sum('spend',start),sales=full?m.adSales:sum('ad_sales_amount',start);
   const spent=spend==null?null:Math.abs(spend),weekStart=addDays(end,-6);
   return {spent,acosActual:spent!=null&&sales>0?Math.round(10000*spent/sales)/100:null,
-    orders7d:sum('order_items',weekStart<start?start:weekStart),currency:m.currency||'',end};
+    orders7d:sum('order_items',weekStart<start?start:weekStart),currency:m.currency||'',start,end};
 
 }
 function derive(l){
@@ -656,15 +658,15 @@ function derive(l){
   else if(num(r.count)&&r.count>0)reviews={tone:'doing',label:'评分 '+(rs||'—'),sub:r.count+' 条'+(num(r.target)?' · 目标 '+r.target:'')};
   else if(r.plan.some(x=>x.status!=='wait'))reviews={tone:'doing',label:'维护中',sub:nextPlan?nextPlan.text:''};
   else reviews={tone:'wait',label:'未开始',sub:nextPlan?((nextPlan.date?short(nextPlan.date)+' ':'')+nextPlan.text):''};
-  const synced=l.lingxingUpdate?.scope===syncScope(l)?l.lingxingUpdate:null;
+  const synced=syncedReport(l);
   const report=synced?.metrics?.report;
+  const freight=activeFreight(l),liveShips=freight?.rows?freightShipments(freight):null;
   if(report){
-    const shipments=cleanFreight(activeFreight(l)?.rows);
-    if(!nS && shipments?.length)ship={tone:'doing',label:'领星货件 '+new Set(shipments.map(row=>row[0])).size+' 票',sub:'查看物流明细'};
+    if(liveShips?.length)ship={tone:'doing',label:'领星货件 '+liveShips.length+' 票',sub:'查看物流明细'};
     if(!nS && Number(report.afn_fulfillable_quantity)>0)port={tone:'done',label:'FBA 可售 '+report.afn_fulfillable_quantity+' 件',sub:'领星库存'};
     if(!open && Number(report.reviews_count)>0)reviews={tone:'doing',label:'评分 '+(report.avg_star??'—')+'★',sub:report.reviews_count+' 个评分'};
   }
-  return{ship,port,content,promo,reviews,delay,done,total,late,acosOver,acosActual:p.acosActual,open,SH,
+  return{ship,port,content,promo,reviews,actual,liveShips,delay,done,total,late,acosOver,acosActual:p.acosActual,open,SH,
     sellable:sellN>0||Number(report?.afn_fulfillable_quantity)>0,transitShips:inTransit.length,delayedShips:delayed.length+blockShip.length+blockPort.length};
 }
 const stageOf=(view,s)=>view==='logistics'?(s.ship.tone==='done'?s.port:s.ship):view==='content'?s.content:view==='promo'?s.promo:s.reviews;
@@ -758,13 +760,26 @@ function syncControl(){
   const l=current(filtered()), busy=l&&syncPending.has(l.id);
   const choices=l&&asinChoices.get(syncScope(l));
   const choose=choices?'<label>跟踪链接 <select class="in" data-choose-asin><option value="">请选择 ASIN</option>'+choices.map(x=>'<option value="'+esc(x.asin)+'">'+esc(x.asin+' · '+x.msku)+'</option>').join('')+'</select></label>':'';
-  const snapshot=l?.lingxingUpdate?.scope===syncScope(l||{})?l?.lingxingUpdate:null;
+  const snapshot=syncedReport(l);
   const total=field=>snapshot.metrics?(snapshot.metrics[field]??'—'):snapshot.hours.length && snapshot.hours.every(row=>row[field]!=null && row[field]!=='' && Number.isFinite(Number(row[field])))
     ?snapshot.hours.reduce((sum,row)=>sum+Number(row[field]),0).toLocaleString('zh-CN',{maximumFractionDigits:2}):'—';
   const summary=snapshot?'<span>'+esc(snapshot.from)+' 至 '+esc(snapshot.to)+' · 订单 '+total('orders')+' · 销量 '+total('units')+' · 销售额 '+esc(snapshot.metrics?.currency||snapshot.currency)+total('sales')+' · 最近取数（本地时间） '+esc(new Date(snapshot.syncedAt).toLocaleString('zh-CN'))+'</span>':'';
   return '<div class="controls" aria-live="polite"><button class="btn primary" data-act="sync-link" '+(!state.links.length||batchRunning?'disabled':'')+'>'+(batchRunning?'正在同步…':'更新全部跟踪款')+'</button><span>'+esc(batchStatus)+'</span>'+choose+'<button class="btn" data-act="view" data-v="360" '+(!l?'disabled':'')+'>查看 ASIN 360</button><span>'+esc(l?(l.store||l.sid)+' · '+(l.asin||l.sku):'请先添加产品链接')+'</span>'+summary+(snapshot?.warning?'<span>'+esc(snapshot.warning)+'</span>':'')+(l&&syncErrors.has(l.id)?'<span>'+esc(syncErrors.get(l.id))+'</span>':'')+'</div>';
 }
 const linkRuns=new Map();
+const reportSelections=new Map();
+const stageSyncAttempts=new Map();
+function reportSelection(l){
+  const snap=syncedReport(l);
+  return reportSelections.get(syncScope(l))||(snap?.range==='custom'?{range:'custom',from:snap.from,to:snap.to}:{range:snap?.range||'4w'});
+}
+function reportKey(l,selection){
+  return JSON.stringify([syncScope(l),selection.range||'4w',...(selection.range==='custom'?[selection.from,selection.to]:[])]);
+}
+function selectReport(l,selection){
+  reportSelections.set(syncScope(l),selection);
+  syncLink(selection,false,l);
+}
 let batchRunning=false,batchStatus='';
 async function syncAllTracked(){
   if(batchRunning)return;
@@ -772,44 +787,51 @@ async function syncAllTracked(){
   if(!ids.length)return;
   batchRunning=true;
   let done=0;
-  const failed=[],partial=[];
+  const failed=[],partial=[],started=new Set();
   try{
     for(const id of ids){
       const l=state.links.find(link=>link.id===id);
       if(!l)continue;
       batchStatus='同步 '+(done+1)+' / '+ids.length+' · '+(l.sku||l.asin||'未填写 SKU');render(true);
-      if(l.sid)await syncLink(undefined,true,l);
+      const selection=reportSelection(l),key=reportKey(l,selection);
+      const result=l.sid?await syncLink(selection,true,l,!started.has(key)):null;
+      if(result)started.add(key);
       if(!l.sid||syncErrors.has(id))failed.push((l.sku||l.asin||id)+'（'+(syncErrors.get(id)||'缺少店铺')+'）');
-      else{
-        const latest=state.links.find(x=>x.id===id);
-        if(latest?.lingxingUpdate?.warning)partial.push((l.sku||l.asin)+'（'+latest.lingxingUpdate.warning+'）');
-      }
+      else if(result?.warning)partial.push((l.sku||l.asin)+'（'+result.warning+'）');
+      else if(!result)failed.push((l.sku||l.asin||id)+'（商品已变更）');
       done++;
     }
     batchStatus='已更新 '+(done-failed.length-partial.length)+' / '+done+' 款'+(partial.length?' · 部分更新 '+partial.join('、'):'')+(failed.length?' · '+failed.join('、'):'');
   }finally{batchRunning=false;render(true);}
 }
-function syncLink(dates,background=false,l=current(filtered())){
+function syncLink(selection,background=false,l=current(filtered()),refresh=false){
   if(!l?.sid)return;
-  const active=linkRuns.get(l.id),scope=syncScope(l),request=JSON.stringify([scope,state.range,dates?.from,dates?.to]);
+  selection??=reportSelection(l);
+  const active=linkRuns.get(l.id),scope=syncScope(l),request=reportKey(l,selection);
+  const snap=syncedReport(l);
   if(active){
     if(active.request===request)return active.pending;
     return active.pending.then(()=>{
       const latest=state.links.find(item=>item.id===l.id);
-      if(latest&&syncScope(latest)===scope)return syncLink(dates,background,latest);
+      if(latest&&syncScope(latest)===scope)return syncLink(selection,background,latest,refresh);
     });
   }
-  const pending=syncOneLink(l,dates,background).finally(()=>linkRuns.delete(l.id));
+  if(!refresh&&snap&&reportKey(l,snap)===request&&Date.now()-Date.parse(snap.syncedAt)<300000){
+    if(reportSelections.get(scope)===selection)reportSelections.delete(scope);
+    syncErrors.delete(l.id);render(!background);return Promise.resolve(snap);
+  }
+  stageSyncAttempts.set(request,Date.now());
+  const pending=syncOneLink(l,selection,background,refresh).finally(()=>linkRuns.delete(l.id));
   linkRuns.set(l.id,{request,pending});return pending;
 }
-async function syncOneLink(l,dates,background){
+async function syncOneLink(l,selection,background,refresh){
   if(!l?.sid||syncPending.has(l.id))return;
-  const scope=syncScope(l),id=l.id,range=state.range||'4w';
+  const scope=syncScope(l),id=l.id,{range,from,to}=selection;
   syncPending.add(id);syncErrors.delete(id);render(!background);
   try{
-    const params=new URLSearchParams({sid:l.sid,sku:l.sku,asin:l.asin||'',range,latest:'1'});
-    if(!dates && ['360','content','promo'].includes(state.view) && l.lingxingUpdate?.scope===scope && l.lingxingUpdate.range==='custom')dates=l.lingxingUpdate;
-    if(dates){params.set('from',dates.from);params.set('to',dates.to);}
+    const params=new URLSearchParams({sid:l.sid,sku:l.sku,asin:l.asin||'',range:range==='custom'?'4w':range,latest:'1'});
+    if(range==='custom'){params.set('from',from);params.set('to',to);}
+    if(refresh)params.set('refresh','1');
     const response=await fetch('/api/tracker/hourly?'+params,{cache:'no-store'});
     const result=await response.json();
     if(response.status===409&&result.candidates?.length&&syncScope(state.links.find(x=>x.id===id)||{})===scope){
@@ -831,7 +853,10 @@ async function syncOneLink(l,dates,background){
       const missing=Object.entries(result.modules||{}).filter(([,v])=>v?.error).map(([key])=>key);
       const labels={daily:'日报',weekly:'周报',listingOwners:'负责人',campaignBudgets:'活动预算',campaigns:'广告活动',keywords:'搜索词',reviews:'评论',shipments:'货件',dispatch:'发货单',stockAge:'库龄',warehouses:'分仓库存',afterSales:'售后',fees:'费用',settlement:'结算',logs:'日志'};
       const warning=[result.warning,missing.length?'未更新：'+missing.map(k=>labels[k]||k).join('、'):''].filter(Boolean).join(' · ');
-      await save(id,{...ownerPatch,lingxingUpdate:{...result,warning,scope,range:dates?'custom':range}});
+      const snapshot={...result,warning,scope,range};
+      await save(id,{...ownerPatch,lingxingUpdate:snapshot});
+      if(reportSelections.get(scope)===selection)reportSelections.delete(scope);
+      return snapshot;
     }
   }catch(error){syncErrors.set(id,'同步失败：'+error.message);}
   finally{syncPending.delete(id);render(!background);}
@@ -877,25 +902,35 @@ function emptyBox(title,body,btn){return `<div class="panel"><div class="empty">
 function overview(L){
   if(!state.loaded)return emptyBox('正在读取共享数据…','稍等片刻。');
   if(!L.length)return state.links.length?emptyBox('没有符合筛选的链接','换一个运营或站点试试。'):emptyBox('还没有新品链接','点「新增链接」录入第一条：SKU、帐号、店铺、站点和负责运营。之后每个阶段的进度都在对应页里填写。',true);
-  const D=L.map(l=>({l,s:derive(l),p:perfHealth(l)}));
+  const live=!!window.trackerSourceMode,D=L.map(l=>({l,s:derive(l),p:perfHealth(l),report:syncedReport(l)}));
   const n=D.length,skus=new Set(L.map(l=>l.sku)).size;
   const transit=D.reduce((a,x)=>a+x.s.transitShips,0),delayed=D.reduce((a,x)=>a+x.s.delayedShips,0),allShips=D.reduce((a,x)=>a+x.s.SH.length,0);
+  const knownFreight=D.filter(x=>x.s.liveShips);
+  const shipmentIds=phase=>new Set(knownFreight.flatMap(({l,s})=>s.liveShips.filter(x=>!phase||x.phase===phase).map(x=>JSON.stringify([l.sid,x.id]))));
   const sell=D.filter(x=>x.s.sellable).length;
   const cd=D.reduce((a,x)=>a+x.s.done,0),ct=D.reduce((a,x)=>a+x.s.total,0),late=D.filter(x=>x.s.late.length).length;
   const spent=L.reduce((a,l)=>a+(num(l.promo.spent)?l.promo.spent:0),0),running=L.filter(l=>l.promo.status==='执行中').length,over=D.filter(x=>x.s.acosOver&&x.l.promo.status==='执行中').length;
+  const costs=new Map();
+  for(const {s} of D){
+    const actual=s.actual;
+    if(num(actual?.spent)&&actual.currency)costs.set(actual.currency,(costs.get(actual.currency)||0)+actual.spent);
+  }
+  const liveSpend=[...costs].map(([c,total])=>esc(c)+total.toFixed(2)).join(' / ')||'—';
+  const synced=D.filter(x=>x.report),samePeriod=new Set(synced.map(({report})=>report.from+' 至 '+report.to)).size===1;
   const open=D.reduce((a,x)=>a+x.s.open,0);
   const kpi=(k,v,nt,cls)=>`<div class="kpi"><span class="k">${k}</span><span class="v">${v}</span><span class="n ${cls||''}">${nt}</span></div>`;
   let h=`<section class="kpis">
     ${kpi('在跟链接',n,skus+' 个 SKU')}
-    ${kpi('在途货件',transit+' 票',(delayed?delayed+' 票延误或异常 · ':'无延误 · ')+'累计 '+allShips+' 票',delayed?'bad':'')}
+    ${live?kpi('在途货件',knownFreight.length?shipmentIds('在途').size+' 票':'—','货件已同步 '+knownFreight.length+' / '+n+' 款'+(knownFreight.length?' · 有效 '+shipmentIds().size+' 票':'')):kpi('在途货件',transit+' 票',(delayed?delayed+' 票延误或异常 · ':'无延误 · ')+'累计 '+allShips+' 票',delayed?'bad':'')}
     ${kpi('已上架可售',sell+' / '+n,n-sell?'还有 '+(n-sell)+' 条未可售':'全部可售',n-sell?'':'ok')}
     ${kpi('基础交付完成率',(ct?Math.round(cd/ct*100):0)+'%',cd+' / '+ct+' 项'+(late?' · '+late+' 条有超期':''),late?'warn':'')}
-    ${kpi('推广已花费',money(spent),running+' 条执行中'+(over?' · '+over+' 条 ACoS 超目标':''),over?'warn':'')}
+    ${kpi('推广已花费',live?liveSpend:money(spent),(live?'按各款推广阶段 · ':'')+running+' 条执行中'+(over?' · '+over+' 条 ACoS 超目标':''),over?'warn':'')}
     ${kpi('待处理差评',open,open?'需要尽快回复':'暂无',open?'bad':'ok')}
     ${(()=>{const P=D.filter(x=>x.p.c&&num(x.p.c.net));const net=P.reduce((a,x)=>a+x.p.c.net,0);const loss=P.filter(x=>x.p.c.net<0).length;
+      if(live)return kpi('同步周期净利润',samePeriod&&P.length?'¥'+net.toFixed(2):'—',samePeriod?esc(synced[0].report.from+' 至 '+synced[0].report.to)+' · '+P.length+' / '+n+' 款可计算':synced.length?'各款日期不同':'等待经营数据同步',samePeriod&&loss?'bad':'');
       return kpi('近 4 周净利润',P.length?moneyS(net):'—',P.length?(loss?loss+' 条链接亏损':P.length+' 条链接已录入，均盈利'):'在「经营数据」录入周数据后显示',loss?'bad':P.length?'ok':'');})()}
   </section>`;
-  h+=teamTrend(D);
+  if(!live||samePeriod)h+=teamTrend(D);
   const cards=[['logistics','01','物流','ship'],['logistics','02','到港交付','port'],['content','03','基础交付','content'],['promo','04','推广方案','promo'],['reviews','05','评论维护','reviews']];
   h+=`<section class="stages">${cards.map(([v,no,nm,k])=>{
     const c={done:0,doing:0,wait:0,risk:0,block:0};D.forEach(x=>c[x.s[k].tone]++);
@@ -916,7 +951,7 @@ function overview(L){
   const risks=[];
   D.forEach(({l,s,p})=>{
     const who=l.sku+(l.site?' · '+l.site:'');
-    if(p.tone==='block')risks.push({lv:'bad',who,tag:'经营',v:'perf',id:l.id,t:'近 4 周亏损 '+moneyS(p.c.net)+'，TACoS '+pct(p.c.tacos)+' 高于保本 '+pct(p.c.beTacos)});
+    if(p.tone==='block')risks.push({lv:'bad',who,tag:'经营',v:'perf',id:l.id,t:(live?p.label:'近 4 周亏损 '+moneyS(p.c.net))+' · '+p.sub});
     else if(p.tone==='risk')risks.push({lv:'warn',who,tag:'经营',v:'perf',id:l.id,t:'TACoS '+pct(p.c.tacos)+'，已接近保本线 '+pct(p.c.beTacos)});
     s.SH.forEach(({sh,st})=>{
       const nm=sh.no||sh.shipment||'未命名货件';
@@ -941,7 +976,7 @@ function overview(L){
   const up=nodes.filter(x=>x.d>=TODAY).sort((a,b)=>a.d.localeCompare(b.d)).slice(0,8);
   h+=`<section class="split">
    <div class="panel main"><div class="ph"><h2>新品 × 阶段矩阵</h2><div class="legend">${legend}</div></div>
-    <div class="scrollx"><div class="mx"><div class="mx-row mx-head"><span>新品 / 帐号 · 店铺 · 站点</span><span>01 物流</span><span>02 到港交付</span><span>03 基础交付</span><span>04 推广方案</span><span>05 评论维护</span><span>经营 · 近 4 周</span><span>负责运营</span></div>${rows}</div></div>
+    <div class="scrollx"><div class="mx"><div class="mx-row mx-head"><span>新品 / 帐号 · 店铺 · 站点</span><span>01 物流</span><span>02 到港交付</span><span>03 基础交付</span><span>04 推广方案</span><span>05 评论维护</span><span>${live?'经营 · Tab 同步周期':'经营 · 近 4 周'}</span><span>负责运营</span></div>${rows}</div></div>
     <p class="hint">点任一格子进入该链接在对应阶段的明细。</p></div>
    <aside class="rail">
     <div class="panel"><div class="ph"><h2>风险预警</h2><span class="mono" style="color:${risks.length?'var(--bad)':'var(--muted)'}">${risks.length}</span></div>
@@ -954,14 +989,14 @@ function overview(L){
   return h;
 }
 function teamTrend(D){
-  const B={};
-  D.forEach(({l})=>rangeRecs(perfOf(l.id),'12w').forEach(r=>{if(!r.from)return;const c=perfCalc(l,[r]);if(!num(c.net))return;
+  const live=!!window.trackerSourceMode,B={},amount=v=>live?'¥'+v.toFixed(2):moneyS(v);
+  D.forEach(({l})=>(live?perfOf(l.id):rangeRecs(perfOf(l.id),'12w')).forEach(r=>{if(!r.from)return;const c=perfCalc(l,[r]);if(!num(c.net))return;
     const k=monday(r.from);const b=B[k]||(B[k]={net:0,sales:0,ad:0,n:0});b.net+=c.net;b.sales+=c.S.sales;b.ad+=c.S.adSpend;b.n++;}));
   const keys=Object.keys(B).sort();if(!keys.length)return '';
   const chart=chartSVG({labels:keys.map(short),aria:'团队每周净利润',axis:axMoney,
     series:[{kind:'bar',vals:keys.map(k=>B[k].net)}],
-    tips:keys.map(k=>`${k} 当周\n净利润 ${moneyS(B[k].net)}\n销售额 ${moneyS(B[k].sales)}\n广告花费 ${moneyS(B[k].ad)} · TACoS ${pct(B[k].sales?B[k].ad/B[k].sales:null)}\n${B[k].n} 条链接有数据`)});
-  return `<section class="panel"><div class="ph"><h2>团队净利润 · 按周</h2><div class="lg"><span><i class="pos"></i>盈利</span><span><i class="neg"></i>亏损</span><span>近 12 周，按记录起始日所在周汇总</span></div></div>${chart}</section>`;
+    tips:keys.map(k=>`${k} 当周\n净利润 ${amount(B[k].net)}\n销售额 ${amount(B[k].sales)}\n广告花费 ${amount(B[k].ad)} · TACoS ${pct(B[k].sales?B[k].ad/B[k].sales:null)}\n${B[k].n} 条链接有数据`)});
+  return `<section class="panel"><div class="ph"><h2>团队净利润 · 按周</h2><div class="lg"><span><i class="pos"></i>盈利</span><span><i class="neg"></i>亏损</span><span>${live?'按 Tab 同步周期 · 人民币':'近 12 周，按记录起始日所在周汇总'}</span></div></div>${chart}</section>`;
 }
 function avgRating(L){const ratings=L.map(l=>l.lingxingUpdate?.scope===syncScope(l)?l.lingxingUpdate.metrics?.report?.avg_star??l.reviews.rating:l.reviews.rating).filter(v=>v!=null && v!=='' && Number.isFinite(Number(v)));return ratings.length?(ratings.reduce((n,v)=>n+Number(v),0)/ratings.length).toFixed(1)+'★':'—';}
 
@@ -985,8 +1020,8 @@ const trackerSections={
 };
 function sourcePanel(l,view){
   if(!window.trackerSourceMode)return '';
-  const snap=l.lingxingUpdate,all=view==='360';
-  if(!snap?.metrics?.report||snap.scope!==syncScope(l))return '<section class="panel"><p class="hint">点击顶部「更新领星数据」，读取当前款的领星报表和业务明细。</p></section>';
+  const snap=syncedReport(l),all=view==='360';
+  if(!snap?.metrics?.report)return '<section class="panel"><p class="hint">在经营数据 Tab 同步后，这里会显示同一份领星报表。</p><button class="btn" data-act="view" data-v="perf">打开经营数据</button></section>';
   const report=snap.metrics.report,modules=snap.modules||{};
   const show=v=>v==null||v===''?'—':typeof v==='object'?JSON.stringify(v):String(v);
   function table(title,cols,data,empty){
@@ -1097,7 +1132,7 @@ function hourlyBudgetForm(l,snap){
     '</div><button class="btn primary">保存本地草稿</button></form>';
 }
 function dashboard360(l,links){
-  const snap=l.lingxingUpdate?.scope===syncScope(l)?l.lingxingUpdate:null;
+  const snap=syncedReport(l);
   if(!snap?.metrics?.report)return sourcePanel(l,'360');
   const m=snap.metrics,r=m.report;
   const image=/^https:\/\//i.test(r.small_image_url||'')?'<img alt="商品缩略图" onerror="this.hidden=true" src="'+esc(r.small_image_url)+'" referrerpolicy="no-referrer">':'';
@@ -1111,7 +1146,7 @@ function dashboard360(l,links){
   const hours=snap.hours||[];
   const chart='<section class="card360"><header><div><h3>小时表现</h3><span class="hint">'+esc(snap.from+' 至 '+snap.to)+'</span></div>'+buttons('orbit-metric',names,orbitMetric)+'</header>'+chart360(hours,orbitMetric,names[orbitMetric])+
     '<details><summary>小时明细（'+hours.length+'）</summary><div style="overflow-x:auto"><table><thead><tr><th>小时</th><th>销量</th><th>订单</th><th>销售额 '+esc(snap.currency)+'</th></tr></thead><tbody>'+hours.map(x=>'<tr><td>'+esc(x.hour)+':00</td><td>'+fmt(x.units)+'</td><td>'+fmt(x.orders)+'</td><td>'+fmt(x.sales,true)+'</td></tr>').join('')+'</tbody></table></div></details></section>';
-  const dateForm='<form class="controls" data-orbit-dates><label>开始日期 <input class="in" type="date" name="from" value="'+esc(snap.from)+'" required></label><label>结束日期 <input class="in" type="date" name="to" value="'+esc(snap.to)+'" required></label><button class="btn" '+(syncPending.has(l.id)?'disabled':'')+'>应用并同步</button></form>';
+  const periodInfo='<div class="controls"><span>经营数据 · '+esc(snap.from+' 至 '+snap.to)+'</span><button class="btn" data-act="view" data-v="perf">在经营数据中选日期</button></div>';
   const modules=snap.modules||{},fields=orbitFields[orbitSection];
   let detail='';
   const overview=orbitSection==='overview';
@@ -1148,20 +1183,17 @@ function dashboard360(l,links){
     const match=(row,k)=>k==='all'||(k==='good'?Number(row[1])>=4&&Number(row[1])<=5:k==='neutral'?Number(row[1])===3:Number(row[1])>=1&&Number(row[1])<=2);
     detail+='<section class="card360"><header><h3>评分与评论</h3><span>平均星级 '+fmt(r.avg_star)+' · 评分数 '+fmt(r.reviews_count)+'</span></header>'+buttons('orbit-review',Object.fromEntries(Object.entries(groups).map(([k,v])=>[k,v+(data?.rows?' ('+data.rows.filter(row=>match(row,k)).length+')':'')])),orbitReview)+'</section>'+orbitDetail('已同步的评论正文',['日期','星级','标题','正文'],data?.rows?{rows:data.rows.filter(row=>match(row,orbitReview))}:data);
   }
-  return '<article class="o360">'+hero+dateForm+cards+'<header class="sectionbar">'+buttons('orbit-section',orbitTabs,orbitSection)+'</header>'+detail+'</article>';
+  return '<article class="o360">'+hero+periodInfo+cards+'<header class="sectionbar">'+buttons('orbit-section',orbitTabs,orbitSection)+'</header>'+detail+'</article>';
 }
-const stageSyncAttempts=new Map();
+const reportTabs=['logistics','content','promo','reviews','perf'];
 function refreshStage360(){
-  if(!window.trackerSourceMode||document.hidden||!state.loaded||!['content','promo','perf'].includes(state.view))return;
+  if(!window.trackerSourceMode||document.hidden||!state.loaded||!reportTabs.includes(state.view))return;
   const l=current(filtered());
   if(!l?.sid||syncPending.has(l.id))return;
-  const scope=syncScope(l),performance=state.view==='perf';
-  const snap=performance?syncedReport(l):l.lingxingUpdate;
-  const key=JSON.stringify([scope,performance?state.range:'360']);
-  const updated=snap?.scope===scope&&(!performance||snap.modules?.weekly)?Date.parse(snap.syncedAt)||0:0;
-  if(performance && !snap && !syncErrors.has(l.id))stageSyncAttempts.delete(key);
+  const selection=reportSelection(l),key=reportKey(l,selection),snap=syncedReport(l);
+  const updated=snap&&reportKey(l,snap)===key?Date.parse(snap.syncedAt)||0:0;
   if(Date.now()-Math.max(updated,stageSyncAttempts.get(key)||0)<300000)return;
-  stageSyncAttempts.set(key,Date.now());syncLink(undefined,true);
+  syncLink(selection,true,l);
 }
 document.addEventListener('visibilitychange',refreshStage360);
 setInterval(refreshStage360,60000);
@@ -1170,7 +1202,7 @@ function stageView(L){
   if(!L.length)return state.links.length?emptyBox('没有符合筛选的链接','换一个运营或站点试试。'):emptyBox('还没有新品链接','运营选定店铺并录入 SKU 后，该产品才会加入跟踪。',true);
   const l=current(L);const s=derive(l);const v=state.view;
   if(v==='360')return dashboard360(l,L);
-  if(['content','promo','perf'].includes(v))queueMicrotask(refreshStage360);
+  if(reportTabs.includes(v))queueMicrotask(refreshStage360);
   const list=L.map(x=>{const xs=derive(x);const c=v==='perf'||v==='360'?perfHealth(x):stageOf(v,xs);
     return `<button class="li${x.id===l.id?' on':''}" data-act="sel" data-id="${esc(x.id)}"><span class="r1"><span class="sku">${esc(x.sku)}</span>${chip(c.tone,c.label)}</span><span class="ac">${esc(acct(x))}</span>${c.sub?`<span class="br">${esc(c.sub)}</span>`:''}</button>`;}).join('');
   const body=v==='360'?'':v==='logistics'?(window.trackerSourceMode?liveFreightView(l,s):logisticsView(l,s)):v==='content'?content(l,s):v==='promo'?promo(l,s):v==='perf'?perfView(l):reviews(l,s);
@@ -1238,35 +1270,16 @@ function gantt(SH){
     <div class="chart"><svg viewBox="0 0 ${W} ${H}" role="img" aria-label="货件时间线">${g}</svg></div>`;
 }
 
-const freightCache=new Map();
 let freightFilter='全部',showManualFreight=false;
 function cleanFreight(rows){
   return (rows||[]).filter(r=>!['CANCELLED','CANCELED','DELETED','VOIDED','已取消','已删除'].includes(String(r[1]).trim().toUpperCase()));
 }
 function activeFreight(l){
-  const key=syncScope(l),cached=freightCache.get(key),snap=l.lingxingUpdate;
-  const saved=snap?.scope===key?snap.modules?.shipments:null;
-  if(saved?.rows && (!cached?.rows || Date.parse(snap.syncedAt)>Date.parse(cached.syncedAt)))return {...saved,syncedAt:snap.syncedAt};
-  return cached?.rows?cached:saved;
+  const snap=syncedReport(l),saved=snap?.modules?.shipments;
+  return saved?{...saved,syncedAt:snap.syncedAt}:null;
 }
-async function refreshFreight(force=false){
-  if(!window.trackerSourceMode||document.hidden||state.view!=='logistics'||!state.loaded)return;
-  const l=current(filtered());if(!l?.sid)return;
-  const key=syncScope(l),prev=freightCache.get(key)||{};
-  if(prev.busy||(!force && Date.now()-(prev.at||0)<300000))return;
-  const record={...prev,at:Date.now(),busy:true,error:null};freightCache.set(key,record);
-  try{
-    const params=new URLSearchParams({sid:l.sid,sku:l.sku,asin:l.asin||''});
-    if(l.lingxingUpdate?.scope===key && l.lingxingUpdate.metrics?.resolvedSku)params.set('msku',l.lingxingUpdate.metrics.resolvedSku);
-    const res=await fetch('/api/tracker/shipments?'+params,{cache:'no-store'}),data=await res.json();
-    if(!res.ok||!Array.isArray(data.rows))throw Error(data.error||'货件响应无效');
-    Object.assign(record,data);
-  }catch(e){record.error=e.message;}
-  finally{record.busy=false;if(state.view==='logistics' && !showManualFreight)render();}
-}
-function liveFreightView(l,s){
-  queueMicrotask(()=>refreshFreight());
-  const data=activeFreight(l),cached=freightCache.get(syncScope(l)),groups=new Map();
+function freightShipments(data){
+  const groups=new Map();
   for(const row of cleanFreight(data?.rows)){
     if(!row[0])continue;
     if(!groups.has(row[0]))groups.set(row[0],[]);
@@ -1274,16 +1287,19 @@ function liveFreightView(l,s){
   }
   const sum=(items,index)=>items.every(i=>i[index]!=null&&String(i[index]).trim()!==''&&Number.isFinite(Number(i[index])))?items.reduce((v,i)=>v+Number(i[index]),0):null;
   const phases={READY_TO_SHIP:'待发货',WORKING:'待发货',SHIPPED:'在途',IN_TRANSIT:'在途',DELIVERED:'到仓处理中',CHECK_IN:'到仓处理中',CHECKED_IN:'到仓处理中',RECEIVING:'到仓处理中',CLOSED:'已关闭',ERROR:'异常'};
-  const ships=[...groups.values()].map(items=>{
-    const r=items[0],phase=phases[String(r[1]).toUpperCase()]||r[1]||'未知状态';
-    return {id:r[0],phase,warehouse:r[2],planned:sum(items,4),received:sum(items,5),created:r[6],shipped:r[7],eta:r[8],arrived:r[9],firstReceipt:r[10],putaway:r[11]};
+  return [...groups.values()].map(items=>{
+    const r=items[0],status=String(r[1]).toUpperCase(),phase=phases[status]||r[1]||'未知状态';
+    return {id:r[0],status,phase,warehouse:r[2],planned:sum(items,4),received:sum(items,5),created:r[6],shipped:r[7],eta:r[8],arrived:r[9],firstReceipt:r[10],putaway:r[11]};
   }).sort((a,b)=>String(b.created||'').localeCompare(String(a.created||'')));
+}
+function liveFreightView(l,s){
+  const data=activeFreight(l),ships=freightShipments(data);
   const buttons=['全部',...new Set(ships.map(x=>x.phase))],selected=buttons.includes(freightFilter)?freightFilter:'全部';
   const visible=ships.filter(x=>selected==='全部'||x.phase===selected);
-  const error=cached?.error||data?.error;
+  const error=data?.error;
   const stamp=data?.syncedAt?new Date(data.syncedAt).toLocaleString('zh-CN'):'';
   const summary=(label,value)=>'<div class="kpi"><span class="k">'+esc(label)+'</span><strong class="v">'+esc(data?.rows?value:'—')+'</strong></div>';
-  const tableData=rows=>data?.rows?{rows}:{error:error||'正在读取领星货件…'};
+  const tableData=rows=>data?.rows?{rows}:{error:error||syncErrors.get(l.id)||'等待 Tab 同步领星货件'};
   const quantity=n=>n==null?'件数未返回':n+' 件';
   const timeline=visible.length?'<h2>货件时间线</h2>'+visible.map(sh=>{
     const nodes=[['创建',sh.created],['抵达',sh.arrived,sh.eta?'预计到仓 '+sh.eta:''],
@@ -1292,16 +1308,14 @@ function liveFreightView(l,s){
     return '<section class="freight-journey"><h3>'+esc(sh.id)+'</h3><small>'+esc([sh.warehouse,sh.phase].filter(Boolean).join(' · '))+'</small><ol class="freight-events">'+nodes.map(([label,date,detail,when])=>
       '<li class="'+(date?'recorded':'undated')+'"><time>'+esc(date?(when?when+' ':'')+date:'时间未返回')+'</time><i aria-hidden="true"></i><div><strong>'+label+'</strong>'+(detail?'<small>'+esc(detail)+'</small>':'')+'</div></li>').join('')+'</ol></section>';
   }).join(''):orbitDetail('货件时间线',[],tableData([]));
-  return '<div class="panel"><div class="ph"><div><h2>FBA 货件概况</h2><span class="hint">近 90 天创建 · '+esc(stamp?'更新于 '+stamp:'等待读取')+' · 每 5 分钟刷新</span></div><button class="btn" data-act="refresh-freight">刷新货件</button></div>'+
+  return '<div class="panel"><div class="ph"><div><h2>FBA 货件概况</h2><span class="hint">截至 '+esc(syncedReport(l)?.to||'—')+' 的近 90 天创建 · '+esc(stamp?'取数于 '+stamp:'等待同步')+'</span></div></div>'+
     (error?'<p role="status">'+esc('货件更新失败：'+error)+'</p>':'')+'<div class="kpis">'+summary('有效货件',ships.length+' 票')+['待发货','在途','到仓处理中','已关闭'].map(p=>summary(p,ships.filter(x=>x.phase===p).length+' 票')).join('')+'</div></div>'+
     '<div class="panel"><div class="ph"><h2>货件列表</h2><div class="seg">'+buttons.map(b=>'<button data-act="freight-filter" data-v="'+esc(b)+'" aria-pressed="'+(b===selected)+'" class="'+(b===selected?'on':'')+'">'+esc(b)+'</button>').join('')+'</div></div>'+
     orbitDetail('货件进度',['FBA 货件号','当前状态','目的仓','发货件数','已接收件数','预计到仓','实际到仓'],tableData(visible.map(x=>[x.id,x.phase,x.warehouse,x.planned,x.received,x.eta,x.arrived])))+'</div>'+
     '<div class="panel">'+timeline+'</div>'+
-    '<div class="panel">'+orbitDetail('关联发货单',['单号','货件号','运单号','状态'],l.lingxingUpdate?.scope===syncScope(l)?l.lingxingUpdate.modules?.dispatch:null)+'</div>'+
+    '<div class="panel">'+orbitDetail('关联发货单',['单号','货件号','运单号','状态'],syncedReport(l)?.modules?.dispatch)+'</div>'+
     '<div class="panel"><button class="btn" data-act="manual-freight">'+(showManualFreight?'收起':'查看')+'手动登记货件</button></div>'+(showManualFreight?logisticsView(l,s):'');
 }
-setInterval(()=>refreshFreight(),60000);
-document.addEventListener('visibilitychange',()=>refreshFreight());
 function logisticsView(l,s){
   const all=s.SH.slice().sort((a,b)=>(PHASE_RANK[a.st.phase]-PHASE_RANK[b.st.phase])||(b.st.delay-a.st.delay)||((a.sh.etaLatest||a.sh.etaPlanned||'9').localeCompare(b.sh.etaLatest||b.sh.etaPlanned||'9'))||((b.sh.createdAt||'').localeCompare(a.sh.createdAt||'')));
   const q=a=>a.reduce((t,x)=>t+(num(x.sh.qty)?x.sh.qty:0),0);
@@ -1640,10 +1654,11 @@ function perfView(l,editorsOnly=false,previewOnly=false){
     const currencies=new Set(orders.map(r=>r.orderCurrency));
     return currencies.size===1 && orders[0].orderCurrency?orders[0].orderCurrency+' '+orders.reduce((n,r)=>n+Number(r[key]),0).toFixed(2):'—';
   };
-  const matched=syncedReport(l);
-  const previousReport=l.lingxingUpdate?.scope===syncScope(l)&&l.lingxingUpdate.metrics?l.lingxingUpdate:null;
-  const report=matched||(window.trackerSourceMode?previousReport:null);
-  let h=`<div class="panel"><div class="ph"><h2>经营数据</h2>${seg([['4w','近 4 周'],['12w','近 12 周'],['all','全部']],state.range,'range','时间范围')}</div>
+  const report=syncedReport(l),selection=window.trackerSourceMode?reportSelection(l):{range:state.range};
+  const matched=report&&reportKey(l,report)===reportKey(l,selection);
+  const dates=selection.range==='custom'?selection:report;
+  const dateForm=window.trackerSourceMode?'<form class="controls" data-report-dates><label>开始日期 <input class="in" type="date" name="from" value="'+esc(dates?.from||addDays(TODAY,-27))+'" required></label><label>结束日期 <input class="in" type="date" name="to" value="'+esc(dates?.to||TODAY)+'" required></label><button class="btn" '+(syncPending.has(l.id)?'disabled':'')+'>应用自定义日期</button></form>':'';
+  let h=`<div class="panel"><div class="ph"><h2>经营数据</h2>${seg([['4w','近 4 周'],['12w','近 12 周'],['all','全部']],selection.range,'range','时间范围')}</div>${dateForm}
    ${!matched&&window.trackerSourceMode?`<p class="hint" role="status">${syncErrors.has(l.id)?'所选范围同步失败': '正在读取所选范围的领星数据…'}${report?' · 下方保留上次同步结果':''}</p>`:''}
    ${report?`<div class="kpis">${[['orders','订单数'],['units','销售件数'],['sales','销售额'],['profit','领星毛利'],['sessions','访客'],['adSpend','广告花费'],['adSales','广告销售额'],['adOrders','广告订单'],['returns','退货件数']].map(([key,label])=>{
       const v=report.metrics[key],money=['sales','profit','adSpend','adSales'].includes(key);
@@ -1665,12 +1680,11 @@ function perfView(l,editorsOnly=false,previewOnly=false){
    </div>`:`<p class="hint">${all.length?'这个时间范围内没有记录，换「全部」看看。':'还没有经营数据。取得周期数据并填好单件成本后，就能算出 CPA、保本 TACoS 和净利润。'}</p>`}</div>`;
 
   if(master?.trackerScoped){
-    const key=trackerQuery(l)+'&range='+state.range;
-    const trend=syncedReport(l)||hourlyTrends.get(key);
-    h+='<section class="panel"><div class="ph"><h2>分时表现</h2><button class="btn" data-act="hourly" '+(trend?.loading?'disabled':'')+'>查询领星小时趋势</button></div>';
+    const trend=report;
+    h+='<section class="panel"><div class="ph"><h2>分时表现</h2></div>';
     if(trend?.hours?.length){
       h+='<p>'+esc(trend.from)+' 至 '+esc(trend.to)+' · '+esc(l.asin||l.sku)+'</p><table><thead><tr><th>小时</th><th>订单量</th><th>销量</th><th>销售额 '+esc(trend.currency)+'</th></tr></thead><tbody>'+trend.hours.map(r=>'<tr>'+[r.hour,r.orders,r.units,r.sales].map(v=>'<td>'+esc(v??'—')+'</td>').join('')+'</tr>').join('')+'</tbody></table>';
-    }else if(trend)h+='<p role="status">'+esc(trend.warning||trend.error||(trend.loading?'正在查询…':'所选时段没有数据'))+'</p>';
+    }else h+='<p role="status">'+esc(trend?.warning||(trend?'所选时段没有数据':'等待 Tab 同步领星小时趋势'))+'</p>';
     h+='</section>';
   }
   const trialEcon=perfPreviewEcon(e),trial=perfTrialContext({...l,econ:trialEcon},c,recs),trialPrice=trial.price,trialUE=unitEcon({...l,econ:trialEcon},trialPrice,trial.rate);
@@ -1787,10 +1801,10 @@ document.addEventListener('pointerup',()=>{setTimeout(()=>{pointerBusy=false;flu
 document.addEventListener('pointercancel',()=>{pointerBusy=false;flushPendingRender();},true);
 app.addEventListener('focusout',()=>setTimeout(flushPendingRender,0));
 
-const hourlyTrends=new Map();
 app.addEventListener('submit',e=>{
-  if(!e.target.hasAttribute('data-orbit-dates'))return;
-  e.preventDefault();const form=new FormData(e.target);syncLink({from:form.get('from'),to:form.get('to')});
+  if(!e.target.hasAttribute('data-report-dates'))return;
+  e.preventDefault();const form=new FormData(e.target),l=current(filtered());
+  if(l?.sid)selectReport(l,{range:'custom',from:form.get('from'),to:form.get('to')});
 });
 app.addEventListener('click',async e=>{
   const t=e.target.closest('[data-act]');if(!t)return;const a=t.dataset.act;
@@ -1803,20 +1817,7 @@ app.addEventListener('click',async e=>{
   if(a==='orbit-section'){orbitSection=t.dataset.v;render(true);return;}
   if(a==='manual-freight'){showManualFreight=!showManualFreight;render(true);return;}
   if(a==='freight-filter'){freightFilter=t.dataset.v;render(true);return;}
-  if(a==='refresh-freight'){refreshFreight(true);return;}
   if(a==='sync-link'){syncAllTracked();return;}
-  if(a==='hourly'){
-    const l=state.links.find(item=>item.id===state.sel);
-    if(!l?.sku||!l.sid)return;
-    const key=trackerQuery(l)+'&range='+state.range;
-    hourlyTrends.set(key,{loading:true});render(true);
-    try{
-      const response=await fetch('/api/tracker/hourly?'+key);
-      const result=await response.json();
-      hourlyTrends.set(key,response.ok?result:{error:result.error||'领星查询失败'});
-    }catch{hourlyTrends.set(key,{error:'领星查询失败，请重试'});}
-    render(true);return;
-  }
   if(a==='view'){state.view=t.dataset.v;state.delAsk=null;try{localStorage.setItem('xp-view',state.view);}catch(_){}render(true);window.scrollTo(0,0);}
   else if(a==='go'){state.view=t.dataset.v;state.sel=t.dataset.id;state.delAsk=null;state.shipSel=t.dataset.ship||null;state.shipFilter='all';try{localStorage.setItem('xp-view',state.view);}catch(_){}render(true);window.scrollTo(0,0);}
   else if(a==='sel'){state.sel=t.dataset.id;state.rejecting=null;state.delAsk=null;state.editInfo=false;state.shipSel=null;state.addingShip=false;state.shipFilter='all';render(true);}
@@ -1828,7 +1829,10 @@ app.addEventListener('click',async e=>{
   else if(a==='del-yes'){const id=state.delAsk;state.delAsk=null;const pr=state.perf.filter(r=>r.linkId===id),ss=state.ships.filter(r=>r.linkId===id);
     state.links=state.links.filter(l=>l.id!==id);state.perf=state.perf.filter(r=>r.linkId!==id);state.ships=state.ships.filter(r=>r.linkId!==id);state.sel=null;render(true);
     if(db)Promise.all([db.doc('links/'+id).delete(),...pr.map(r=>db.doc('perf/'+r.id).delete()),...ss.map(r=>db.doc('ships/'+r.id).delete())]).then(()=>toast('已删除'),writeErr);}
-  else if(a==='range'){state.range=t.dataset.v;render(true);}
+  else if(a==='range'){
+    if(window.trackerSourceMode){const l=current(filtered());if(l?.sid)selectReport(l,{range:t.dataset.v});}
+    else{state.range=t.dataset.v;render(true);}
+  }
   else if(a==='metric'){state.metric=t.dataset.v;render(true);}
   else if(a==='ship-add'){state.addingShip=true;render(true);const f=document.getElementById('ns-no');if(f){f.focus();f.select();}}
   else if(a==='ship-add-cancel'){state.addingShip=false;render(true);}
@@ -1997,7 +2001,14 @@ function localDb(){
   let data={};
   try{data=JSON.parse(localStorage.getItem(KEY)||'{}')||{};}catch{data={};}
   const subs=new Set();
-  const flush=()=>{try{localStorage.setItem(KEY,JSON.stringify(data));}catch(e){toast('浏览器存储写入失败，数据可能没保存');}subs.forEach(f=>f());};
+  const publish=()=>subs.forEach(f=>f());
+  const read=()=>JSON.parse(localStorage.getItem(KEY)||'{}')||{};
+  const flush=()=>{try{localStorage.setItem(KEY,JSON.stringify(data));}catch(e){toast('浏览器存储写入失败，数据可能没保存');}publish();};
+  window.addEventListener?.('storage',event=>{
+    if(event.key!==KEY&&event.key!==null)return;
+    try{data=read();}catch{return;}
+    publish();
+  });
   const docsIn=name=>Object.keys(data).filter(k=>k.split('/').length===2&&k.split('/')[0]===name).map(k=>({id:k.split('/')[1],exists:true,data:()=>data[k]}));
   const watch=fire=>{subs.add(fire);setTimeout(fire,0);return()=>subs.delete(fire);};
   return{
@@ -2007,12 +2018,13 @@ function localDb(){
       onSnapshot:cb=>watch(()=>cb({exists:!!data[path],data:()=>data[path]})),
       set:o=>{data[path]=clone(o);flush();return Promise.resolve();},
       update:async o=>{
-        if(!data[path])throw Error('记录已移除');
-        const updated=merge(data[path],clone(o));
+        const stored=read();
+        if(!stored[path])throw Error('记录已移除');
+        const updated=merge(stored[path],clone(o));
         if(o.lingxingUpdate)updated.lingxingUpdate=clone(o.lingxingUpdate);
-        const next={...data,[path]:updated};
+        const next={...stored,[path]:updated};
         try{localStorage.setItem(KEY,JSON.stringify(next));}catch{throw Error('浏览器存储失败，请检查可用空间');}
-        data=next;subs.forEach(f=>f());
+        data=next;publish();
       },
       delete:()=>{delete data[path];flush();return Promise.resolve();}
     })

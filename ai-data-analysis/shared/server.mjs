@@ -1,5 +1,5 @@
 import {loadTrackerModules,loadTrackerShipments} from './tracker-modules.mjs';
-import {hourlyPath,loadTrackerPerformance,loadTrackerDays,loadTrackerWeeks,readTrackerReport} from './tracker-reports.mjs';
+import {hourlyPath,loadTrackerPerformance,loadTrackerDays,loadTrackerWeeks,readTrackerReport,trackerReads,trackerWeeks} from './tracker-reports.mjs';
 import http from 'node:http';
 import {warehouseProjection} from './warehouse-projection.mjs';
 import {financeProjection} from './finance-projection.mjs';
@@ -20,6 +20,7 @@ const trackerPage = new URL('../../modules/new-product-tracker/index.html',impor
 const systemFiles = new Set(['home.html','home.css','home.js','Main.dc.html','advertising.html','tracker.html','logistics.html','logistics.css','logistics.js','logistics-home.js','connections.html','connections.js','global-navigation.css','global-navigation.js','support.js','vendor/react.js','vendor/react-dom.js','warehouse.html','warehouse.css','warehouse.js','warehouse-model.mjs','warehouse-ai.mjs','finance-ledger.mjs']);
 export function service({directory,providers=connections(),client=providers.source,demo=false,loadModel}) {
   const logistics=createLogisticsRouter({directory,client,providers,demo});
+  const readTrackerOnce=trackerReads();
 
   let writingFees = false;
   const readJson=async file=>JSON.parse(await readFile(join(directory,file),'utf8'));
@@ -164,46 +165,52 @@ export function service({directory,providers=connections(),client=providers.sour
         const cutoff=new Date(Date.parse(end)-(days-1)*86400000).toISOString().slice(0,10);
         if(fresh && !from && range==='all' && Date.parse(end)-Date.parse(published.from)>91*86400000)return send(400,{error:'领星产品表现单次最多查询 92 天，请选择近 4 周或近 12 周'});
         const start=from||(fresh?(range==='all'?published.from:cutoff):range==='all'||cutoff<published.from?published.from:cutoff);
-        const args={sids:sid,date_start:start,date_end:end,summary_field:asin?'asin':'msku',summary_field_value:asin||sku};
-        const reader=client.trackerRead||client.read;
-        const read=(path,params)=>readTrackerReport(reader.bind(client),path,params);
-        let modules=null,metrics=null,trialMetrics=null,warning='';
-        if(fresh){
-          const currency=published.shops.find(shop=>String(shop.sid)===sid)?.currency;
-          try{metrics=await loadTrackerPerformance(read,{sid,sku,asin,start,end,currency,includeReport:true});}
-          catch(error){
-            if(asin||!client.trackerTool||!/唯一匹配|多个 MSKU|候选不完整/.test(error.message))throw error;
-            const reply=await client.trackerTool('erp_listing',{sids:sid,search_field:'local_sku',search_value:[sku],exact_search:'1',offset:0,length:200,pvi_ids:''});
-            const data=reply.data?.list?reply.data:reply;
-            if(!Array.isArray(data.list)||Number(data.total)>data.list.length||data.list.length===200&&data.total==null)throw error;
-            const candidates=data.list.filter(r=>String(r.store_id)===sid&&r.local_sku===sku&&Number(r.is_delete)!==1&&/^[A-Z0-9]{10}$/.test(r.asin))
-              .map(r=>({asin:r.asin,msku:r.msku,owner:typeof r.principal_realname==='string'?r.principal_realname.trim():''}));
-            if(!candidates.length)throw error;
-            return send(409,{error:'请为本地 SKU 选择要跟踪的 ASIN',candidates});
+        const currency=published.shops.find(shop=>String(shop.sid)===sid)?.currency;
+        const key=JSON.stringify([sid,sku,asin||'',start,end,currency,fresh]);
+        const result=await readTrackerOnce(key,url.searchParams.get('refresh')==='1',async()=>{
+          const args={sids:sid,date_start:start,date_end:end,summary_field:asin?'asin':'msku',summary_field_value:asin||sku};
+          const reader=client.trackerRead||client.read;
+          const read=(path,params)=>readTrackerReport(reader.bind(client),path,params);
+          let modules=null,metrics=null,trialMetrics=null,warning='';
+          if(fresh){
+            try{metrics=await loadTrackerPerformance(read,{sid,sku,asin,start,end,currency,includeReport:true});}
+            catch(error){
+              if(asin||!client.trackerTool||!/唯一匹配|多个 MSKU|候选不完整/.test(error.message))throw error;
+              const reply=await client.trackerTool('erp_listing',{sids:sid,search_field:'local_sku',search_value:[sku],exact_search:'1',offset:0,length:200,pvi_ids:''});
+              const data=reply.data?.list?reply.data:reply;
+              if(!Array.isArray(data.list)||Number(data.total)>data.list.length||data.list.length===200&&data.total==null)throw error;
+              const candidates=data.list.filter(r=>String(r.store_id)===sid&&r.local_sku===sku&&Number(r.is_delete)!==1&&/^[A-Z0-9]{10}$/.test(r.asin))
+                .map(r=>({asin:r.asin,msku:r.msku,owner:typeof r.principal_realname==='string'?r.principal_realname.trim():''}));
+              if(!candidates.length)throw error;
+              return {status:409,body:{error:'请为本地 SKU 选择要跟踪的 ASIN',candidates}};
+            }
+            const scope={sid,asin:metrics.asin,msku:metrics.resolvedSku,byAsin:!!asin,start,end,currency};
+            const days=loadTrackerDays(read,{...scope,requireCny:currency==='CNY'});
+            const weeks=currency==='CNY'?days.then(rows=>trackerWeeks(rows,scope)):loadTrackerWeeks(read,scope);
+            const [details,weekly,daily]=await Promise.all([loadTrackerModules(client.trackerTool,scope),
+              weeks.then(rows=>({rows})).catch(e=>({error:e.message})),
+              days.then(rows=>({rows})).catch(e=>({error:e.message}))]);
+            modules={...details,daily,weekly};
+            if(!asin)args.summary_field_value=metrics.resolvedSku;
+            if(currency==='CNY')trialMetrics=metrics;
+            else try{
+              const converted=await loadTrackerPerformance(read,{sid,sku:metrics.resolvedSku,asin,start,end,currency:'CNY'});
+              if(!['CNY','RMB','¥','￥','CN¥'].includes(converted.currency))throw Error('未确认人民币币种');
+              trialMetrics=converted;
+            }catch{warning='人民币试算报表未更新';}
           }
-          const scope={sid,asin:metrics.asin,msku:metrics.resolvedSku,byAsin:!!asin,start,end,currency};
-          const [details,weekly,daily]=await Promise.all([loadTrackerModules(client.trackerTool,scope),
-            loadTrackerWeeks(read,scope).then(rows=>({rows})).catch(e=>({error:e.message})),
-            loadTrackerDays(read,scope).then(rows=>({rows})).catch(e=>({error:e.message}))]);
-          modules={...details,daily,weekly};
-          if(!asin)args.summary_field_value=metrics.resolvedSku;
-          if(currency==='CNY')trialMetrics=metrics;
-          else try{
-            const converted=await loadTrackerPerformance(read,{sid,sku:metrics.resolvedSku,asin,start,end,currency:'CNY'});
-            if(!['CNY','RMB','¥','￥','CN¥'].includes(converted.currency))throw Error('未确认人民币币种');
-            trialMetrics=converted;
-          }catch{warning='人民币试算报表未更新';}
-        }
-        let detail;
-        try{
-          detail=(await read(hourlyPath,args))?.data;
-          if(!Array.isArray(detail?.list))throw Error('领星未返回小时趋势');
-        }catch(error){
-          if(!metrics)throw error;
-          warning=[warning,'小时趋势未更新：'+error.message].filter(Boolean).join(' · ');
-        }
-        return send(200,{from:start,to:end,syncedAt:new Date().toISOString(),modules,metrics,trialMetrics,warning,currency:detail?.currency_icon||'',
-          hours:(detail?.list||[]).map(({r_date,order_items,volume,amount})=>({hour:r_date,orders:order_items,units:volume,sales:amount}))});
+          let detail;
+          try{
+            detail=(await read(hourlyPath,args))?.data;
+            if(!Array.isArray(detail?.list))throw Error('领星未返回小时趋势');
+          }catch(error){
+            if(!metrics)throw error;
+            warning=[warning,'小时趋势未更新：'+error.message].filter(Boolean).join(' · ');
+          }
+          return {status:200,body:{from:start,to:end,syncedAt:new Date().toISOString(),modules,metrics,trialMetrics,warning,currency:detail?.currency_icon||'',
+            hours:(detail?.list||[]).map(({r_date,order_items,volume,amount})=>({hour:r_date,orders:order_items,units:volume,sales:amount}))}};
+        });
+        return send(result.status,result.body);
       }
       if(path==='/api/tracker/product' && req.method==='GET'){
         const sid=url.searchParams.get('sid'),sku=url.searchParams.get('sku'),asin=url.searchParams.get('asin');

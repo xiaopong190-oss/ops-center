@@ -3,6 +3,11 @@ import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
 import vm from 'node:vm';
 
+function syncScript(html,end){
+  return html.slice(html.indexOf('function syncedReport('),html.indexOf('function perfOf('))
+    +html.slice(html.indexOf('const syncPending='),html.indexOf(end));
+}
+
 test('旧目录、人工编辑与历史货件不进入新名单，重新指定的款跨刷新保留', () => {
   const html = readFileSync(new URL('./index.html', import.meta.url), 'utf8');
   const factory = html.slice(html.indexOf('function localDb(){')).split('return{')[0];
@@ -28,7 +33,7 @@ test('旧目录、人工编辑与历史货件不进入新名单，重新指定�
 
 test('链接指定单品后点击更新，查询只包含选定店铺和 ASIN，失败保留上次结果',async()=>{
   const html=readFileSync(new URL('./index.html',import.meta.url),'utf8');
-  const script=html.slice(html.indexOf('const syncPending='),html.indexOf('function header(){'));
+  const script=syncScript(html,'function header(){');
   const link={id:'selected',sid:'101',sku:'S1',asin:'B00000000A'};
   const state={links:[link]};
   const calls=[];
@@ -50,7 +55,7 @@ test('链接指定单品后点击更新，查询只包含选定店铺和 ASIN，
   assert.equal(calls[0].searchParams.get('sid'),link.sid);
   assert.match(context.syncControl(),/订单 3/);
   const previous=link.lingxingUpdate;
-  fail=true;await context.syncLink();
+  fail=true;await context.syncLink(undefined,false,link,true);
   assert.equal(link.lingxingUpdate,previous);
   assert.match(context.syncControl(),/同步失败/);
   state.links=[];await context.syncLink();
@@ -65,7 +70,7 @@ test('批量同步覆盖筛选外的跟踪款，SKU 待选择时保留共同负�
     fetch:async url=>url.includes('FB100')?{status:409,ok:false,json:async()=>({error:'选择 ASIN',candidates:[
       {asin:'B0GH78L65N',msku:'FB100-HS-US',owner:'张玉堂'},{asin:'B0GWCLDZ2K',msku:'FB100-HS-US-V',owner:'张玉堂'}]})}:
       {status:200,ok:true,json:async()=>({syncedAt:'2026-12-03T12:00:00Z',hours:[],metrics:{},modules:{listingOwners:{rows:[]}}})}});
-  vm.runInContext(html.slice(html.indexOf('const syncPending='),html.indexOf('function header(){')),scope);
+  vm.runInContext(syncScript(html,'function header(){'),scope);
   await scope.syncAllTracked();
   assert.equal(links[0].owner,'张玉堂');assert.equal(links[0].lingxingUpdate,undefined);
   assert.equal(links[1].lingxingUpdate.range,'4w');assert.match(scope.syncControl(),/已更新 1 \/ 2 款/);

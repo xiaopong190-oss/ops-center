@@ -6,7 +6,7 @@ import {loadTrackerWeeks} from '../../ai-data-analysis/shared/tracker-reports.mj
 
 const html=readFileSync(new URL('./index.html',import.meta.url),'utf8').replaceAll('\r\n','\n');
 const block=(a,b)=>html.slice(html.indexOf(a),html.indexOf(b,html.indexOf(a)));
-const syncCode=block('const syncPending=','function sharedOperatorNames');
+const syncCode=block('function syncedReport(','function perfOf(')+block('const syncPending=','function sharedOperatorNames');
 const stamp='2026-12-03T12:00:00Z';
 const snap=()=>({metrics:{orders:2},hours:[],modules:{daily:{rows:[]}},syncedAt:stamp});
 function harness(fetch){
@@ -46,10 +46,32 @@ test('同范围请求去重，不同日期请求排队并保留最后一次的�
     const q=reads.at(-1).searchParams;
     return {ok:true,json:async()=>({...snap(),from:q.get('from'),to:q.get('to')})};
   });
-  const a={from:'2026-11-02',to:'2026-11-08'},b={from:'2026-11-09',to:'2026-11-15'};
+  const a={range:'custom',from:'2026-11-02',to:'2026-11-08'},b={range:'custom',from:'2026-11-09',to:'2026-11-15'};
   const first=ctx.syncLink(a),duplicate=ctx.syncLink(a),last=ctx.syncLink(b);
   assert.equal(reads.length,1);release();await Promise.all([first,duplicate,last]);
   assert.equal(reads.length,2);assert.equal(link.lingxingUpdate.from,b.from);assert.equal(link.lingxingUpdate.to,b.to);
+});
+
+test('日期选择从同一份已同步报表恢复，大屏与各 Tab 使用相同的报告对象',async()=>{
+  const reads=[];
+  const {ctx,link}=harness(async url=>{
+    const q=new URL(url,'http://tracker.test').searchParams;
+    reads.push(q);
+    return {ok:true,json:async()=>({...snap(),from:q.get('from'),to:q.get('to'),syncedAt:new Date().toISOString()})};
+  });
+  const range={range:'custom',from:'2026-11-02',to:'2026-11-08'};
+  await ctx.syncLink(range);
+  const report=ctx.syncedReport(link);
+  for(const view of ['overview','360','logistics','content','promo','reviews','perf']){
+    ctx.state.view=view;
+    assert.equal(await ctx.syncLink(),report);
+    assert.equal(ctx.syncedReport(link),report);
+  }
+  assert.equal(reads.length,1);
+  await ctx.syncAllTracked();
+  assert.equal(reads.length,2);
+  assert.equal(reads[1].get('refresh'),'1');
+  assert.equal(reads[1].get('from'),range.from);
 });
 
 test('浏览器存储原子替换快照，旧行不混进失败模块，存储异常可恢复',async()=>{
@@ -86,10 +108,14 @@ test('前台自动更新的五分钟边界、后台标签页和同款在途请�
   let updated=now-299999,calls=0;
   const ctx=vm.createContext({window:{trackerSourceMode:'live'},document:{hidden:false},state,current:()=>l,filtered:()=>[l],
     Date:class extends Date{static now(){return now;}},syncScope:()=>l.id,syncPending:new Set(),syncErrors:new Map(),
-    syncedReport:()=>({scope:l.id,syncedAt:new Date(updated).toISOString(),modules:{weekly:{rows:[]}}}),syncLink:()=>calls++});
-  vm.runInContext(block('const stageSyncAttempts=','document.addEventListener(\'visibilitychange\''),ctx);
+    reportSelection:()=>({range:'4w'}),reportKey:()=>l.id,
+    syncedReport:()=>({scope:l.id,syncedAt:new Date(updated).toISOString(),modules:{weekly:{rows:[]}}})});
+  vm.runInContext("const stageSyncAttempts=new Map();"+block('const reportTabs=','document.addEventListener(\'visibilitychange\''),ctx);
+  ctx.syncLink=()=>{calls++;vm.runInContext("stageSyncAttempts.set('a',Date.now())",ctx);};
   ctx.refreshStage360();assert.equal(calls,0);
   updated--;ctx.document.hidden=true;ctx.refreshStage360();assert.equal(calls,0);
   ctx.document.hidden=false;ctx.syncPending.add('a');ctx.refreshStage360();assert.equal(calls,0);
   ctx.syncPending.clear();ctx.refreshStage360();ctx.refreshStage360();assert.equal(calls,1);
+  ctx.state.view='overview';vm.runInContext('stageSyncAttempts.clear()',ctx);ctx.refreshStage360();
+  ctx.state.view='360';ctx.refreshStage360();assert.equal(calls,1);
 });

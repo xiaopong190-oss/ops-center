@@ -232,3 +232,37 @@ test('指定商品最新报表：日期边界、币种、营业日和小时，�
   assert.equal(report.modules.daily.rows[0].order_items,2);assert.equal(report.modules.weekly.rows.at(-1).orders,null);
   assert.equal(report.hours.length,0);assert.match(report.warning,/小时/);
 });
+
+test('相同店铺、商品和实际日期只取一份报表，人民币日报同时供周报使用',async t=>{
+  const dir=await mkdtemp(join(tmpdir(),'tracker-shared-report-'));
+  const asin='B012345678',sid='1',calls=[];
+  const start='2026-07-01',end='2026-07-02';
+  const client={trackerRead:async(path,args)=>{
+    calls.push({path,args});
+    if(path.includes('ByHour'))return {data:{list:[{r_date:'08',order_items:2,volume:4,amount:80}],currency_icon:'¥'}};
+    const ids={asins:[{sid:1,asin}],asin,currency_icon:'¥'};
+    const day=rdate=>({...ids,rdate,amount:40,order_items:1,volume:2,sessions_total:5});
+    return {data:{list:args.date_view_type==='day'?[day(start),day(end)].filter(r=>r.rdate>=args.start_date&&r.rdate<=args.end_date):[{...ids,amount:80,order_items:2,volume:4}]}};
+  }};
+  const server=service({directory:dir,client,providers:{source:client},loadModel:async()=>({shops:[{sid,currency:'CNY'}],from:start,to:end})});
+  server.listen(0,'127.0.0.1');await once(server,'listening');
+  t.after(async()=>{await new Promise(r=>server.close(r));await rm(dir,{recursive:true,force:true});});
+  const get=async extra=>{
+    const params=new URLSearchParams({sid,sku:'S',asin,range:'4w',latest:'1',from:start,to:end,...extra});
+    const response=await fetch('http://127.0.0.1:'+server.address().port+'/api/tracker/hourly?'+params);
+    assert.equal(response.status,200);return response.json();
+  };
+  const [a,b]=await Promise.all([get(),get({range:'12w'})]);
+  assert.deepEqual(a,b);assert.equal(calls.length,3);
+  assert.equal(calls.filter(r=>r.args.date_view_type==='day').length,1);
+  assert.equal(a.modules.daily.rows.length,2);assert.equal(a.modules.weekly.rows[0].orders,2);
+  assert.equal(a.modules.weekly.rows[0].sales,a.metrics.sales);
+  assert.deepEqual(await get(),a);assert.equal(calls.length,3);
+  const refreshed=await get({refresh:'1'});
+  assert.equal(calls.length,6);
+  assert.deepEqual(await get(),refreshed);
+  const differentDates=await get({from:end});
+  assert.equal(calls.length,9);assert.equal(differentDates.modules.daily.rows.length,1);
+  await get({sku:'different'});
+  assert.equal(calls.length,12);
+});

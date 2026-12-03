@@ -6,6 +6,14 @@ test('模块查询仅归集指定店铺的商品行，空评论与调用失败�
   const scope={sid:'7',asin:'A',msku:'sku',byAsin:false,start:'2026-11-01',end:'2026-11-28'};
   const call=async(tool,args)=>{
     calls.push(tool);
+    if(tool==='advertising_ad_analyze_keyword'){
+      assert.equal(args.sid,'7');assert.deepEqual(args.msku,['sku']);
+      return {data:{list:[{keyword_text:'search',spends:0}]}};
+    }
+    if(tool==='business_dashboard_stock_age'){
+      assert.deepEqual(args.searchValue,['sku']);
+      return {data:{fbaStockInfo:{age90:2,total:2}}};
+    }
     if(tool==='get_fba_shipment_list'){
       assert.deepEqual(JSON.parse(args['seniorSearchList[]']).search_value,['sku']);
       return {data:{total:2,list:[{sid:7,shipment_id:'ok',item_list:[{msku:'sku',quantity_shipped:3},{msku:'other'}]},
@@ -16,6 +24,7 @@ test('模块查询仅归集指定店铺的商品行，空评论与调用失败�
     return {data:{total:0,data:[]}};
   };
   const m=await loadTrackerModules(call,scope);
-  assert.equal(calls.length,4);assert.equal(m.shipments.rows.length,1);
+  assert.equal(calls.length,11);assert.equal(m.shipments.rows.length,1);
+  assert.equal(m.keywords.rows[0][1],0);assert.equal(m.stockAge.rows[0][1],2);
   assert.equal(m.shipments.rows[0][4],3);assert.deepEqual(m.reviews.rows,[]);assert.equal(m.dispatch.error,'服务不可用');
 });

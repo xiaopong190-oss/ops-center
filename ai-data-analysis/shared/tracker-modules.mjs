@@ -14,14 +14,113 @@ async function pages(call,tool,args,kind){
     if(!rows.length || offset>=10000)throw Error('领星明细分页未完成');
   }
 }
-export async function loadTrackerModules(call,{sid,asin,msku,byAsin,start,end}){
+export async function loadTrackerModules(call,{sid,asin,msku,byAsin,start,end,currency}){
   const field=byAsin?'asin':'msku',value=byAsin?asin:msku;
   const subjects={};
   async function load(key,fn){
     try{if(!call)throw Error('当前连接未提供按商品读取明细的能力');subjects[key]={rows:await fn()};}
     catch(e){subjects[key]={error:e.message};}
   }
+  const dashboard={sids:[Number(sid)],searchField:field,searchValue:[value],currencyCode:currency,principalUids:[],mids:[],bids:[],cids:[],listingTagIds:[]};
   await Promise.all([
+    load('warehouses',async()=>{
+      const reply=await call('business_dashboard_stock_distribution',dashboard);
+      const data=reply.data??reply;
+      if(!Object.hasOwn(data,'totalNum'))throw Error('领星未返回分仓库存');
+      return Object.entries({fbaStockInfo:'FBA',localStockInfo:'本地仓',fbmStockInfo:'FBM',awdStockInfo:'AWD'}).filter(([k])=>data[k]).map(([k,label])=>{
+        const r=data[k];return [label,r.totalNum,r.availableNum??r.goodNum,r.inTransitNum??r.transitNum,r.reservedNum,r.totalCost,data.currencyIcon];
+      });
+    }),
+    load('fees',async()=>{
+      const fields={productSales:'商品销售',shippingCredits:'运费收入',promotionalRebates:'促销折扣',sellingFees:'平台费',fbaFees:'FBA 费用',
+        purchaseCostsTotal:'采购成本',logisticsCostsTotal:'物流成本',otherTransactionFees:'其他交易费',otherCostsTotal:'其他成本'};
+      const totals=new Map(),counts=new Map();
+      let matched=0;
+      for(let offset=0;;){
+        const reply=await call('finance_order_transcation_list',{sids:[Number(sid)],searchField:byAsin?'asin':'seller_sku',searchValue:[value],startDate:start,endDate:end,
+          searchDateField:'posted_date_locale',currencyCode:currency,offset,length:200});
+        const page=reply.data??reply;
+        if(!Array.isArray(page.records))throw Error('领星未返回已结算交易明细');
+        for(const r of page.records){
+          if(String(r.sid)!==sid||(byAsin?r.asin:r.sellerSku??r.msku)!==value)continue;
+          if(r.currencyCode!==currency)throw Error('结算费用币种不一致');
+          matched++;
+          for(const k of Object.keys(fields)){
+            const v=r[k];if(v==null||v===''||!Number.isFinite(Number(v)))continue;
+            totals.set(k,(totals.get(k)||0)+Number(v));counts.set(k,(counts.get(k)||0)+1);
+          }
+        }
+        offset+=page.records.length;
+        if(offset>=Number(page.total)||(!Number.isFinite(Number(page.total))&&page.records.length<200))break;
+        if(!page.records.length||offset>=10000)throw Error('结算交易明细分页未完成');
+      }
+      return [...totals].sort((a,b)=>Math.abs(b[1])-Math.abs(a[1])).map(([k,v])=>[fields[k],v,currency,counts.get(k),matched]);
+    }),
+    load('stockAge',async()=>{
+      const reply=await call('business_dashboard_stock_age',dashboard);
+      const data=reply.data??reply;
+      if(!['fbaStockInfo','localStockInfo','fbmStockInfo'].some(k=>Object.hasOwn(data,k)))throw Error('领星未返回库龄');
+      return Object.entries({fbaStockInfo:'FBA',localStockInfo:'本地仓',fbmStockInfo:'FBM'}).filter(([k])=>data[k]).map(([k,label])=>
+        [label,...['age90','age180','age270','age365','age365plus','total'].map(f=>data[k][f])]);
+    }),
+    load('settlement',async()=>{
+      const reply=await call('business_dashboard_order_settlement_profit',{...dashboard,profitType:'settlement',aggregateType:'2',startDate:start,endDate:end});
+      const list=reply.data?.list??reply.list;
+      if(!Array.isArray(list))throw Error('领星未返回结算利润');
+      return list.filter(r=>r.date>=start&&r.date<=end).map(r=>[r.date,r.grossProfit,r.grossRate==null?null:Number(r.grossRate)*100]);
+    }),
+    load('keywords',async()=>{
+      if(Date.parse(end)-Date.parse(start)>30*86400000)throw Error('领星搜索词报表支持最多 31 天，请缩短日期范围');
+      const reply=await call('advertising_ad_analyze_keyword',{sid,[field]:[value],start_date:start,end_date:end,page:1,limit:200});
+      const list=reply.data?.list??reply.list;
+      if(!Array.isArray(list))throw Error('领星搜索词报表未返回明细');
+      return list.slice(0,200).map(r=>[r.keyword_text??r.key,r.spends,r.sales,r.clicks,r.impressions]);
+    }),
+    load('campaigns',async()=>{
+      const reply=await call('ad_auth_shops',{});
+      const accounts=Array.isArray(reply)?reply:reply.data;
+      if(!Array.isArray(accounts))throw Error('广告账户未返回');
+      const totals=new Map();
+      for(const account of accounts.filter(a=>String(a.sid)===sid)){
+        const profile=Number(account.profile_id);
+        if(!Number.isSafeInteger(profile))throw Error('广告账户标识无效');
+        for(let page=1;;page++){
+          const report=await call('ad_campaign_product_report',{profile_id:profile,search_text:value,report_date:start+' - '+end,page,length:100});
+          const rows=report.data;
+          if(!Array.isArray(rows))throw Error('广告商品明细未返回');
+          for(const r of rows){
+            if(String(r.profile_id)!==String(profile)||r[byAsin?'asin':'sku']!==value)continue;
+            const key=profile+'/'+r.campaign_id;
+            if(!totals.has(key))totals.set(key,[r.campaign_name||r.campaign_id,0,0,0,0]);
+            const agg=totals.get(key);
+            for(const [i,f] of ['spends','sales','clicks','impressions'].entries()){
+              if(r[f]==null||r[f]===''||!Number.isFinite(Number(r[f])))agg[i+1]=null;
+              else if(agg[i+1]!=null)agg[i+1]+=Number(r[f]);
+            }
+          }
+          if(rows.length<100||page*100>=Number(report.recordsFiltered))break;
+          if(page>=100)throw Error('广告商品分页未完成');
+        }
+      }
+      return [...totals.values()].sort((a,b)=>b[1]-a[1]).slice(0,50);
+    }),
+    load('afterSales',async()=>{
+      const rows=[];
+      for(let pageNo=1;;pageNo++){
+        const reply=await call('amazon_after_sales_order_list',{storeIds:sid,searchField:field,searchValue:value,searchFieldTime:'1',startDate:start,endDate:end,pageNo,pageSize:100});
+        const page=Array.isArray(reply.data)?reply:reply.data;
+        if(!Array.isArray(page?.data)||typeof page.isLast!=='boolean')throw Error('领星售后分页格式异常');
+        for(const order of page.data){
+          if(order.sid!=null&&String(order.sid)!==sid)continue;
+          for(const item of order.itemList||[]){
+            if((byAsin?item.asin:item.msku??item.sellerSku)!==value)continue;
+            rows.push([order.amazonOrderId,item.msku??item.sellerSku,item.afterType,item.afterQuantity,item.returnReason??item.reason,item.dataUpdateTime]);
+          }
+        }
+        if(page.isLast)return rows;
+        if(!page.data.length||pageNo>=100)throw Error('领星售后分页未完成');
+      }
+    }),
     load('shipments',async()=>{
       const from=new Date(Date.parse(end)-89*86400000).toISOString().slice(0,10);
       const rows=await pages(call,'get_fba_shipment_list',{sids:sid,mids:'',start_date:from,end_date:end,

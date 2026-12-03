@@ -693,18 +693,20 @@ function syncControl(){
   const summary=snapshot?'<span>'+esc(snapshot.from)+' 至 '+esc(snapshot.to)+' · 订单 '+total('orders')+' · 销量 '+total('units')+' · 销售额 '+esc(snapshot.metrics?.currency||snapshot.currency)+total('sales')+' · 更新于 '+esc(new Date(snapshot.syncedAt).toLocaleString('zh-CN'))+'</span>':'';
   return '<div class="controls" aria-live="polite"><button class="btn primary" data-act="sync-link" '+(!l?.sid||busy?'disabled':'')+'>'+(busy?'正在同步…':'更新领星数据')+'</button><button class="btn" data-act="view" data-v="360" '+(!l?'disabled':'')+'>查看 ASIN 360</button><span>'+esc(l?(l.store||l.sid)+' · '+(l.asin||l.sku):'请先添加产品链接')+'</span>'+summary+(snapshot?.warning?'<span>'+esc(snapshot.warning)+'</span>':'')+(l&&syncErrors.has(l.id)?'<span>'+esc(syncErrors.get(l.id))+'</span>':'')+'</div>';
 }
-async function syncLink(){
+async function syncLink(dates){
   const l=current(filtered());
   if(!l?.sid||syncPending.has(l.id))return;
   const scope=syncScope(l),id=l.id,range=state.range||'4w';
   syncPending.add(id);syncErrors.delete(id);render(true);
   try{
     const params=new URLSearchParams({sid:l.sid,sku:l.sku,asin:l.asin||'',range,latest:'1'});
+    if(!dates && state.view==='360' && l.lingxingUpdate?.range==='custom')dates=l.lingxingUpdate;
+    if(dates){params.set('from',dates.from);params.set('to',dates.to);}
     const response=await fetch('/api/tracker/hourly?'+params,{cache:'no-store'});
     const result=await response.json();
     if(!response.ok||!Array.isArray(result.hours))throw Error(result.error||'领星返回的数据无法读取');
     const currentLink=state.links.find(item=>item.id===id);
-    if(currentLink && syncScope(currentLink)===scope)save(id,{lingxingUpdate:{...result,scope,range}});
+    if(currentLink && syncScope(currentLink)===scope)save(id,{lingxingUpdate:{...result,scope,range:dates?'custom':range}});
   }catch(error){syncErrors.set(id,'同步失败：'+error.message);}
   finally{syncPending.delete(id);render(true);}
 }
@@ -872,7 +874,51 @@ function sourcePanel(l,view){
   }
   return h+'</section>';
 }
-let orbitMetric='units',orbitSection='logistics';
+let orbitMetric='units',orbitSection='overview',orbitPeriod='day',orbitField='volume',orbitReview='all',orbitCompare=false;
+const orbitTabs={overview:'概览',orders:'订单',promo:'广告',logistics:'库存与物流',profit:'利润',returns:'售后',reviews:'评论',content:'商品与日志'};
+const orbitFields={
+  overview:{volume:'销量',amount:'销售额',order_items:'订单量',net_amount:'净销售额',ads_sales_volume_quantity:'广告销量'},
+  orders:{order_items:'订单量',nature_order_items:'自然订单',ad_order_quantity:'广告订单',b2b_order_items:'B2B 订单',b2b_volume:'B2B 销量',b2b_amount:'B2B 销售额',promotion_volume:'促销销量',promotion_amount:'促销销售额',promotion_discount:'促销折扣'},
+  promo:{spend:'广告花费',ad_sales_amount:'广告销售额',impressions:'曝光',clicks:'点击',acos:'ACOS (%)',roas:'ROAS',ctr:'CTR (%)'},
+  profit:{amount:'销售额',net_amount:'净销售额',gross_profit:'订单毛利',return_amount:'退款额'},
+  returns:{return_goods_count:'退货件数',return_count:'退款量',return_amount:'退款额'}
+};
+function orbitBuckets(rows,period){
+  const groups=new Map();
+  for(const row of rows){
+    const date=new Date(row.date+'T00:00:00Z');
+    if(period==='week')date.setUTCDate(date.getUTCDate()-(date.getUTCDay()+6)%7);
+    const key=period==='month'?row.date.slice(0,7):date.toISOString().slice(0,10);
+    if(!groups.has(key))groups.set(key,[]);
+    groups.get(key).push(row);
+  }
+  return Array.from(groups,([date,items])=>{
+    const totals={date};
+    for(const k of Object.keys(items[0]).filter(k=>k!=='date'))totals[k]=items.every(x=>typeof x[k]==='number')?items.reduce((n,x)=>n+x[k],0):null;
+    if(totals.spend!=null)totals.spend=Math.abs(totals.spend);
+    const ratio=(a,b,scale)=>a!=null&&b>0?a/b*scale:null;
+    totals.acos=ratio(totals.spend,totals.ad_sales_amount,100);totals.roas=ratio(totals.ad_sales_amount,totals.spend,1);totals.ctr=ratio(totals.clicks,totals.impressions,100);
+    return totals;
+  });
+}
+function trend360(rows,field,label){
+  const vals=rows.map(x=>x[field]).filter(Number.isFinite);
+  if(!vals.length)return '<p class="hint">领星未返回该指标</p>';
+  const lo=Math.min(0,...vals),hi=Math.max(1,...vals),x=i=>56+816*i/Math.max(1,rows.length-1),y=v=>150-125*(v-lo)/(hi-lo);
+  let path='',dots='',ticks='';
+  rows.forEach((r,i)=>{
+    if(Number.isFinite(r[field])){
+      path+=(i&&Number.isFinite(rows[i-1][field])?'L':'M')+x(i)+' '+y(r[field])+' ';
+      dots+='<circle cx="'+x(i)+'" cy="'+y(r[field])+'" r="3" fill="var(--accent)"><title>'+esc(r.date+' · '+label+' '+r[field].toLocaleString('zh-CN',{maximumFractionDigits:2}))+'</title></circle>';
+    }
+    if(i===0||i===rows.length-1||i%Math.ceil(rows.length/5)===0)ticks+='<text x="'+x(i)+'" y="178" text-anchor="middle">'+esc(r.date.slice(5))+'</text>';
+  });
+  return '<svg role="img" aria-label="'+esc(label)+'趋势" viewBox="0 0 930 188" fill="var(--muted)" font-size="12">'+[lo,(hi+lo)/2,hi].map(v=>'<path d="M56 '+y(v)+'H872" stroke="var(--line)"/><text x="49" y="'+(y(v)+4)+'" text-anchor="end">'+v.toLocaleString('zh-CN',{maximumFractionDigits:1})+'</text>').join('')+ticks+'<path d="'+path+'" fill="none" stroke="var(--accent)" stroke-width="2.5"/>'+dots+'</svg>';
+}
+function orbitDetail(title,head,data){
+  const table=data?.rows?.length?'<div style="overflow:auto;max-height:25rem"><table><thead><tr>'+head.map(x=>'<th>'+esc(x)+'</th>').join('')+'</tr></thead><tbody>'+data.rows.map(row=>'<tr>'+row.map(v=>'<td>'+esc(v==null?'—':typeof v==='number'?v.toLocaleString('zh-CN',{maximumFractionDigits:2}):v)+'</td>').join('')+'</tr>').join('')+'</tbody></table></div>':'<p class="hint">'+esc(data?.error||(data?'所选商品没有匹配记录':'请更新领星数据'))+'</p>';
+  return '<section class="card360"><h3>'+esc(title)+'</h3>'+table+'</section>';
+}
 function chart360(rows,metric,label){
   const points=rows.map(row=>({x:Number(row.hour),y:row[metric]==null||row[metric]===''?NaN:Number(row[metric])})).filter(p=>Number.isInteger(p.x)&&p.x>=0&&p.x<24&&Number.isFinite(p.y)).sort((a,b)=>a.x-b.x);
   if(!points.length)return '<p class="hint">领星未返回该指标的小时数据。</p>';
@@ -898,7 +944,36 @@ function dashboard360(l,links){
   const hours=snap.hours||[];
   const chart='<section class="card360"><header><div><h3>小时表现</h3><span class="hint">'+esc(snap.from+' 至 '+snap.to)+'</span></div>'+buttons('orbit-metric',names,orbitMetric)+'</header>'+chart360(hours,orbitMetric,names[orbitMetric])+
     '<details><summary>小时明细（'+hours.length+'）</summary><div style="overflow-x:auto"><table><thead><tr><th>小时</th><th>销量</th><th>订单</th><th>销售额 '+esc(snap.currency)+'</th></tr></thead><tbody>'+hours.map(x=>'<tr><td>'+esc(x.hour)+':00</td><td>'+fmt(x.units)+'</td><td>'+fmt(x.orders)+'</td><td>'+fmt(x.sales,true)+'</td></tr>').join('')+'</tbody></table></div></details></section>';
-  return '<article class="o360">'+hero+cards+chart+'<section><header class="sectionbar"><h2>业务明细</h2>'+buttons('orbit-section',{logistics:'物流',content:'商品',promo:'推广',reviews:'评论',perf:'经营'},orbitSection)+'</header>'+sourcePanel(l,orbitSection)+'</section><details class="card360"><summary>产品表现报表全部字段</summary><pre style="white-space:pre-wrap;overflow-wrap:anywhere">'+esc(JSON.stringify(r,null,2))+'</pre></details></article>';
+  const dateForm='<form class="controls" data-orbit-dates><label>开始日期 <input class="in" type="date" name="from" value="'+esc(snap.from)+'" required></label><label>结束日期 <input class="in" type="date" name="to" value="'+esc(snap.to)+'" required></label><button class="btn" '+(syncPending.has(l.id)?'disabled':'')+'>应用并同步</button></form>';
+  const modules=snap.modules||{},fields=orbitFields[orbitSection];
+  let detail='';
+  if(fields){
+    const daily=modules.daily,rows=orbitBuckets(daily?.rows||[],orbitPeriod);
+    const field=Object.hasOwn(fields,orbitField)?orbitField:Object.keys(fields)[0];
+    detail+='<section class="card360"><header><h3>'+orbitTabs[orbitSection]+'趋势</h3>'+buttons('orbit-period',{day:'日',week:'周',month:'月'},orbitPeriod)+'</header>'+buttons('orbit-field',fields,field)+(rows.length?trend360(rows,field,fields[field]):'')+'</section>'+orbitDetail('期间明细 · '+(m.currency||''),['期间',...Object.values(fields)],daily?.rows?{rows:[...rows].reverse().map(x=>[x.date,...Object.keys(fields).map(k=>x[k])])}:daily);
+  }
+  if(orbitSection==='orders')detail+=chart;
+  if(orbitSection==='overview' && modules.daily?.rows?.length){
+    const days=modules.daily.rows,byDate=new Map(days.map(row=>[row.date,row]));
+    detail+='<section class="card360"><header><h3>同星期对比</h3>'+buttons('orbit-compare',{hide:'收起',show:'展开'},orbitCompare?'show':'hide')+'</header></section>';
+    if(orbitCompare)detail+=orbitDetail('与上周同一天对照',['日期','销量','上周销量','订单量','上周订单量','销售额','上周销售额'],{rows:[...days].reverse().map(row=>{
+      const prev=byDate.get(addDays(row.date,-7));return [row.date,row.volume,prev?.volume,row.order_items,prev?.order_items,row.amount,prev?.amount];
+    })});
+  }
+  if(['logistics','content','promo'].includes(orbitSection))detail+=sourcePanel(l,orbitSection);
+  if(orbitSection==='logistics')detail+=orbitDetail('当前库龄（件）',['仓库','0–90 天','91–180 天','181–270 天','271–365 天','365 天以上','合计'],modules.stockAge);
+  if(orbitSection==='logistics')detail+=orbitDetail('当前分仓库存与货值',['仓库','数量','可用','在途','预留','货值','币种'],modules.warehouses);
+  if(orbitSection==='profit')detail+=orbitDetail('已结算交易的收入与费用',['项目','已返回金额合计','币种','有值记录','匹配交易'],modules.fees);
+  if(orbitSection==='profit')detail+=orbitDetail('按结算日期 · '+(m.currency||''),['日期','结算毛利','毛利率 (%)'],modules.settlement);
+  if(orbitSection==='promo')detail+=orbitDetail('广告活动 · 花费前 50',['活动','花费','广告销售额','点击','曝光'],modules.campaigns);
+  if(orbitSection==='promo')detail+=orbitDetail('关联广告组搜索词 · 花费前 200',['搜索词','花费','广告销售额','点击','曝光'],modules.keywords);
+  if(orbitSection==='returns')detail+=orbitDetail('售后订单',['订单号','MSKU','类型','数量','原因','更新时间'],modules.afterSales);
+  if(orbitSection==='reviews'){
+    const data=modules.reviews,groups={all:'全部',good:'好评 4–5 星',neutral:'中评 3 星',bad:'差评 1–2 星'};
+    const match=(row,k)=>k==='all'||(k==='good'?Number(row[1])>=4&&Number(row[1])<=5:k==='neutral'?Number(row[1])===3:Number(row[1])>=1&&Number(row[1])<=2);
+    detail+='<section class="card360"><header><h3>评分与评论</h3><span>平均星级 '+fmt(r.avg_star)+' · 评分数 '+fmt(r.reviews_count)+'</span></header>'+buttons('orbit-review',Object.fromEntries(Object.entries(groups).map(([k,v])=>[k,v+(data?.rows?' ('+data.rows.filter(row=>match(row,k)).length+')':'')])),orbitReview)+'</section>'+orbitDetail('已同步的评论正文',['日期','星级','标题','正文'],data?.rows?{rows:data.rows.filter(row=>match(row,orbitReview))}:data);
+  }
+  return '<article class="o360">'+hero+dateForm+cards+'<header class="sectionbar">'+buttons('orbit-section',orbitTabs,orbitSection)+'</header>'+detail+'<details class="card360"><summary>产品表现报表全部字段</summary><pre style="white-space:pre-wrap;overflow-wrap:anywhere">'+esc(JSON.stringify(r,null,2))+'</pre></details></article>';
 }
 function stageView(L){
   if(!state.loaded)return emptyBox('正在读取共享数据…','稍等片刻。');
@@ -1437,9 +1512,17 @@ document.addEventListener('pointercancel',()=>{pointerBusy=false;flushPendingRen
 app.addEventListener('focusout',()=>setTimeout(flushPendingRender,0));
 
 const hourlyTrends=new Map();
+app.addEventListener('submit',e=>{
+  if(!e.target.hasAttribute('data-orbit-dates'))return;
+  e.preventDefault();const form=new FormData(e.target);syncLink({from:form.get('from'),to:form.get('to')});
+});
 app.addEventListener('click',async e=>{
   const t=e.target.closest('[data-act]');if(!t)return;const a=t.dataset.act;
   if(a==='orbit-metric'){orbitMetric=t.dataset.v;render(true);return;}
+  if(a==='orbit-period'){orbitPeriod=t.dataset.v;render(true);return;}
+  if(a==='orbit-field'){orbitField=t.dataset.v;render(true);return;}
+  if(a==='orbit-review'){orbitReview=t.dataset.v;render(true);return;}
+  if(a==='orbit-compare'){orbitCompare=t.dataset.v==='show';render(true);return;}
   if(a==='orbit-section'){orbitSection=t.dataset.v;render(true);return;}
   if(a==='sync-link'){syncLink();return;}
   if(a==='hourly'){

@@ -1,6 +1,18 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {hourlyPath,performancePath,reportRequest,loadTrackerPerformance} from './tracker-reports.mjs';
+import {hourlyPath,performancePath,reportRequest,loadTrackerPerformance,loadTrackerDays} from './tracker-reports.mjs';
+
+test('每日趋势隔离店铺和商品，保留真实零，拒绝重复日期或截断页',async()=>{
+  const scope={sid:'1',asin:'A',byAsin:true,start:'2026-12-01',end:'2026-12-02'};
+  const row={asins:[{sid:1,asin:'A'}],rdate:scope.start,volume:0,spend:null};
+  const read=data=>async(path,args)=>{
+    assert.equal(path,performancePath);assert.deepEqual(args.search_value,['A']);assert.equal(args.date_view_type,'day');return {data};
+  };
+  const [day]=await loadTrackerDays(read({list:[row],total:1}),scope);
+  assert.equal(day.volume,0);assert.equal(day.spend,null);
+  for(const data of [{list:[row,row]},{list:[{...row,asins:[{sid:2,asin:'A'}]}]},{total:2,list:[row]}])
+    await assert.rejects(loadTrackerDays(read(data),scope));
+});
 
 test('小时趋势 MCP 同时发送查询维度及对应商品字段',()=>{
   for(const field of ['asin','msku']){

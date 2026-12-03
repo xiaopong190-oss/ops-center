@@ -1,5 +1,5 @@
 import {loadTrackerModules} from './tracker-modules.mjs';
-import {hourlyPath,loadTrackerPerformance} from './tracker-reports.mjs';
+import {hourlyPath,loadTrackerPerformance,loadTrackerDays} from './tracker-reports.mjs';
 import http from 'node:http';
 import {warehouseProjection} from './warehouse-projection.mjs';
 import {financeProjection} from './finance-projection.mjs';
@@ -145,17 +145,24 @@ export function service({directory,providers=connections(),client=providers.sour
           !['4w','12w','all'].includes(range))return send(400,{error:'请指定有效店铺、产品和日期范围'});
         if(demo || !published.syncedAt)return send(503,{error:'小时趋势需要已连接的真实领星数据源'});
         const fresh=url.searchParams.get('latest')==='1';
-        const end=fresh?new Date().toISOString().slice(0,10):published.to,days=range==='4w'?28:84;
+        const today=new Date().toISOString().slice(0,10);
+        const from=url.searchParams.get('from'),to=url.searchParams.get('to');
+        const validDay=v=>/^\d{4}-\d{2}-\d{2}$/.test(v||'') && Number.isFinite(Date.parse(v)) && new Date(v).toISOString().slice(0,10)===v;
+        if((from!==null||to!==null)&&(!fresh||!validDay(from)||!validDay(to)||to>today||from>to||Date.parse(to)-Date.parse(from)>91*86400000))return send(400,{error:'请选择截至今天、最多 92 天的有效日期范围'});
+        const end=to||(fresh?today:published.to),days=range==='4w'?28:84;
         const cutoff=new Date(Date.parse(end)-(days-1)*86400000).toISOString().slice(0,10);
-        if(fresh && range==='all' && Date.parse(end)-Date.parse(published.from)>91*86400000)return send(400,{error:'领星产品表现单次最多查询 92 天，请选择近 4 周或近 12 周'});
-        const start=fresh?(range==='all'?published.from:cutoff):range==='all'||cutoff<published.from?published.from:cutoff;
+        if(fresh && !from && range==='all' && Date.parse(end)-Date.parse(published.from)>91*86400000)return send(400,{error:'领星产品表现单次最多查询 92 天，请选择近 4 周或近 12 周'});
+        const start=from||(fresh?(range==='all'?published.from:cutoff):range==='all'||cutoff<published.from?published.from:cutoff);
         const args={sids:sid,date_start:start,date_end:end,summary_field:asin?'asin':'msku',summary_field_value:asin||sku};
         const read=(path,params)=>client.trackerRead?client.trackerRead(path,params):client.read(path,params);
         let modules=null,metrics=null,trialMetrics=null,warning='';
         if(fresh){
           const currency=published.shops.find(shop=>String(shop.sid)===sid)?.currency;
           metrics=await loadTrackerPerformance(read,{sid,sku,asin,start,end,currency,includeReport:true});
-          modules=await loadTrackerModules(client.trackerTool,{sid,asin:metrics.asin,msku:metrics.resolvedSku,byAsin:!!asin,start,end});
+          const scope={sid,asin:metrics.asin,msku:metrics.resolvedSku,byAsin:!!asin,start,end,currency};
+          const [details,daily]=await Promise.all([loadTrackerModules(client.trackerTool,scope),
+            loadTrackerDays(read,scope).then(rows=>({rows})).catch(e=>({error:e.message}))]);
+          modules={...details,daily};
           if(!asin)args.summary_field_value=metrics.resolvedSku;
           if(currency==='CNY')trialMetrics=metrics;
           else try{

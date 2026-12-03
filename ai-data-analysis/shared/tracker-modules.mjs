@@ -14,6 +14,16 @@ async function pages(call,tool,args,kind){
     if(!rows.length || offset>=10000)throw Error('领星明细分页未完成');
   }
 }
+export async function loadTrackerShipments(call,{sid,field,value,end}){
+  const from=new Date(Date.parse(end)-89*86400000).toISOString().slice(0,10);
+  const rows=await pages(call,'get_fba_shipment_list',{sids:sid,mids:'',start_date:from,end_date:end,
+    search_field_time:'create_date',search_field:field,'seniorSearchList[]':JSON.stringify({name:field,search_field:field,search_value:[value]}),
+    'shipment_status[]':'',is_sta:'',is_closed:'',application_diff:'',received_diff:'',application_received_diff:'',
+    is_relate_packing_task_sn:'',has_shipto_address:'',is_shipto_diff:'',is_add_tracking:'',is_update_shipment_tracking_no:'',
+    is_relate_shipment:'',is_uploaded_box:'',sort_field:'create_date',sort_type:'desc'},'ship');
+  return rows.filter(r=>String(r.sid)===sid && !/^(CANCELLED|CANCELED|DELETED|VOIDED|已取消|已删除)$/i.test(String(r.shipment_status).trim())).flatMap(r=>(r.item_list||[]).filter(i=>i[field]===value).map(i=>[
+    r.shipment_id,r.shipment_status,r.destination_fulfillment_center_id,i.msku,i.quantity_shipped,i.quantity_received,r.gmt_create,r.shipped_at,r.expected_arrival_date??r.promised_arrival_end,r.actual_delivered_at,r.first_received_at]));
+}
 export async function loadTrackerModules(call,{sid,asin,msku,byAsin,start,end,currency}){
   const field=byAsin?'asin':'msku',value=byAsin?asin:msku;
   const subjects={};
@@ -123,16 +133,7 @@ export async function loadTrackerModules(call,{sid,asin,msku,byAsin,start,end,cu
         if(!page.data.length||pageNo>=100)throw Error('领星售后分页未完成');
       }
     }),
-    load('shipments',async()=>{
-      const from=new Date(Date.parse(end)-89*86400000).toISOString().slice(0,10);
-      const rows=await pages(call,'get_fba_shipment_list',{sids:sid,mids:'',start_date:from,end_date:end,
-        search_field_time:'create_date',search_field:field,'seniorSearchList[]':JSON.stringify({name:field,search_field:field,search_value:[value]}),
-        'shipment_status[]':'',is_sta:'',is_closed:'',application_diff:'',received_diff:'',application_received_diff:'',
-        is_relate_packing_task_sn:'',has_shipto_address:'',is_shipto_diff:'',is_add_tracking:'',is_update_shipment_tracking_no:'',
-        is_relate_shipment:'',is_uploaded_box:'',sort_field:'create_date',sort_type:'desc'},'ship');
-      return rows.filter(r=>String(r.sid)===sid).flatMap(r=>(r.item_list||[]).filter(i=>i[field]===value).map(i=>[
-        r.shipment_id,r.shipment_status,r.destination_fulfillment_center_id,i.msku,i.quantity_shipped,i.quantity_received,r.gmt_create]));
-    }),
+    load('shipments',()=>loadTrackerShipments(call,{sid,field,value,end})),
     load('dispatch',async()=>{
       const rows=await pages(call,'get_delivery_order_list',{sids:sid,seniorSearchList:[{search_field:field,search_value:[value]}]},'dispatch');
       return rows.filter(r=>!r.sid||String(r.sid)===sid).map(r=>[r.shipment_sn,r.shipment_id,r.tracking_number,r.status]);

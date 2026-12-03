@@ -314,6 +314,12 @@ body.orbit{margin:0;padding:18px clamp(12px,2.2vw,40px) 48px}
 .o360 .sectionbar h2{font-size:18px}
 .o360 .sectionbar{margin-bottom:12px}
 @media(max-width:640px){.orbit .tabs{flex-wrap:nowrap;overflow-x:auto;align-self:stretch}.orbit .tab{flex:none}.o360 .hero360{gap:10px;padding:16px}.hero360 img{width:60px;height:60px}.o360 .metrics360{grid-template-columns:repeat(2,minmax(0,1fr))}.o360 .card360,.o360 .panel{min-width:0}.o360{grid-template-columns:minmax(0,1fr)}}
+.freight-events{list-style:none;margin:0;padding:0}
+.freight-events li{display:grid;grid-template-columns:minmax(116px,auto) 16px 1fr;gap:12px;align-items:center;min-height:48px}
+.freight-events time,.freight-events small{color:var(--muted);font-family:var(--mono);font-size:12px}
+.freight-events small{display:block;margin-top:3px}
+.freight-events i{position:relative;align-self:stretch;border-left:1px solid var(--line)}
+.freight-events i::after{content:'';position:absolute;top:50%;left:-4px;width:7px;height:7px;border-radius:50%;background:var(--accent)}
 </style>
 
 <div class="wrap" id="app"></div>
@@ -593,7 +599,7 @@ function derive(l){
   const synced=l.lingxingUpdate?.scope===syncScope(l)?l.lingxingUpdate:null;
   const report=synced?.metrics?.report;
   if(report){
-    const shipments=synced.modules?.shipments?.rows;
+    const shipments=cleanFreight(activeFreight(l)?.rows);
     if(!nS && shipments?.length)ship={tone:'doing',label:'领星货件 '+new Set(shipments.map(row=>row[0])).size+' 票',sub:'查看物流明细'};
     if(!nS && Number(report.afn_fulfillable_quantity)>0)port={tone:'done',label:'FBA 可售 '+report.afn_fulfillable_quantity+' 件',sub:'领星库存'};
     if(!open && Number(report.reviews_count)>0)reviews={tone:'doing',label:'评分 '+(report.avg_star??'—')+'★',sub:report.reviews_count+' 个评分'};
@@ -864,7 +870,7 @@ function sourcePanel(l,view){
     if(!all&&view!==key)continue;
     if(all)h+='<h3>'+esc(name)+'</h3>';
     h+='<div class="facts">'+Object.entries(fields).filter(([f])=>report[f]!=null).map(([f,label])=>'<div class="fact"><span>'+esc(label)+'</span><strong>'+esc(show(report[f]))+'</strong></div>').join('')+'</div>';
-    if(key==='logistics')h+=table('近 90 天创建的 FBA 货件',['货件号','状态','目的仓','MSKU','发货件数','接收件数','创建时间'],modules.shipments,'没有匹配货件')+table('发货单',['单号','货件号','运单号','状态'],modules.dispatch,'没有匹配发货单');
+    if(key==='logistics')h+=table('近 90 天创建的 FBA 货件',['货件号','状态','目的仓','MSKU','发货件数','接收件数','创建时间'],activeFreight(l)?.rows?{rows:cleanFreight(activeFreight(l).rows).map(r=>r.slice(0,7))}:modules.shipments,'没有匹配货件')+table('发货单',['单号','货件号','运单号','状态'],modules.dispatch,'没有匹配发货单');
     if(key==='reviews')h+=table('评论明细',['日期','星级','标题','正文'],modules.reviews,'领星评论管理未返回该 ASIN 的评论正文');
     if(key==='content')h+=table('运营日志',['日期','内容'],modules.logs,'所选期间没有运营日志');
   }
@@ -982,9 +988,9 @@ function stageView(L){
   if(v==='360')return dashboard360(l,L);
   const list=L.map(x=>{const xs=derive(x);const c=v==='perf'||v==='360'?perfHealth(x):stageOf(v,xs);
     return `<button class="li${x.id===l.id?' on':''}" data-act="sel" data-id="${esc(x.id)}"><span class="r1"><span class="sku">${esc(x.sku)}</span>${chip(c.tone,c.label)}</span><span class="ac">${esc(acct(x))}</span>${c.sub?`<span class="br">${esc(c.sub)}</span>`:''}</button>`;}).join('');
-  const body=v==='360'?'':v==='logistics'?logisticsView(l,s):v==='content'?content(l,s):v==='promo'?promo(l,s):v==='perf'?perfView(l):reviews(l,s);
+  const body=v==='360'?'':v==='logistics'?(window.trackerSourceMode?liveFreightView(l,s):logisticsView(l,s)):v==='content'?content(l,s):v==='promo'?promo(l,s):v==='perf'?perfView(l):reviews(l,s);
   return `<section class="split"><aside class="list"><span class="hint">链接（${L.length}）</span>${list}</aside>
-    <div class="detail">${detailHead(l,v==='perf'||v==='360'?perfHealth(l):stageOf(v,s))}${v==='perf'?'':sourcePanel(l,v)}${body}</div></section>`;
+    <div class="detail">${detailHead(l,v==='perf'||v==='360'?perfHealth(l):stageOf(v,s))}${v==='perf'||v==='logistics'?'':sourcePanel(l,v)}${body}</div></section>`;
 }
 function detailHead(l,c){
   const info=state.editInfo?`<div class="facts">${fact('SKU',inp(l,'sku'))}${window.systemData?.trackerScoped?fact('ASIN',inp(l,'asin')):''}${fact('品名',inp(l,'name'))}${fact('帐号',inp(l,'account'))}${window.systemData?fact('店铺 / 站点','<select class="in" data-shared-shop="'+esc(l.id)+'" '+(productFor(l)?'disabled':'')+'><option value="">选择店铺</option>'+window.systemData.shops.map(s=>'<option value="'+esc(s.sid)+'" '+(shopFor(l)?.sid===s.sid?'selected':'')+'>'+esc(s.name+' · '+s.site+' · '+s.sid)+'</option>').join('')+'</select>'):fact('店铺',inp(l,'store'))+fact('站点',inp(l,'site'))}${fact('负责运营',inp(l,'owner'))}${fact('计划上架日',inp(l,'launchDate',{type:'date'}))}${fact('当前问题点',inp(l,'issue',{ph:'显示在总览矩阵里'}))}</div>`:'';
@@ -1042,6 +1048,64 @@ function gantt(SH){
     <div class="chart"><svg viewBox="0 0 ${W} ${H}" role="img" aria-label="货件时间线">${g}</svg></div>`;
 }
 
+const freightCache=new Map();
+let freightFilter='全部',showManualFreight=false;
+function cleanFreight(rows){
+  return (rows||[]).filter(r=>!['CANCELLED','CANCELED','DELETED','VOIDED','已取消','已删除'].includes(String(r[1]).trim().toUpperCase()));
+}
+function activeFreight(l){
+  const key=syncScope(l),cached=freightCache.get(key),snap=l.lingxingUpdate;
+  const saved=snap?.scope===key?snap.modules?.shipments:null;
+  if(saved?.rows && (!cached?.rows || Date.parse(snap.syncedAt)>Date.parse(cached.syncedAt)))return {...saved,syncedAt:snap.syncedAt};
+  return cached?.rows?cached:saved;
+}
+async function refreshFreight(force=false){
+  if(!window.trackerSourceMode||document.hidden||state.view!=='logistics'||!state.loaded)return;
+  const l=current(filtered());if(!l?.sid)return;
+  const key=syncScope(l),prev=freightCache.get(key)||{};
+  if(prev.busy||(!force && Date.now()-(prev.at||0)<300000))return;
+  const record={...prev,at:Date.now(),busy:true,error:null};freightCache.set(key,record);
+  try{
+    const params=new URLSearchParams({sid:l.sid,sku:l.sku,asin:l.asin||''});
+    if(l.lingxingUpdate?.scope===key && l.lingxingUpdate.metrics?.resolvedSku)params.set('msku',l.lingxingUpdate.metrics.resolvedSku);
+    const res=await fetch('/api/tracker/shipments?'+params,{cache:'no-store'}),data=await res.json();
+    if(!res.ok||!Array.isArray(data.rows))throw Error(data.error||'货件响应无效');
+    Object.assign(record,data);
+  }catch(e){record.error=e.message;}
+  finally{record.busy=false;if(state.view==='logistics' && !showManualFreight)render();}
+}
+function liveFreightView(l,s){
+  queueMicrotask(()=>refreshFreight());
+  const data=activeFreight(l),cached=freightCache.get(syncScope(l)),groups=new Map();
+  for(const row of cleanFreight(data?.rows)){
+    if(!row[0])continue;
+    if(!groups.has(row[0]))groups.set(row[0],[]);
+    groups.get(row[0]).push(row);
+  }
+  const sum=(items,index)=>items.every(i=>i[index]!=null&&String(i[index]).trim()!==''&&Number.isFinite(Number(i[index])))?items.reduce((v,i)=>v+Number(i[index]),0):null;
+  const phases={READY_TO_SHIP:'待发货',WORKING:'待发货',SHIPPED:'在途',IN_TRANSIT:'在途',DELIVERED:'到仓处理中',CHECK_IN:'到仓处理中',CHECKED_IN:'到仓处理中',RECEIVING:'到仓处理中',CLOSED:'已关闭',ERROR:'异常'};
+  const ships=[...groups.values()].map(items=>{
+    const r=items[0],phase=phases[String(r[1]).toUpperCase()]||r[1]||'未知状态';
+    return {id:r[0],phase,warehouse:r[2],planned:sum(items,4),received:sum(items,5),created:r[6],shipped:r[7],eta:r[8],arrived:r[9],firstReceipt:r[10]};
+  }).sort((a,b)=>String(b.created||'').localeCompare(String(a.created||'')));
+  const buttons=['全部',...new Set(ships.map(x=>x.phase))],selected=buttons.includes(freightFilter)?freightFilter:'全部';
+  const visible=ships.filter(x=>selected==='全部'||x.phase===selected);
+  const error=cached?.error||data?.error;
+  const stamp=data?.syncedAt?new Date(data.syncedAt).toLocaleString('zh-CN'):'';
+  const summary=(label,value)=>'<div class="kpi"><span class="k">'+esc(label)+'</span><strong class="v">'+esc(data?.rows?value:'—')+'</strong></div>';
+  const events=visible.flatMap(sh=>[['创建',sh.created],['发货',sh.shipped],['实际到仓',sh.arrived],['首次接收',sh.firstReceipt]].filter(([,d])=>d).map(([label,d])=>[d,label,sh.id,sh.warehouse])).sort((a,b)=>String(b[0]).localeCompare(String(a[0])));
+  const tableData=rows=>data?.rows?{rows}:{error:error||'正在读取领星货件…'};
+  const timeline=events.length?'<h2>货件时间线</h2><ol class="freight-events">'+events.map(([date,label,id,warehouse])=>'<li><time>'+esc(date)+'</time><i aria-hidden="true"></i><div><strong>'+esc(label)+'</strong><small>'+esc([id,warehouse].filter(Boolean).join(' · '))+'</small></div></li>').join('')+'</ol>':orbitDetail('货件时间线',[],data?.rows?{error:'该筛选下暂无已记录的时间节点'}:tableData([]));
+  return '<div class="panel"><div class="ph"><div><h2>FBA 货件概况</h2><span class="hint">近 90 天创建 · '+esc(stamp?'更新于 '+stamp:'等待读取')+' · 每 5 分钟刷新</span></div><button class="btn" data-act="refresh-freight">刷新货件</button></div>'+
+    (error?'<p role="status">'+esc('货件更新失败：'+error)+'</p>':'')+'<div class="kpis">'+summary('有效货件',ships.length+' 票')+['待发货','在途','到仓处理中','已关闭'].map(p=>summary(p,ships.filter(x=>x.phase===p).length+' 票')).join('')+'</div></div>'+
+    '<div class="panel"><div class="ph"><h2>货件列表</h2><div class="seg">'+buttons.map(b=>'<button data-act="freight-filter" data-v="'+esc(b)+'" aria-pressed="'+(b===selected)+'" class="'+(b===selected?'on':'')+'">'+esc(b)+'</button>').join('')+'</div></div>'+
+    orbitDetail('货件进度',['FBA 货件号','当前状态','目的仓','发货件数','已接收件数','预计到仓','实际到仓'],tableData(visible.map(x=>[x.id,x.phase,x.warehouse,x.planned,x.received,x.eta,x.arrived])))+'</div>'+
+    '<div class="panel">'+timeline+'</div>'+
+    '<div class="panel">'+orbitDetail('关联发货单',['单号','货件号','运单号','状态'],l.lingxingUpdate?.scope===syncScope(l)?l.lingxingUpdate.modules?.dispatch:null)+'</div>'+
+    '<div class="panel"><button class="btn" data-act="manual-freight">'+(showManualFreight?'收起':'查看')+'手动登记货件</button></div>'+(showManualFreight?logisticsView(l,s):'');
+}
+setInterval(()=>refreshFreight(),60000);
+document.addEventListener('visibilitychange',()=>refreshFreight());
 function logisticsView(l,s){
   const all=s.SH.slice().sort((a,b)=>(PHASE_RANK[a.st.phase]-PHASE_RANK[b.st.phase])||(b.st.delay-a.st.delay)||((a.sh.etaLatest||a.sh.etaPlanned||'9').localeCompare(b.sh.etaLatest||b.sh.etaPlanned||'9'))||((b.sh.createdAt||'').localeCompare(a.sh.createdAt||'')));
   const q=a=>a.reduce((t,x)=>t+(num(x.sh.qty)?x.sh.qty:0),0);
@@ -1524,6 +1588,9 @@ app.addEventListener('click',async e=>{
   if(a==='orbit-review'){orbitReview=t.dataset.v;render(true);return;}
   if(a==='orbit-compare'){orbitCompare=t.dataset.v==='show';render(true);return;}
   if(a==='orbit-section'){orbitSection=t.dataset.v;render(true);return;}
+  if(a==='manual-freight'){showManualFreight=!showManualFreight;render(true);return;}
+  if(a==='freight-filter'){freightFilter=t.dataset.v;render(true);return;}
+  if(a==='refresh-freight'){refreshFreight(true);return;}
   if(a==='sync-link'){syncLink();return;}
   if(a==='hourly'){
     const l=state.links.find(item=>item.id===state.sel);

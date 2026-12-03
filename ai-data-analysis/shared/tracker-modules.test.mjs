@@ -16,7 +16,8 @@ test('模块查询仅归集指定店铺的商品行，空评论与调用失败�
     }
     if(tool==='get_fba_shipment_list'){
       assert.deepEqual(JSON.parse(args['seniorSearchList[]']).search_value,['sku']);
-      return {data:{total:2,list:[{sid:7,shipment_id:'ok',item_list:[{msku:'sku',quantity_shipped:3},{msku:'other'}]},
+      return {data:{total:3,list:[{sid:7,shipment_id:'ok',item_list:[{msku:'sku',quantity_shipped:3},{msku:'other'}]},
+        {sid:7,shipment_id:'cancelled',shipment_status:'CANCELLED',item_list:[{msku:'sku',quantity_shipped:180}]},
         {sid:8,item_list:[{msku:'sku'}]}]}};
     }
     if(tool==='get_delivery_order_list')throw Error('服务不可用');

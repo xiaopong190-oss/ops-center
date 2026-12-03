@@ -1,4 +1,4 @@
-import {loadTrackerModules} from './tracker-modules.mjs';
+import {loadTrackerModules,loadTrackerShipments} from './tracker-modules.mjs';
 import {hourlyPath,loadTrackerPerformance,loadTrackerDays} from './tracker-reports.mjs';
 import http from 'node:http';
 import {warehouseProjection} from './warehouse-projection.mjs';
@@ -138,6 +138,16 @@ export function service({directory,providers=connections(),client=providers.sour
         return send(lastError?502:200,{syncedAt:published.syncedAt,error:lastError});
       }
       if(path.startsWith('/api/tracker/') && req.headers['sec-fetch-site']==='cross-site')return send(403,{error:'请从新品跟踪页查询'});
+      if(path==='/api/tracker/shipments' && req.method==='GET'){
+        const {sid,sku,asin,msku}=Object.fromEntries(url.searchParams);
+        if(!/^\d+$/.test(sid||'') || !published.shops.some(s=>String(s.sid)===sid) || !sku?.trim() || sku.length>200 || (asin&&!/^[A-Z0-9]{10}$/.test(asin)) || (msku&&msku.length>200))return send(400,{error:'请选择有效店铺和商品'});
+        if(demo || !client.trackerTool)return send(503,{error:'需要已连接的领星货件接口'});
+        const end=new Date().toISOString().slice(0,10),start=new Date(Date.parse(end)-27*86400000).toISOString().slice(0,10);
+        const read=(path,args)=>client.trackerRead?client.trackerRead(path,args):client.read(path,args);
+        const value=asin||msku||(await loadTrackerPerformance(read,{sid,sku,start,end})).resolvedSku;
+        const rows=await loadTrackerShipments(client.trackerTool,{sid,field:asin?'asin':'msku',value,end});
+        return send(200,{rows,syncedAt:new Date().toISOString()});
+      }
       if(path==='/api/tracker/hourly' && req.method==='GET'){
         const {sid,sku,asin,range}=Object.fromEntries(url.searchParams);
         if(!/^\d+$/.test(sid||'') || !published.shops.some(s=>String(s.sid)===sid) ||

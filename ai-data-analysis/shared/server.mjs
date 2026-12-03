@@ -78,7 +78,8 @@ export function service({directory,providers=connections(),client=providers.sour
   }
   function trackerMeta(master){
     const {shops,mode,dataset,transport,from,to,syncedAt,error,syncError}=master;
-    return {shops,mode,dataset,transport,from,to,syncedAt,error,syncError,trackerScoped:true};
+    const operatorNames=[...new Set([...(master.products||[]),...(master.rows||[])].map(row=>row.operatorName).filter(Boolean))];
+    return {shops,mode,dataset,transport,from,to,syncedAt,error,syncError,operatorNames,trackerScoped:true};
   }
   async function bootstrap(scoped=false){
     const master=await workspace();
@@ -168,7 +169,17 @@ export function service({directory,providers=connections(),client=providers.sour
         let modules=null,metrics=null,trialMetrics=null,warning='';
         if(fresh){
           const currency=published.shops.find(shop=>String(shop.sid)===sid)?.currency;
-          metrics=await loadTrackerPerformance(read,{sid,sku,asin,start,end,currency,includeReport:true});
+          try{metrics=await loadTrackerPerformance(read,{sid,sku,asin,start,end,currency,includeReport:true});}
+          catch(error){
+            if(asin||!client.trackerTool||!/唯一匹配|多个 MSKU|候选不完整/.test(error.message))throw error;
+            const reply=await client.trackerTool('erp_listing',{sids:sid,search_field:'local_sku',search_value:[sku],exact_search:'1',offset:0,length:200,pvi_ids:''});
+            const data=reply.data?.list?reply.data:reply;
+            if(!Array.isArray(data.list)||Number(data.total)>data.list.length||data.list.length===200&&data.total==null)throw error;
+            const candidates=data.list.filter(r=>String(r.store_id)===sid&&r.local_sku===sku&&Number(r.is_delete)!==1&&/^[A-Z0-9]{10}$/.test(r.asin))
+              .map(r=>({asin:r.asin,msku:r.msku,owner:typeof r.principal_realname==='string'?r.principal_realname.trim():''}));
+            if(!candidates.length)throw error;
+            return send(409,{error:'请为本地 SKU 选择要跟踪的 ASIN',candidates});
+          }
           const scope={sid,asin:metrics.asin,msku:metrics.resolvedSku,byAsin:!!asin,start,end,currency};
           const [details,weekly,daily]=await Promise.all([loadTrackerModules(client.trackerTool,scope),
             loadTrackerWeeks(read,scope).then(rows=>({rows})).catch(e=>({error:e.message})),

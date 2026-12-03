@@ -56,3 +56,18 @@ test('链接指定单品后点击更新，查询只包含选定店铺和 ASIN，
   state.links=[];await context.syncLink();
   assert.equal(calls.length,2);assert.match(context.syncControl(),/disabled/);
 });
+test('批量同步覆盖筛选外的跟踪款，SKU 待选择时保留共同负责人并继续更新其余款',async()=>{
+  const html=readFileSync(new URL('./index.html',import.meta.url),'utf8');
+  const links=[{id:'fb',sid:'8185',sku:'FB100'},{id:'wsc',sid:'12766',sku:'WSC01'}];
+  const scope=vm.createContext({window:{trackerSourceMode:'live'},state:{links},URLSearchParams,
+    filtered:()=>links.slice(0,1),current:list=>list[0],render:()=>{},esc:String,
+    save:(id,patch)=>Object.assign(links.find(l=>l.id===id),patch),
+    fetch:async url=>url.includes('FB100')?{status:409,ok:false,json:async()=>({error:'选择 ASIN',candidates:[
+      {asin:'B0GH78L65N',msku:'FB100-HS-US',owner:'张玉堂'},{asin:'B0GWCLDZ2K',msku:'FB100-HS-US-V',owner:'张玉堂'}]})}:
+      {status:200,ok:true,json:async()=>({hours:[],metrics:{},modules:{listingOwners:{rows:[]}}})}});
+  vm.runInContext(html.slice(html.indexOf('const syncPending='),html.indexOf('function header(){')),scope);
+  await scope.syncAllTracked();
+  assert.equal(links[0].owner,'张玉堂');assert.equal(links[0].lingxingUpdate,undefined);
+  assert.equal(links[1].lingxingUpdate.range,'4w');assert.match(scope.syncControl(),/已更新 1 \/ 2 款/);
+  assert.match(scope.syncControl(),/B0GWCLDZ2K/);
+});

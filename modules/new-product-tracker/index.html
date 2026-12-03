@@ -566,7 +566,7 @@ function norm(id,raw){
   ['bad','plan'].forEach(k=>{if(!Array.isArray(d.reviews[k]))d.reviews[k]=[];});
   const p=productFor(d);
   if(p){
-    Object.assign(d,{sid:p.sid,sku:p.sku,asin:p.asin,name:p.name,owner:p.operatorName||d.owner,site:p.site,store:window.systemData.shops.find(s=>s.sid===p.sid)?.name});
+    Object.assign(d,{sid:p.sid,sku:p.sku,asin:p.asin,name:p.name,owner:d.syncedOwner||p.operatorName||d.owner,site:p.site,store:window.systemData.shops.find(s=>s.sid===p.sid)?.name});
     d.content.frontUrl=p.url;
     Object.assign(d.econ,{price:p.price,cogs:p.cogs,head:p.head,fba:p.fba,commission:p.price>0?100*p.commission/p.price:null});
   }
@@ -663,8 +663,9 @@ function derive(l){
 const stageOf=(view,s)=>view==='logistics'?(s.ship.tone==='done'?s.port:s.ship):view==='content'?s.content:view==='promo'?s.promo:s.reviews;
 
 /* ---------- data ---------- */
+function ownerNames(value){return String(value||'').split(/[、,，;；]/).map(n=>n.trim()).filter(Boolean);}
 function filtered(){
-  return state.links.filter(l=>(!state.f.owner||l.owner===state.f.owner)&&(!state.f.site||l.site===state.f.site))
+  return state.links.filter(l=>(!state.f.owner||ownerNames(l.owner).includes(state.f.owner))&&(!state.f.site||l.site===state.f.site))
     .sort((a,b)=>(a.sku+acct(a)).localeCompare(b.sku+acct(b)));
 }
 function current(L){let l=L.find(x=>x.id===state.sel);if(!l&&L.length){l=L[0];state.sel=l.id;}return l;}
@@ -735,6 +736,7 @@ function review(role,ok,note){
 }
 const syncPending=new Set();
 const syncErrors=new Map();
+const asinChoices=new Map();
 function linkAsin(value){
   try{
     const url=new URL(value);
@@ -746,14 +748,42 @@ function syncScope(l){return JSON.stringify([l.sid,l.asin||'',l.sku]);}
 function syncControl(){
   if(!window.trackerSourceMode)return '';
   const l=current(filtered()), busy=l&&syncPending.has(l.id);
+  const choices=l&&asinChoices.get(syncScope(l));
+  const choose=choices?'<label>跟踪链接 <select class="in" data-choose-asin><option value="">请选择 ASIN</option>'+choices.map(x=>'<option value="'+esc(x.asin)+'">'+esc(x.asin+' · '+x.msku)+'</option>').join('')+'</select></label>':'';
   const snapshot=l?.lingxingUpdate?.scope===syncScope(l||{})?l?.lingxingUpdate:null;
   const total=field=>snapshot.metrics?(snapshot.metrics[field]??'—'):snapshot.hours.length && snapshot.hours.every(row=>row[field]!=null && row[field]!=='' && Number.isFinite(Number(row[field])))
     ?snapshot.hours.reduce((sum,row)=>sum+Number(row[field]),0).toLocaleString('zh-CN',{maximumFractionDigits:2}):'—';
   const summary=snapshot?'<span>'+esc(snapshot.from)+' 至 '+esc(snapshot.to)+' · 订单 '+total('orders')+' · 销量 '+total('units')+' · 销售额 '+esc(snapshot.metrics?.currency||snapshot.currency)+total('sales')+' · 更新于 '+esc(new Date(snapshot.syncedAt).toLocaleString('zh-CN'))+'</span>':'';
-  return '<div class="controls" aria-live="polite"><button class="btn primary" data-act="sync-link" '+(!l?.sid||busy?'disabled':'')+'>'+(busy?'正在同步…':'更新领星数据')+'</button><button class="btn" data-act="view" data-v="360" '+(!l?'disabled':'')+'>查看 ASIN 360</button><span>'+esc(l?(l.store||l.sid)+' · '+(l.asin||l.sku):'请先添加产品链接')+'</span>'+summary+(snapshot?.warning?'<span>'+esc(snapshot.warning)+'</span>':'')+(l&&syncErrors.has(l.id)?'<span>'+esc(syncErrors.get(l.id))+'</span>':'')+'</div>';
+  return '<div class="controls" aria-live="polite"><button class="btn primary" data-act="sync-link" '+(!state.links.length||batchRunning?'disabled':'')+'>'+(batchRunning?'正在同步…':'更新全部跟踪款')+'</button><span>'+esc(batchStatus)+'</span>'+choose+'<button class="btn" data-act="view" data-v="360" '+(!l?'disabled':'')+'>查看 ASIN 360</button><span>'+esc(l?(l.store||l.sid)+' · '+(l.asin||l.sku):'请先添加产品链接')+'</span>'+summary+(snapshot?.warning?'<span>'+esc(snapshot.warning)+'</span>':'')+(l&&syncErrors.has(l.id)?'<span>'+esc(syncErrors.get(l.id))+'</span>':'')+'</div>';
 }
-async function syncLink(dates,background=false){
-  const l=current(filtered());
+const linkRuns=new Map();
+let batchRunning=false,batchStatus='';
+async function syncAllTracked(){
+  if(batchRunning)return;
+  const ids=state.links.map(l=>l.id);
+  if(!ids.length)return;
+  batchRunning=true;
+  let done=0;
+  const failed=[];
+  try{
+    for(const id of ids){
+      const l=state.links.find(link=>link.id===id);
+      if(!l)continue;
+      batchStatus='同步 '+(done+1)+' / '+ids.length+' · '+(l.sku||l.asin||'未填写 SKU');render(true);
+      if(l.sid)await syncLink(undefined,true,l);
+      if(!l.sid||syncErrors.has(id))failed.push((l.sku||l.asin||id)+'（'+(syncErrors.get(id)||'缺少店铺')+'）');
+      done++;
+    }
+    batchStatus='已更新 '+(done-failed.length)+' / '+done+' 款'+(failed.length?' · '+failed.join('、'):'');
+  }finally{batchRunning=false;render(true);}
+}
+function syncLink(dates,background=false,l=current(filtered())){
+  if(!l?.sid)return;
+  if(linkRuns.has(l.id))return linkRuns.get(l.id);
+  const pending=syncOneLink(l,dates,background).finally(()=>linkRuns.delete(l.id));
+  linkRuns.set(l.id,pending);return pending;
+}
+async function syncOneLink(l,dates,background){
   if(!l?.sid||syncPending.has(l.id))return;
   const scope=syncScope(l),id=l.id,range=state.range||'4w';
   syncPending.add(id);syncErrors.delete(id);render(!background);
@@ -763,9 +793,16 @@ async function syncLink(dates,background=false){
     if(dates){params.set('from',dates.from);params.set('to',dates.to);}
     const response=await fetch('/api/tracker/hourly?'+params,{cache:'no-store'});
     const result=await response.json();
+    if(response.status===409&&result.candidates?.length&&syncScope(state.links.find(x=>x.id===id)||{})===scope){
+      asinChoices.set(scope,result.candidates);
+      const names=new Set(result.candidates.map(x=>x.owner));
+      const name=result.candidates[0].owner;
+      if(name&&names.size===1)save(id,{owner:name,syncedOwner:name});
+    }
     if(!response.ok||!Array.isArray(result.hours))throw Error(result.error||'领星返回的数据无法读取');
     const currentLink=state.links.find(item=>item.id===id);
     if(currentLink && syncScope(currentLink)===scope){
+      asinChoices.delete(scope);
       const listing=result.modules?.listingOwners,reported=result.metrics?.report?.principal_names;
       const fallback=(Array.isArray(reported)?reported:[reported]).filter(n=>typeof n==='string'&&n.trim()).map(n=>n.trim());
       const name=[...new Set(listing?.rows?.length?listing.rows:fallback)].join('、');
@@ -778,7 +815,9 @@ async function syncLink(dates,background=false){
   finally{syncPending.delete(id);render(!background);}
 }
 function header(){
-  const owners=[...new Set(state.links.map(l=>l.owner).filter(Boolean))].sort();
+  const master=window.systemData;
+  const people=[...(master?.operatorNames||[]),...(master?.products||[]).map(p=>p.operatorName),...state.links.map(l=>l.owner)];
+  const owners=[...new Set(people.flatMap(ownerNames))].sort((a,b)=>a.localeCompare(b,'zh-CN'));
   const sites=[...new Set(state.links.map(l=>l.site).filter(Boolean))].sort();
   const o=(v,cur)=>`<option value="${esc(v)}"${v===cur?' selected':''}>${esc(v)}</option>`;
   return `<header class="top">
@@ -1734,7 +1773,7 @@ app.addEventListener('click',async e=>{
   if(a==='manual-freight'){showManualFreight=!showManualFreight;render(true);return;}
   if(a==='freight-filter'){freightFilter=t.dataset.v;render(true);return;}
   if(a==='refresh-freight'){refreshFreight(true);return;}
-  if(a==='sync-link'){syncLink();return;}
+  if(a==='sync-link'){syncAllTracked();return;}
   if(a==='hourly'){
     const l=state.links.find(item=>item.id===state.sel);
     if(!l?.sku||!l.sid)return;
@@ -1789,6 +1828,12 @@ app.addEventListener('click',async e=>{
 });
 
 app.addEventListener('change',e=>{
+  if(e.target.hasAttribute('data-choose-asin')){
+    const l=current(filtered()),asin=e.target.value;
+    if(!l||!asinChoices.get(syncScope(l))?.some(x=>x.asin===asin))return;
+    save(l.id,{asin,byAsin:true});
+    syncLink(undefined,false,state.links.find(x=>x.id===l.id));return;
+  }
   if(e.target.hasAttribute('data-budget-campaign')){selectedBudgetCampaign=e.target.value;render(true);return;}
   const t=e.target;
   if(t.dataset.import!==undefined&&LOCAL&&t.files&&t.files[0]){const fr=new FileReader();fr.onload=()=>{try{const o=JSON.parse(fr.result);if(!isObj(o))throw 0;db._load(o);toast('已导入 '+Object.keys(o).length+' 条记录');}catch(e){toast('文件格式不对，需要本工具导出的 JSON');}};fr.readAsText(t.files[0]);t.value='';return;}

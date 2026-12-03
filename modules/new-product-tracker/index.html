@@ -383,7 +383,13 @@ const monday=s=>{const d=new Date(s+'T00:00:00');d.setDate(d.getDate()-((d.getDa
 const pct=(x,d)=>num(x)?(x*100).toFixed(d==null?1:d)+'%':'—';
 const money2=n=>num(n)?currencyLabel()+n.toFixed(2):'—';
 const moneyS=n=>num(n)?(n<0?'-':'')+money(Math.abs(n)):'—';
-function perfOf(id){const p=productFor(state.links.find(l=>l.id===id));if(p && window.systemData.performance)return window.systemData.performance.filter(r=>r.linkId===p.id).sort((a,b)=>a.from.localeCompare(b.from));return state.perf.filter(r=>r.linkId===id).sort((a,b)=>String(a.from||'').localeCompare(String(b.from||'')));}
+function syncedReport(l){
+  const r=l?.lingxingUpdate;
+  return r?.metrics && r.scope===syncScope(l) && (r.range||'4w')===state.range?r:null;
+}
+function perfOf(id){const fresh=syncedReport(state.links.find(l=>l.id===id));
+  if(fresh)return fresh.trialMetrics?[{...fresh.trialMetrics,from:fresh.from,to:fresh.to,id:'lingxing-'+id,linkId:id}]:[];
+  const p=productFor(state.links.find(l=>l.id===id));if(p && window.systemData.performance)return window.systemData.performance.filter(r=>r.linkId===p.id).sort((a,b)=>a.from.localeCompare(b.from));return state.perf.filter(r=>r.linkId===id).sort((a,b)=>String(a.from||'').localeCompare(String(b.from||'')));}
 function rangeRecs(recs,range){if(range==='all')return recs;const cut=addDays(window.systemData?.to||TODAY,range==='12w'?-84:-28);return recs.filter(r=>(r.to||r.from||'')>=cut);}
 function unitEcon(l,price,rr){
   const e=Object.assign({},l.econ);const z=v=>num(v)?v:0;
@@ -630,23 +636,23 @@ function syncControl(){
   if(!window.trackerSourceMode)return '';
   const l=current(filtered()), busy=l&&syncPending.has(l.id);
   const snapshot=l?.lingxingUpdate?.scope===syncScope(l||{})?l?.lingxingUpdate:null;
-  const total=field=>snapshot.hours.length && snapshot.hours.every(row=>row[field]!=null && row[field]!=='' && Number.isFinite(Number(row[field])))
+  const total=field=>snapshot.metrics?(snapshot.metrics[field]??'—'):snapshot.hours.length && snapshot.hours.every(row=>row[field]!=null && row[field]!=='' && Number.isFinite(Number(row[field])))
     ?snapshot.hours.reduce((sum,row)=>sum+Number(row[field]),0).toLocaleString('zh-CN',{maximumFractionDigits:2}):'—';
-  const summary=snapshot?'<span>'+esc(snapshot.from)+' 至 '+esc(snapshot.to)+' · 订单 '+total('orders')+' · 销量 '+total('units')+' · 销售额 '+esc(snapshot.currency)+total('sales')+' · 更新于 '+esc(new Date(snapshot.syncedAt).toLocaleString('zh-CN'))+'</span>':'';
-  return '<div class="controls" aria-live="polite"><button class="btn primary" data-act="sync-link" '+(!l?.sid||busy?'disabled':'')+'>'+(busy?'正在同步…':'更新领星数据')+'</button><span>'+esc(l?(l.store||l.sid)+' · '+(l.asin||l.sku):'请先添加产品链接')+'</span>'+summary+(l&&syncErrors.has(l.id)?'<span>'+esc(syncErrors.get(l.id))+'</span>':'')+'</div>';
+  const summary=snapshot?'<span>'+esc(snapshot.from)+' 至 '+esc(snapshot.to)+' · 订单 '+total('orders')+' · 销量 '+total('units')+' · 销售额 '+esc(snapshot.metrics?.currency||snapshot.currency)+total('sales')+' · 更新于 '+esc(new Date(snapshot.syncedAt).toLocaleString('zh-CN'))+'</span>':'';
+  return '<div class="controls" aria-live="polite"><button class="btn primary" data-act="sync-link" '+(!l?.sid||busy?'disabled':'')+'>'+(busy?'正在同步…':'更新领星数据')+'</button><span>'+esc(l?(l.store||l.sid)+' · '+(l.asin||l.sku):'请先添加产品链接')+'</span>'+summary+(snapshot?.warning?'<span>'+esc(snapshot.warning)+'</span>':'')+(l&&syncErrors.has(l.id)?'<span>'+esc(syncErrors.get(l.id))+'</span>':'')+'</div>';
 }
 async function syncLink(){
   const l=current(filtered());
   if(!l?.sid||syncPending.has(l.id))return;
-  const scope=syncScope(l),id=l.id;
+  const scope=syncScope(l),id=l.id,range=state.range||'4w';
   syncPending.add(id);syncErrors.delete(id);render(true);
   try{
-    const params=new URLSearchParams({sid:l.sid,sku:l.sku,asin:l.asin||'',range:'4w',latest:'1'});
+    const params=new URLSearchParams({sid:l.sid,sku:l.sku,asin:l.asin||'',range,latest:'1'});
     const response=await fetch('/api/tracker/hourly?'+params,{cache:'no-store'});
     const result=await response.json();
     if(!response.ok||!Array.isArray(result.hours))throw Error(result.error||'领星返回的数据无法读取');
     const currentLink=state.links.find(item=>item.id===id);
-    if(currentLink && syncScope(currentLink)===scope)save(id,{lingxingUpdate:{...result,scope}});
+    if(currentLink && syncScope(currentLink)===scope)save(id,{lingxingUpdate:{...result,scope,range}});
   }catch(error){syncErrors.set(id,'同步失败：'+error.message);}
   finally{syncPending.delete(id);render(true);}
 }
@@ -1172,7 +1178,10 @@ function perfView(l,editorsOnly=false,previewOnly=false){
     return currencies.size===1 && orders[0].orderCurrency?orders[0].orderCurrency+' '+orders.reduce((n,r)=>n+Number(r[key]),0).toFixed(2):'—';
   };
   let h=`<div class="panel"><div class="ph"><h2>${master?.trackerScoped?'领星 ASIN 360':'经营数据'}</h2>${seg([['4w','近 4 周'],['12w','近 12 周'],['all','全部']],state.range,'range','时间范围')}</div>
-   ${master?`<div class="kpis">
+   ${syncedReport(l)?`<div class="kpis">${[['orders','订单数'],['units','销售件数'],['sales','销售额'],['profit','领星毛利'],['sessions','访客'],['adSpend','广告花费'],['adSales','广告销售额'],['adOrders','广告订单'],['returns','退货件数']].map(([key,label])=>{
+      const report=syncedReport(l),v=report.metrics[key],money=['sales','profit','adSpend','adSales'].includes(key);
+      return kpi(label,v==null?'—':esc((money?report.metrics.currency:'')+String(v)),v==null?'领星未返回':report.from+' 至 '+report.to);
+    }).join('')}</div>`:master?`<div class="kpis">
     ${kpi('订单数',selectedShop&&!unavailable?new Set(orders.map(r=>r.orderId)).size:'—',selectedShop?esc(selectedShop.name):'待匹配领星店铺')}
     ${kpi('销售件数',selectedShop&&!unavailable?units:'—',start+' 至 '+end)}
     ${kpi('销售额',total('sales'),'订单商品行合计')}
@@ -1190,11 +1199,11 @@ function perfView(l,editorsOnly=false,previewOnly=false){
 
   if(master?.trackerScoped){
     const key=trackerQuery(l)+'&range='+state.range;
-    const trend=hourlyTrends.get(key);
+    const trend=syncedReport(l)||hourlyTrends.get(key);
     h+='<section class="panel"><div class="ph"><h2>分时表现</h2><button class="btn" data-act="hourly" '+(trend?.loading?'disabled':'')+'>查询领星小时趋势</button></div>';
     if(trend?.hours?.length){
       h+='<p>'+esc(trend.from)+' 至 '+esc(trend.to)+' · '+esc(l.asin||l.sku)+'</p><table><thead><tr><th>小时</th><th>订单量</th><th>销量</th><th>销售额 '+esc(trend.currency)+'</th></tr></thead><tbody>'+trend.hours.map(r=>'<tr>'+[r.hour,r.orders,r.units,r.sales].map(v=>'<td>'+esc(v??'—')+'</td>').join('')+'</tr>').join('')+'</tbody></table>';
-    }else if(trend)h+='<p role="status">'+esc(trend.error||(trend.loading?'正在查询…':'所选时段没有数据'))+'</p>';
+    }else if(trend)h+='<p role="status">'+esc(trend.warning||trend.error||(trend.loading?'正在查询…':'所选时段没有数据'))+'</p>';
     h+='</section>';
   }
   const trialEcon=perfPreviewEcon(e),trial=perfTrialContext({...l,econ:trialEcon},c,recs),trialPrice=trial.price,trialUE=unitEcon({...l,econ:trialEcon},trialPrice,trial.rate);
@@ -1252,7 +1261,7 @@ function perfView(l,editorsOnly=false,previewOnly=false){
   const suggested=validPeriodDate(lastDate)?addDays(lastDate,1):fallbackDate;
   const nf=validPeriodDate(suggested)&&validPeriodDate(addDays(suggested,6))?suggested:fallbackDate,nt=addDays(nf,6);
   const rowsDesc=all.slice().reverse();
-  h+=`<div class="panel"><div class="ph"><h2>周期数据</h2><span class="hint">${productFor(l)?'按订单日期汇总 · '+esc(productFor(l).currency):'建议每周一录上一周（周一到周日）。金额统一按人民币。'}</span></div>
+  h+=`<div class="panel"><div class="ph"><h2>周期数据</h2><span class="hint">${productFor(l)?'按订单日期汇总 · '+esc(productFor(l).currency):'建议每周一录上一周（周一到周日）。周期数据和单件试算均按人民币，经营卡片按领星报表币种。'}</span></div>
    <div class="scrollx"><table class="tbl ptbl"><thead><tr><th>起始</th><th>结束</th>${PF.map(k=>`<th>${PF_NAME[k]}</th>`).join('')}<th class="c">CVR</th><th class="c">退货率</th><th class="c">CPA</th><th class="c">TACoS</th><th class="c">保本 TACoS</th><th class="c">净利润</th><th><span hidden>删除</span></th></tr></thead><tbody>
    ${rowsDesc.length?rowsDesc.map(r=>{const x=perfCalc(l,[r]);return `<tr><td class="d">${esc(r.from)}</td>
      <td><input class="in" type="date" id="pf-${esc(r.id)}-to" ${productFor(l)?'readonly':''} data-pf="${esc(r.id)}" data-field="to" value="${esc(r.to||'')}" aria-label="结束日期"></td>

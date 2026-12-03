@@ -1,4 +1,4 @@
-import {trackerTrendPath} from './lingxing.mjs';
+import {hourlyPath,loadTrackerPerformance} from './tracker-reports.mjs';
 import http from 'node:http';
 import {warehouseProjection} from './warehouse-projection.mjs';
 import {financeProjection} from './finance-projection.mjs';
@@ -146,11 +146,32 @@ export function service({directory,providers=connections(),client=providers.sour
         const fresh=url.searchParams.get('latest')==='1';
         const end=fresh?new Date().toISOString().slice(0,10):published.to,days=range==='4w'?28:84;
         const cutoff=new Date(Date.parse(end)-(days-1)*86400000).toISOString().slice(0,10);
-        const start=fresh?cutoff:range==='all'||cutoff<published.from?published.from:cutoff;
+        if(fresh && range==='all' && Date.parse(end)-Date.parse(published.from)>91*86400000)return send(400,{error:'领星产品表现单次最多查询 92 天，请选择近 4 周或近 12 周'});
+        const start=fresh?(range==='all'?published.from:cutoff):range==='all'||cutoff<published.from?published.from:cutoff;
         const args={sids:sid,date_start:start,date_end:end,summary_field:asin?'asin':'msku',summary_field_value:asin||sku};
-        const reply=client.report?await client.report('analytics_trend_hour_info',args):await client.read(trackerTrendPath,args);
-        if(!Array.isArray(reply?.data?.list))return send(502,{error:'领星未返回小时趋势'});
-        return send(200,{from:start,to:end,syncedAt:new Date().toISOString(),currency:reply.data.currency_icon||'',hours:reply.data.list.map(({r_date,order_items,volume,amount})=>({hour:r_date,orders:order_items,units:volume,sales:amount}))});
+        const read=(path,params)=>client.trackerRead?client.trackerRead(path,params):client.read(path,params);
+        let metrics=null,trialMetrics=null,warning='';
+        if(fresh){
+          const currency=published.shops.find(shop=>String(shop.sid)===sid)?.currency;
+          metrics=await loadTrackerPerformance(read,{sid,sku,asin,start,end,currency});
+          if(!asin)args.summary_field_value=metrics.resolvedSku;
+          if(currency==='CNY')trialMetrics=metrics;
+          else try{
+            const converted=await loadTrackerPerformance(read,{sid,sku:metrics.resolvedSku,asin,start,end,currency:'CNY'});
+            if(!['CNY','RMB','¥','￥','CN¥'].includes(converted.currency))throw Error('未确认人民币币种');
+            trialMetrics=converted;
+          }catch{warning='人民币试算报表未更新';}
+        }
+        let detail;
+        try{
+          detail=(await read(hourlyPath,args))?.data;
+          if(!Array.isArray(detail?.list))throw Error('领星未返回小时趋势');
+        }catch(error){
+          if(!metrics)throw error;
+          warning=[warning,'小时趋势未更新：'+error.message].filter(Boolean).join(' · ');
+        }
+        return send(200,{from:start,to:end,syncedAt:new Date().toISOString(),metrics,trialMetrics,warning,currency:detail?.currency_icon||'',
+          hours:(detail?.list||[]).map(({r_date,order_items,volume,amount})=>({hour:r_date,orders:order_items,units:volume,sales:amount}))});
       }
       if(path==='/api/tracker/product' && req.method==='GET'){
         const sid=url.searchParams.get('sid'),sku=url.searchParams.get('sku'),asin=url.searchParams.get('asin');

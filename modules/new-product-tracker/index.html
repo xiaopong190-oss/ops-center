@@ -765,7 +765,15 @@ async function syncLink(dates,background=false){
     const result=await response.json();
     if(!response.ok||!Array.isArray(result.hours))throw Error(result.error||'领星返回的数据无法读取');
     const currentLink=state.links.find(item=>item.id===id);
-    if(currentLink && syncScope(currentLink)===scope)save(id,{lingxingUpdate:{...result,scope,range:dates?'custom':range}});
+    if(currentLink && syncScope(currentLink)===scope){
+      const listing=result.modules?.listingOwners,reported=result.metrics?.report?.principal_names;
+      const fallback=(Array.isArray(reported)?reported:[reported]).filter(n=>typeof n==='string'&&n.trim()).map(n=>n.trim());
+      const name=[...new Set(listing?.rows?.length?listing.rows:fallback)].join('、');
+      let ownerPatch={};
+      if(name)ownerPatch={owner:name,syncedOwner:name};
+      else if(Array.isArray(listing?.rows)&&currentLink.syncedOwner===currentLink.owner)ownerPatch={owner:'',syncedOwner:''};
+      save(id,{...ownerPatch,lingxingUpdate:{...result,scope,range:dates?'custom':range}});
+    }
   }catch(error){syncErrors.set(id,'同步失败：'+error.message);}
   finally{syncPending.delete(id);render(!background);}
 }
@@ -833,7 +841,7 @@ function overview(L){
   const rows=D.map(({l,s,p})=>`<div class="mx-row">
     <div class="mx-name"><span><span class="sku">${esc(l.sku)}</span> <span class="pn">${esc(l.name)}</span></span><span class="ac">${esc(acct(l))}</span>${l.issue?`<span class="is">${esc(l.issue)}</span>`:''}</div>
     ${[['logistics',s.ship],['logistics',s.port],['content',s.content],['promo',s.promo],['reviews',s.reviews],['perf',p]].map(([v,c])=>`<button class="cell t-${c.tone}" data-act="go" data-v="${v}" data-id="${esc(l.id)}"><span class="l"><span class="dot"></span>${esc(c.label)}</span>${c.sub?`<span class="s">${esc(c.sub)}</span>`:''}</button>`).join('')}
-    <div class="owner"><span>${esc(l.owner||'—')}</span><small>${l.updatedAt?short(l.updatedAt.slice(0,10))+' 更新':''}</small></div></div>`).join('');
+    <div class="owner"><span>${esc(window.trackerSourceMode?ownerLabel(l):l.owner||'—')}</span><small>${l.updatedAt?short(l.updatedAt.slice(0,10))+' 更新':''}</small></div></div>`).join('');
   const legend=[['done','已完成'],['doing','进行中'],['wait','未开始 / 等待'],['risk','有风险'],['block','阻塞 / 需处理']].map(([t,n])=>`<span class="t-${t}" style="background:none"><span class="dot"></span><span style="color:var(--fg2)">${n}</span></span>`).join('');
   const risks=[];
   D.forEach(({l,s,p})=>{
@@ -1026,7 +1034,7 @@ function dashboard360(l,links){
   const fmt=(v,money=false)=>v==null||v===''||!Number.isFinite(Number(v))?'—':Number(v).toLocaleString('zh-CN',{minimumFractionDigits:money?2:0,maximumFractionDigits:2});
   const bands=[['销量',m.units],['销售额',m.sales,true],['订单',m.orders],['广告花费',m.adSpend,true],['毛利',m.profit,true]];
   const picker=links.length>1?'<select data-orbit-product aria-label="切换跟踪产品">'+links.map(x=>'<option value="'+esc(x.id)+'" '+(x.id===l.id?'selected':'')+'>'+esc(x.sku+' · '+x.store)+'</option>').join('')+'</select>':'';
-  const hero='<header class="hero360">'+image+'<div class="identity"><div class="meta360">ASIN 360 · '+esc(l.store)+'</div><h2>'+esc(m.asin||l.sku)+'</h2><p>'+esc(r.item_name||l.name||'')+'</p><div class="meta360">'+esc('SKU '+l.sku+'　 /　 MSKU '+m.resolvedSku)+(r.avg_star!=null?'　 /　 ★ '+esc(r.avg_star):'')+'</div></div>'+picker+'</header>';
+  const hero='<header class="hero360">'+image+'<div class="identity"><div class="meta360">ASIN 360 · '+esc(l.store)+' · 负责运营 '+esc(ownerLabel(l))+'</div><h2>'+esc(m.asin||l.sku)+'</h2><p>'+esc(r.item_name||l.name||'')+'</p><div class="meta360">'+esc('SKU '+l.sku+'　 /　 MSKU '+m.resolvedSku)+(r.avg_star!=null?'　 /　 ★ '+esc(r.avg_star):'')+'</div></div>'+picker+'</header>';
   const cards='<div class="metrics360">'+bands.map(([label,value,money])=>'<div class="metric360">'+label+'<b>'+(money&&value!=null?esc(m.currency):'')+fmt(value,money)+'</b></div>').join('')+'</div>';
   const names={units:'销量',orders:'订单',sales:'销售额'};
   const buttons=(act,items,active)=>'<div class="pills">'+Object.entries(items).map(([k,title])=>'<button data-act="'+act+'" data-v="'+k+'" aria-pressed="'+(k===active)+'">'+title+'</button>').join('')+'</div>';
@@ -1099,13 +1107,18 @@ function stageView(L){
   return `<section class="split"><aside class="list"><span class="hint">链接（${L.length}）</span>${list}</aside>
     <div class="detail">${detailHead(l,v==='perf'||v==='360'?perfHealth(l):stageOf(v,s))}${v==='perf'||v==='logistics'?'':sourcePanel(l,v)}${body}</div></section>`;
 }
+function ownerLabel(l){
+  if(l.owner)return l.owner;
+  const owners=l.lingxingUpdate?.scope===syncScope(l)?l.lingxingUpdate.modules?.listingOwners:null;
+  return owners?.error?'负责人读取失败':Array.isArray(owners?.rows)?'领星未分配':'待同步';
+}
 function detailHead(l,c){
   const info=state.editInfo?`<div class="facts">${fact('SKU',inp(l,'sku'))}${window.systemData?.trackerScoped?fact('ASIN',inp(l,'asin')):''}${fact('品名',inp(l,'name'))}${fact('帐号',inp(l,'account'))}${window.systemData?fact('店铺 / 站点','<select class="in" data-shared-shop="'+esc(l.id)+'" '+(productFor(l)?'disabled':'')+'><option value="">选择店铺</option>'+window.systemData.shops.map(s=>'<option value="'+esc(s.sid)+'" '+(shopFor(l)?.sid===s.sid?'selected':'')+'>'+esc(s.name+' · '+s.site+' · '+s.sid)+'</option>').join('')+'</select>'):fact('店铺',inp(l,'store'))+fact('站点',inp(l,'site'))}${fact('负责运营',inp(l,'owner'))}${fact('计划上架日',inp(l,'launchDate',{type:'date'}))}${fact('当前问题点',inp(l,'issue',{ph:'显示在总览矩阵里'}))}</div>`:'';
   const del=state.delAsk===l.id?`<span class="hint">删除这条链接和它所有阶段的记录？</span><button class="btn danger" data-act="del-yes">删除</button><button class="btn" data-act="del-no">取消</button>`
     :`<button class="btn" data-act="info">${state.editInfo?'收起':'编辑信息'}</button><button class="btn" data-act="del-ask">删除</button>`;
   return `<div class="panel"><div class="dh"><div style="display:flex;flex-direction:column;gap:4px;min-width:0">
     <span class="t1"><span class="sku">${esc(l.sku)}</span>${productFor(l)?`<a href="${esc(productFor(l).url)}" target="_blank" rel="noopener noreferrer">${esc(l.asin)}</a>`:''}<span class="pn">${esc(l.name)}</span>${chip(c.tone,c.label)}</span>
-    <span class="ac">${esc(acct(l))}${l.owner?' · 负责运营 '+esc(l.owner):''}${l.launchDate?' · 计划上架 '+short(l.launchDate):''}</span>
+    <span class="ac">${esc(acct(l))}${window.trackerSourceMode||l.owner?' · 负责运营 '+esc(ownerLabel(l)):''}${l.launchDate?' · 计划上架 '+short(l.launchDate):''}</span>
     ${l.issue&&!state.editInfo?`<span style="font-size:13px;color:var(--warn)">当前问题：${esc(l.issue)}</span>`:''}</div>
     <div class="acts">${del}</div></div>${info}</div>`;
 }

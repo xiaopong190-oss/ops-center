@@ -43,6 +43,23 @@ export async function loadTrackerModules(call,{sid,asin,msku,byAsin,start,end,cu
   }
   const dashboard={sids:[Number(sid)],searchField:field,searchValue:[value],currencyCode:currency,principalUids:[],mids:[],bids:[],cids:[],listingTagIds:[]};
   const jobs=[
+    load('listingOwners',async()=>{
+      const names=new Set();
+      for(let offset=0;;){
+        const reply=await call('erp_listing',{sids:sid,search_field:field,search_value:[value],exact_search:'1',pvi_ids:'',offset,length:100});
+        const data=reply.data?.list?reply.data:reply;
+        if(!Array.isArray(data.list))throw Error('Listing 负责人读取失败');
+        for(const row of data.list){
+          if(String(row.store_id)!==sid||row[field]!==value||asin&&row.asin!==asin||Number(row.is_delete)===1)continue;
+          const name=row.principal_realname;
+          if(typeof name==='string'&&name.trim())names.add(name.trim());
+        }
+        offset+=data.list.length;
+        if(data.total!=null?offset>=Number(data.total):data.list.length<100)break;
+        if(!data.list.length||offset>=10000)throw Error('Listing 负责人分页未完成');
+      }
+      return [...names];
+    }),
     load('warehouses',async()=>{
       const reply=await call('business_dashboard_stock_distribution',dashboard);
       const data=reply.data??reply;

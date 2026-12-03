@@ -24,6 +24,12 @@ function warehouseOrders(rows) {
 
 export function warehouseProjection(master) {
   let facts = master.warehouse?.schemaVersion === SCHEMA_VERSION ? master.warehouse : null;
+  if (facts && master.mode === 'live' && Array.isArray(master.rows)) {
+    const orders = warehouseOrders(master.rows).map(row => ({
+      ...row, warehouseId: row.channel === 'AFN' ? 'FBA-' + row.sid : null
+    }));
+    facts = {...facts, orders};
+  }
   if (!facts && master.mode === 'demo' && master.shops?.length && master.products?.length && master.to) {
     const orders = warehouseOrders(master.rows);
     facts = buildWarehouseFacts({...master, isDemo: true, sourceMode: 'demo', orders,

@@ -15,7 +15,7 @@ import {nativeGateway} from './native-gateway.mjs';
 import {createLogisticsRouter} from '../logistics/router.mjs';
 
 const trackerPage = new URL('../../modules/new-product-tracker/index.html',import.meta.url);
-const systemFiles = new Set(['home.html','home.css','home.js','Main.dc.html','advertising.html','tracker.html','logistics.html','logistics.css','logistics.js','logistics-home.js','connections.html','connections.js','global-navigation.css','global-navigation.js','support.js','vendor/react.js','vendor/react-dom.js','warehouse.html','warehouse.css','warehouse.js','warehouse-model.mjs','warehouse-ai.mjs','finance-ledger.mjs']);
+const systemFiles = new Set(['home.html','home.css','home.js','Main.dc.html','advertising.html','tracker.html','logistics.html','logistics.css','logistics.js','logistics-home.js','connections.html','connections.js','global-navigation.css','global-navigation.js','support.js','vendor/react.js','vendor/react-dom.js','warehouse.html','warehouse-home.js','warehouse.css','warehouse.js','warehouse-model.mjs','warehouse-ai.mjs','finance-ledger.mjs']);
 export function service({directory,providers=connections(),client=providers.source,demo=false,loadModel}) {
   const logistics=createLogisticsRouter({directory,client,providers,demo});
 
@@ -74,8 +74,9 @@ export function service({directory,providers=connections(),client=providers.sour
     publicData.logistics=logistics.store.getStats();
     return {...publicData,...(lastError?{syncError:lastError,...(!published.syncedAt?{error:lastError}:{})}:{}),fees:await fees()};
   }
-  async function bootstrap(){
+  async function bootstrap(page){
     const master=await workspace();
+    if (page === 'home.html') master.warehouseHighlights = warehouseProjection(master).highlights;
     const data=JSON.stringify(master).replaceAll('<','\\u003c');
     return '<script>window.systemData='+data+';window.trackerSourceMode=window.systemData.mode;</script>';
   }
@@ -153,7 +154,7 @@ export function service({directory,providers=connections(),client=providers.sour
         const type=file.endsWith('.css')?'text/css':/\.m?js$/.test(file)?'application/javascript':'text/html';
         let asset=await readFile(new URL('../'+file,import.meta.url));
         if(file==='home.html' || file==='Main.dc.html' || file==='advertising.html' || file==='tracker.html' || file==='logistics.html'){
-          asset=asset.toString().replace('<head>','<head>'+await bootstrap());
+          asset=asset.toString().replace('<head>','<head>'+await bootstrap(file));
         }
         return send(200,asset,type+'; charset=utf-8');
       }

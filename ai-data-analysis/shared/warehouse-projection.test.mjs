@@ -23,3 +23,9 @@ test('空订单保持为空，真实数据缺少仓储来源时不合成库存�
   assert.equal(warehouseProjection({...master,rows:[]}).facts.orders.length,0);
   assert.deepEqual(warehouseProjection({...master,mode:'live'}),{facts:null,highlights:{}});
 });
+test('真实订单按销售额分摊整单退款，仅 AFN 行归属对应 FBA 仓', () => {
+  const {facts: warehouse} = warehouseProjection(master);
+  const rows = master.rows.map((line, i) => ({...line, channel:i ? 'MFN' : 'AFN'}));
+  const {facts} = warehouseProjection({...master, mode:'live', rows, warehouse});
+  assert.deepEqual(facts.orders.map(line => [line.netSales, line.warehouseId]), [[48,'FBA-101'],[32,null]]);
+});

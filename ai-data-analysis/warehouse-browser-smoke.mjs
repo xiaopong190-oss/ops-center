@@ -16,6 +16,16 @@ try {
   assert.ok(bill);
   const product=facts.products.find(p=>p.sid===bill.sid && p.sku===bill.sku);
   const dashboard=base+'/system/warehouse.html';
+  await page.goto(base+'/system/');
+  await page.locator('#shop-filter').selectOption(bill.sid);
+  const card = page.locator('#warehouse-link');
+  const link = new URL(await card.getAttribute('href'), page.url());
+  assert.equal(link.searchParams.get('sid'), bill.sid);
+  assert.equal(link.searchParams.get('month'), period);
+  assert.ok((await page.locator('#warehouse-highlight').innerText()).includes(bill.currency));
+  await card.click();
+  await page.waitForURL(link.href);
+  assert.equal(await page.locator('#filterStore').inputValue(), bill.sid);
   await page.goto(dashboard+'?month='+period);
   await page.locator('#filterStore').selectOption(bill.sid);
   await page.locator('#filterWarehouse').selectOption(bill.warehouseId);

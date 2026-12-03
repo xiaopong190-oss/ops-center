@@ -52,7 +52,7 @@ export async function loadTrackerDays(read,{sid,asin,msku,byAsin,start,end,curre
     ...(currency?{currency_code:currency}:{})});
   const data=reply?.data;
   if(!Array.isArray(data?.list)||Number(data.total)>data.list.length)throw Error('每日产品表现未完整返回');
-  const keys=['volume','order_items','amount','net_amount','nature_order_items','ad_order_quantity','spend','ad_sales_amount',
+  const keys=['volume','order_items','sessions_total','amount','net_amount','nature_order_items','ad_order_quantity','spend','ad_sales_amount',
     'ads_sales_volume_quantity','impressions','clicks','gross_profit','b2b_amount','b2b_volume','b2b_order_items',
     'promotion_amount','promotion_volume','promotion_order_items','promotion_discount','return_amount','return_count','return_goods_count'];
   const seen=new Set();

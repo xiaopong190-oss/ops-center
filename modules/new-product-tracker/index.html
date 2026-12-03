@@ -955,8 +955,9 @@ function dashboard360(l,links){
   if(orbitSection==='overview' && modules.daily?.rows?.length){
     const days=modules.daily.rows,byDate=new Map(days.map(row=>[row.date,row]));
     detail+='<section class="card360"><header><h3>同星期对比</h3>'+buttons('orbit-compare',{hide:'收起',show:'展开'},orbitCompare?'show':'hide')+'</header></section>';
-    if(orbitCompare)detail+=orbitDetail('与上周同一天对照',['日期','销量','上周销量','订单量','上周订单量','销售额','上周销售额'],{rows:[...days].reverse().map(row=>{
-      const prev=byDate.get(addDays(row.date,-7));return [row.date,row.volume,prev?.volume,row.order_items,prev?.order_items,row.amount,prev?.amount];
+    const linkRate=day=>day?.sessions_total>0 && Number.isFinite(day.order_items)?(100*day.order_items/day.sessions_total).toFixed(2)+'%':null;
+    if(orbitCompare)detail+=orbitDetail('与上周同一天对照',['日期','销量','上周销量','订单量','上周订单量','销售额','上周销售额','流量（Sessions）','上周流量','链接转化率','上周链接转化率'],{rows:[...days].reverse().map(row=>{
+      const prev=byDate.get(addDays(row.date,-7));return [row.date,row.volume,prev?.volume,row.order_items,prev?.order_items,row.amount,prev?.amount,row.sessions_total,prev?.sessions_total,linkRate(row),linkRate(prev)];
     })});
   }
   if(['logistics','content','promo'].includes(orbitSection))detail+=sourcePanel(l,orbitSection);

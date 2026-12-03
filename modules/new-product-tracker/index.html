@@ -272,6 +272,12 @@ select.in{padding-right:4px}
 @media (max-width:560px){.brand h1{font-size:22px}.clock{align-items:flex-start}.grow{grid-template-columns:1fr}}
 .latest-perf .latest-visual{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:24px;margin:16px 0;padding:16px 0;border-top:1px solid var(--line);border-bottom:1px solid var(--line)}.latest-perf h3{font-size:14px;font-weight:500;margin:0 0 12px}.latest-profit-row{display:grid;grid-template-columns:84px minmax(40px,1fr) 95px;gap:8px;align-items:center;margin:12px 0;font-size:12px}.latest-profit-row strong{text-align:right;font-family:var(--mono);font-weight:500;overflow-wrap:anywhere}.latest-track{position:relative;height:14px;background:var(--raise);overflow:hidden;border-radius:2px}.latest-track i{position:absolute;display:block;height:100%}.latest-pieces{display:flex;gap:4px;flex-wrap:wrap}.latest-pieces>span{position:relative;width:20px;height:24px;background:var(--raise);overflow:hidden;border-radius:3px}.latest-pieces i{display:block;height:100%;background:var(--accent)}@media(max-width:700px){.latest-perf .latest-visual{grid-template-columns:1fr}}
 .profit-state{display:flex;flex-direction:column;gap:18px;min-width:0}.profit-chips{display:flex;gap:6px;flex-wrap:wrap;font-size:12px;color:var(--fg2)}.profit-chips>span{padding:4px 8px;background:var(--raise);border-radius:999px}.profit-state{--state-color:var(--ok)}.profit-state[data-profit-state=structural]{--state-color:var(--bad)}.profit-state[data-profit-state=overspend]{--state-color:var(--warn)}.profit-badge{display:inline-block;padding:4px 10px;border-radius:999px;font-size:12px;color:var(--state-color);background:color-mix(in srgb,var(--state-color) 9%,var(--panel))}.profit-lead{font-size:17px;font-weight:600;line-height:1.5;margin:10px 0 0}.profit-hero{padding:18px;border-radius:12px;background:color-mix(in srgb,var(--state-color) 8%,var(--panel));display:grid;gap:5px;color:var(--state-color);font-size:13px}.profit-hero-line{display:flex;gap:12px;align-items:baseline;flex-wrap:wrap}.profit-hero-line strong{font-size:36px;line-height:1.2;font-weight:700;overflow-wrap:anywhere;font-variant-numeric:tabular-nums}.profit-hero-line b{font-size:13px}.profit-hero small{font-size:12px;color:var(--fg2)}.profit-chart{margin-top:14px}.profit-track{height:16px;position:relative;background:var(--raise);border-radius:6px}.profit-segment{display:block;position:absolute;height:100%}.profit-state .net{background:var(--accent)}.profit-state .remaining{background:var(--ok)}.profit-state .excess{background:var(--warn)}.profit-state .deficit{background:var(--bad)}.profit-state .advertising{background:repeating-linear-gradient(135deg,color-mix(in srgb,var(--accent) 55%,var(--panel)) 0 3px,color-mix(in srgb,var(--accent) 18%,var(--panel)) 3px 6px)}.profit-target{position:absolute;width:2px;height:28px;top:-6px;transform:translateX(-1px);background:var(--fg)}.profit-target-label{position:absolute;top:-24px;transform:translateX(-50%);font-size:12px;white-space:nowrap}.profit-axis{display:flex;justify-content:space-between;font-size:12px;color:var(--fg2);margin-top:8px}.profit-legend{display:flex;flex-wrap:wrap;gap:10px;font-size:12px;color:var(--fg2)}.profit-legend>span{display:flex;gap:6px;align-items:center}.profit-legend i{width:10px;height:10px;display:inline-block;border-radius:2px}.profit-actions h4{font-size:13px;font-weight:600;margin:0 0 10px}.profit-action{display:flex;justify-content:space-between;align-items:center;gap:12px;padding:12px 14px;border:1px solid var(--line);border-radius:10px;margin-top:10px;font-size:13px}.profit-action span{min-width:0;color:var(--fg2)}.profit-action small{display:block;margin-top:4px;font-size:12px}.profit-action strong{font-size:18px;font-weight:600;text-align:right;font-variant-numeric:tabular-nums;overflow-wrap:anywhere}.profit-details{font-size:12px;line-height:1.8;color:var(--fg2);border-top:1px solid var(--line);padding-top:12px}.profit-details summary{cursor:pointer;font-weight:600;color:var(--fg)}.profit-loss-chart{padding:12px 0;border-block:1px solid var(--line);display:flex;gap:12px;flex-wrap:wrap;color:var(--bad)}@media(max-width:520px){.profit-hero-line strong{font-size:30px}.profit-action{flex-wrap:wrap}.profit-action strong{font-size:17px}.profit-target-label{font-size:11px}}
+
+body.orbit{color-scheme:light;--bg:#f2f5f4;--panel:#fff;--panel2:#f5f8f7;--raise:#e8f3ef;--line:#d5e2dd;--line2:#e6edea;--fg:#142e2b;--fg2:#405c56;--muted:#5b706a;--accent:#087d68;--accent-fg:#075e50;--accent-bg:#e1f4ed;--btn-bg:#e4f2ed;--btn-fg:#065f50;--idle-bg:#edf1ef;margin:0;padding:18px clamp(12px,2.2vw,40px) 48px;font-family:system-ui,'Microsoft YaHei',sans-serif}
+.orbit .wrap{gap:12px}.orbit .top{align-items:center;gap:12px}.orbit .brand h1{font-size:19px}.orbit .brand .eyebrow,.orbit .brand .sub,.orbit .clock{display:none}.orbit .top .controls{align-items:center;gap:8px}.orbit .top .controls[aria-live] span{font-size:12px}.orbit .tabs{border:0;background:transparent;gap:4px}.orbit .tab.on{background:#173f38;color:white}.orbit .btn.primary{background:#08745f;color:white}.orbit .top .fld{flex-direction:row;align-items:center}.orbit .fld select{width:auto}
+.o360{display:grid;gap:14px}.o360 .hero360{background:linear-gradient(112deg,#123e37,#22584b);color:#fff;border-radius:18px;padding:22px clamp(16px,2.4vw,36px);display:flex;align-items:center;gap:20px;flex-wrap:wrap}.hero360 img{width:84px;height:84px;border-radius:14px;object-fit:contain;background:white;padding:7px}.hero360 .identity{flex:1;min-width:min(100%,220px)}.hero360 h2{font:650 clamp(21px,2.3vw,34px)/1.2 var(--sans);letter-spacing:.01em}.hero360 p{margin:6px 0;color:#e0eee8;font-size:13px;max-width:75ch}.hero360 .meta360{color:#bdd8cd;font-size:12px}.hero360 select{max-width:210px;border:1px solid #77a697;border-radius:8px;background:#17463d;color:white;padding:8px}
+.o360 .metrics360{display:grid;grid-template-columns:repeat(auto-fit,minmax(135px,1fr));gap:10px}.metric360,.card360,.o360 .panel{background:#fff;border:1px solid #d8e4de;border-radius:14px}.metric360{padding:15px 17px;color:#516c64}.metric360 b{display:block;color:#193c32;font:650 clamp(21px,2vw,32px)/1.4 system-ui;font-variant-numeric:tabular-nums}.metric360:first-child{border-top:3px solid #16856d;padding-top:13px}.card360,.o360 .panel{padding:clamp(14px,1.8vw,24px)}.o360 h3{font-size:16px;margin:10px 0}.card360 header,.o360 .sectionbar{display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap}.o360 .pills{display:flex;gap:4px;flex-wrap:wrap}.o360 .pills button{border:0;background:#edf3ef;color:#405d52;border-radius:7px;padding:6px 10px}.o360 .pills button[aria-pressed=true]{background:#175a48;color:white}.o360 svg{width:100%;height:auto;max-height:235px;display:block}.o360 table{min-width:420px;width:100%;font-variant-numeric:tabular-nums}.o360 th,.o360 td{padding:9px 12px;border-bottom:1px solid #e4ece8;text-align:left}.o360 th{background:#f2f6f3;color:#435e52}.o360 tbody tr:nth-child(even){background:#f9fbfa}.o360 details{margin-top:12px}.o360 summary{cursor:pointer;color:#18664c}.o360 .facts{grid-template-columns:repeat(auto-fit,minmax(145px,1fr))}.o360 .fact{min-width:0;overflow-wrap:anywhere}.o360 .sectionbar h2{font-size:18px}.o360 .sectionbar{margin-bottom:12px}
+@media(max-width:640px){.orbit .tabs{flex-wrap:nowrap;overflow-x:auto;align-self:stretch}.orbit .tab{flex:none}.o360 .hero360{gap:10px;padding:16px}.hero360 img{width:60px;height:60px}.o360 .metrics360{grid-template-columns:repeat(2,minmax(0,1fr))}.o360 .card360,.o360 .panel{min-width:0}.o360{grid-template-columns:minmax(0,1fr)}}
 </style>
 
 <div class="wrap" id="app"></div>
@@ -613,6 +619,7 @@ function render(force){
     }
     return;
   }
+  document.body.classList.toggle('orbit',state.view==='360');
   app.innerHTML=header()+(state.live||!state.loaded?'':'<div class="banner">没有连上共享存储，当前修改只在这个窗口里，刷新后会丢失。</div>')
     +(state.adding?addForm():'')+(state.view==='overview'?overview(L):stageView(L));
   ensureNames();
@@ -829,10 +836,39 @@ function sourcePanel(l,view){
   }
   return h+'</section>';
 }
+let orbitMetric='units',orbitSection='logistics';
+function chart360(rows,metric,label){
+  const points=rows.map(row=>({x:Number(row.hour),y:row[metric]==null||row[metric]===''?NaN:Number(row[metric])})).filter(p=>Number.isInteger(p.x)&&p.x>=0&&p.x<24&&Number.isFinite(p.y)).sort((a,b)=>a.x-b.x);
+  if(!points.length)return '<p class="hint">领星未返回该指标的小时数据。</p>';
+  const max=Math.max(1,...points.map(p=>p.y)),px=h=>58+h*818/23,py=n=>177-n*142/max;
+  const path=points.map((p,i)=>(i&&p.x===points[i-1].x+1?'L':'M')+px(p.x)+' '+py(p.y)).join(' ');
+  let grid='';
+  for(const t of [0,.5,1])grid+='<path d="M58 '+py(t*max)+'H876" stroke="#dce7e1" stroke-dasharray="3 5"/><text x="48" y="'+(py(t*max)+4)+'" text-anchor="end">'+(max*t).toLocaleString('zh-CN',{maximumFractionDigits:1})+'</text>';
+  for(const h of [0,4,8,12,16,20,23])grid+='<text x="'+px(h)+'" y="205" text-anchor="middle">'+String(h).padStart(2,'0')+':00</text>';
+  return '<svg role="img" aria-label="'+esc(label)+'按小时分布" viewBox="0 0 905 216" font-size="12" fill="#60756a">'+grid+'<path d="'+path+'" fill="none" stroke="#087b61" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"/>'+points.map(p=>'<circle cx="'+px(p.x)+'" cy="'+py(p.y)+'" r="3.8" fill="#fff" stroke="#087b61" stroke-width="2"><title>'+p.x+':00 · '+esc(label)+' '+p.y+'</title></circle>').join('')+'</svg>';
+}
+function dashboard360(l,links){
+  const snap=l.lingxingUpdate?.scope===syncScope(l)?l.lingxingUpdate:null;
+  if(!snap?.metrics?.report)return sourcePanel(l,'360');
+  const m=snap.metrics,r=m.report;
+  const image=/^https:\/\//i.test(r.small_image_url||'')?'<img alt="商品缩略图" onerror="this.hidden=true" src="'+esc(r.small_image_url)+'" referrerpolicy="no-referrer">':'';
+  const fmt=(v,money=false)=>v==null||v===''||!Number.isFinite(Number(v))?'—':Number(v).toLocaleString('zh-CN',{minimumFractionDigits:money?2:0,maximumFractionDigits:2});
+  const bands=[['销量',m.units],['销售额',m.sales,true],['订单',m.orders],['广告花费',m.adSpend,true],['毛利',m.profit,true]];
+  const picker=links.length>1?'<select data-orbit-product aria-label="切换跟踪产品">'+links.map(x=>'<option value="'+esc(x.id)+'" '+(x.id===l.id?'selected':'')+'>'+esc(x.sku+' · '+x.store)+'</option>').join('')+'</select>':'';
+  const hero='<header class="hero360">'+image+'<div class="identity"><div class="meta360">ASIN 360 · '+esc(l.store)+'</div><h2>'+esc(m.asin||l.sku)+'</h2><p>'+esc(r.item_name||l.name||'')+'</p><div class="meta360">'+esc('SKU '+l.sku+'　 /　 MSKU '+m.resolvedSku)+(r.avg_star!=null?'　 /　 ★ '+esc(r.avg_star):'')+'</div></div>'+picker+'</header>';
+  const cards='<div class="metrics360">'+bands.map(([label,value,money])=>'<div class="metric360">'+label+'<b>'+(money&&value!=null?esc(m.currency):'')+fmt(value,money)+'</b></div>').join('')+'</div>';
+  const names={units:'销量',orders:'订单',sales:'销售额'};
+  const buttons=(act,items,active)=>'<div class="pills">'+Object.entries(items).map(([k,title])=>'<button data-act="'+act+'" data-v="'+k+'" aria-pressed="'+(k===active)+'">'+title+'</button>').join('')+'</div>';
+  const hours=snap.hours||[];
+  const chart='<section class="card360"><header><div><h3>小时表现</h3><span class="hint">'+esc(snap.from+' 至 '+snap.to)+'</span></div>'+buttons('orbit-metric',names,orbitMetric)+'</header>'+chart360(hours,orbitMetric,names[orbitMetric])+
+    '<details><summary>小时明细（'+hours.length+'）</summary><div style="overflow-x:auto"><table><thead><tr><th>小时</th><th>销量</th><th>订单</th><th>销售额 '+esc(snap.currency)+'</th></tr></thead><tbody>'+hours.map(x=>'<tr><td>'+esc(x.hour)+':00</td><td>'+fmt(x.units)+'</td><td>'+fmt(x.orders)+'</td><td>'+fmt(x.sales,true)+'</td></tr>').join('')+'</tbody></table></div></details></section>';
+  return '<article class="o360">'+hero+cards+chart+'<section><header class="sectionbar"><h2>业务明细</h2>'+buttons('orbit-section',{logistics:'物流',content:'商品',promo:'推广',reviews:'评论',perf:'经营'},orbitSection)+'</header>'+sourcePanel(l,orbitSection)+'</section><details class="card360"><summary>产品表现报表全部字段</summary><pre style="white-space:pre-wrap;overflow-wrap:anywhere">'+esc(JSON.stringify(r,null,2))+'</pre></details></article>';
+}
 function stageView(L){
   if(!state.loaded)return emptyBox('正在读取共享数据…','稍等片刻。');
   if(!L.length)return state.links.length?emptyBox('没有符合筛选的链接','换一个运营或站点试试。'):emptyBox('还没有新品链接','运营选定店铺并录入 SKU 后，该产品才会加入跟踪。',true);
   const l=current(L);const s=derive(l);const v=state.view;
+  if(v==='360')return dashboard360(l,L);
   const list=L.map(x=>{const xs=derive(x);const c=v==='perf'||v==='360'?perfHealth(x):stageOf(v,xs);
     return `<button class="li${x.id===l.id?' on':''}" data-act="sel" data-id="${esc(x.id)}"><span class="r1"><span class="sku">${esc(x.sku)}</span>${chip(c.tone,c.label)}</span><span class="ac">${esc(acct(x))}</span>${c.sub?`<span class="br">${esc(c.sub)}</span>`:''}</button>`;}).join('');
   const body=v==='360'?'':v==='logistics'?logisticsView(l,s):v==='content'?content(l,s):v==='promo'?promo(l,s):v==='perf'?perfView(l):reviews(l,s);
@@ -1367,6 +1403,8 @@ app.addEventListener('focusout',()=>setTimeout(flushPendingRender,0));
 const hourlyTrends=new Map();
 app.addEventListener('click',async e=>{
   const t=e.target.closest('[data-act]');if(!t)return;const a=t.dataset.act;
+  if(a==='orbit-metric'){orbitMetric=t.dataset.v;render(true);return;}
+  if(a==='orbit-section'){orbitSection=t.dataset.v;render(true);return;}
   if(a==='sync-link'){syncLink();return;}
   if(a==='hourly'){
     const l=state.links.find(item=>item.id===state.sel);
@@ -1417,6 +1455,7 @@ app.addEventListener('change',e=>{
   const t=e.target;
   if(t.dataset.import!==undefined&&LOCAL&&t.files&&t.files[0]){const fr=new FileReader();fr.onload=()=>{try{const o=JSON.parse(fr.result);if(!isObj(o))throw 0;db._load(o);toast('已导入 '+Object.keys(o).length+' 条记录');}catch(e){toast('文件格式不对，需要本工具导出的 JSON');}};fr.readAsText(t.files[0]);t.value='';return;}
   if(t.dataset.sharedShop){const shop=window.systemData?.shops.find(s=>s.sid===t.value);if(shop)save(t.dataset.sharedShop,{sid:shop.sid,store:shop.name,site:shop.site});return;}
+  if(t.hasAttribute('data-orbit-product')){state.sel=t.value;render(true);return;}
   if(t.dataset.filter){state.f[t.dataset.filter]=t.value;state.sel=null;render(true);return;}
   if(t.dataset.front!==undefined){const l=state.links.find(x=>x.id===state.sel);if(!l)return;
     let v=t.value.trim();if(v&&!/^https?:\/\//i.test(v))v='https://'+v;if(v===l.content.frontUrl)return;

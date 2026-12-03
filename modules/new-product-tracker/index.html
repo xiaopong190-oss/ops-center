@@ -1014,9 +1014,9 @@ function hourlyBudgetForm(l,snap){
   const item=items.find(x=>x.key===selectedBudgetCampaign)||items[0];
   const draft=l.campaignBudgetDrafts?.[item.key],saved=draft?.percentages||[];
   const byHour=new Map((snap.hours||[]).map(r=>[Number(r.hour),r.orders]));
-  return '<form data-form="hour-budget" data-id="'+esc(l.id)+'" class="hour-budget"><h4>广告活动分时预算</h4><label>广告活动 <select class="in" name="campaign" data-budget-campaign>'+items.map(x=>'<option value="'+esc(x.key)+'" '+(x.key===item.key?'selected':'')+'>'+esc(x.name)+'</option>').join('')+'</select></label><p>活动基础日预算 '+esc(snap.metrics.currency||'')+esc(item.base)+' · 100% 为基础预算，200% 为两倍</p><p class="hint">小时旁为商品订单量。当前为草稿。请在领星「广告 → 工具 → 分时策略」创建并应用到该活动。<a href="https://www.lingxing.com/help/article/timingTactics-1" target="_blank" rel="noopener noreferrer">领星操作说明</a></p><div class="hours-grid">'+
+  return '<form data-form="hour-budget" data-id="'+esc(l.id)+'" class="hour-budget"><h4>分时预算草稿</h4><p>此处仅记录计划比例。保存草稿不会更改领星或 Amazon 广告预算。</p><label>广告活动 <select class="in" name="campaign" data-budget-campaign>'+items.map(x=>'<option value="'+esc(x.key)+'" '+(x.key===item.key?'selected':'')+'>'+esc(x.name)+'</option>').join('')+'</select></label><p>活动基础日预算 '+esc(snap.metrics.currency||'')+esc(item.base)+' · 100% 为基础预算，200% 为两倍</p><p class="hint">小时旁为商品订单量。要执行此方案，请在领星「广告 → 工具 → 分时策略」创建并应用到该活动。<a href="https://www.lingxing.com/help/article/timingTactics-1" target="_blank" rel="noopener noreferrer">领星操作说明</a></p><div class="hours-grid">'+
     Array.from({length:24},(_,h)=>'<label>'+String(h).padStart(2,'0')+':00 <small>'+esc(byHour.get(h)??'—')+' 单</small><input type="number" min="1" max="200" step="any" placeholder="1–200%" class="in" name="h'+h+'" value="'+esc(saved[h]??'')+'" aria-label="'+h+' 点预算百分比"></label>').join('')+
-    '</div><button class="btn primary">保存百分比草稿</button></form>';
+    '</div><button class="btn primary">保存本地草稿</button></form>';
 }
 function dashboard360(l,links){
   const snap=l.lingxingUpdate?.scope===syncScope(l)?l.lingxingUpdate:null;
@@ -1039,7 +1039,7 @@ function dashboard360(l,links){
   const overview=orbitSection==='overview';
   const periods=overview?{hour:'小时',day:'日',week:'周',month:'月'}:{day:'日',week:'周',month:'月'};
   const period=!overview&&orbitPeriod==='hour'?'day':orbitPeriod;
-  const budgetButton=overview?'<button class="btn" data-act="orbit-budget" aria-expanded="'+(budgetEditorFor===l.id)+'">按小时设预算</button>':'';
+  const budgetButton=overview?'<button class="btn" data-act="orbit-budget" aria-expanded="'+(budgetEditorFor===l.id)+'">分时预算草稿（仅本地）</button>':'';
   const budgetForm=overview&&budgetEditorFor===l.id?hourlyBudgetForm(l,snap):'';
   if(overview&&period==='hour'){
     detail+='<section class="card360"><header><h3>概览趋势 · 小时订单</h3>'+buttons('orbit-period',periods,period)+budgetButton+'</header>'+hourlyOverview(l,snap)+budgetForm+'</section>';
@@ -1826,7 +1826,7 @@ app.addEventListener('submit',e=>{
     const percentages=Array.from({length:24},(_,h)=>fd['h'+h]===''?null:Number(fd['h'+h]));
     if(percentages.some(v=>v!==null&&(!Number.isFinite(v)||v<1||v>200)))return;
     save(l.id,{campaignBudgetDrafts:{...l.campaignBudgetDrafts,[item.key]:{percentages}}});
-    toast('百分比草稿已保存，尚未发布至领星');return;
+    toast('仅保存本地草稿，广告预算未变更');return;
   }
   Object.keys(fd).forEach(k=>{fd[k]=String(fd[k]).trim();});
   if(f.dataset.form==='add'){

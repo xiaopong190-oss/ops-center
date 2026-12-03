@@ -45,7 +45,7 @@ export async function loadTrackerPerformance(read,{sid,sku,asin,start,end,curren
   if(Object.values(metrics).every(v=>v===null))throw Error('领星产品表现未返回可用指标');
   return {...metrics,...(includeReport?{report:row}:{}),resolvedSku,asin:asin||row.asin||null,currency:row.currency_icon||currency||''};
 }
-export async function loadTrackerDays(read,{sid,asin,msku,byAsin,start,end,currency}){
+export async function loadTrackerDays(read,{sid,asin,msku,byAsin,start,end,currency,requireCny=false}){
   const field=byAsin?'asin':'msku',value=byAsin?asin:msku;
   const reply=await read(performancePath,{sid,summary_field:field,search_field:field,search_value:[value],
     start_date:start,end_date:end,date_view_type:'day',date_view_order_type:1,offset:0,length:100,
@@ -60,7 +60,28 @@ export async function loadTrackerDays(read,{sid,asin,msku,byAsin,start,end,curre
     const ids=byAsin?row.asins:row.price_list;
     if(!Array.isArray(ids)||!ids.length||ids.some(x=>String(x.sid)!==sid||(byAsin?x.asin:x.seller_sku)!==value)
       ||!/^\d{4}-\d{2}-\d{2}$/.test(row.rdate)||row.rdate<start||row.rdate>end||seen.has(row.rdate))throw Error('每日报表日期或商品范围不匹配');
+    if(requireCny && !['CNY','RMB','¥','￥','CN¥'].includes(row.currency_code||row.currency_icon))throw Error('每日产品表现未确认人民币币种');
     seen.add(row.rdate);
     return {date:row.rdate,...Object.fromEntries(keys.map(k=>[k,row[k]==null||String(row[k]).trim()===''||!Number.isFinite(Number(row[k]))?null:Number(row[k])]))};
   }).sort((a,b)=>a.date.localeCompare(b.date));
+}
+
+export async function loadTrackerWeeks(read,scope){
+  const days=await loadTrackerDays(read,{...scope,currency:'CNY',requireCny:true});
+  const byDate=new Map(days.map(row=>[row.date,row]));
+  const fields={sessions:'sessions_total',units:'volume',sales:'amount',adSpend:'spend',
+    adSales:'ad_sales_amount',adOrders:'ad_order_quantity',returns:'return_goods_count'};
+  const weeks=[];
+  for(let time=Date.parse(scope.start);time<=Date.parse(scope.end);time+=86400000){
+    const day=new Date(time),date=day.toISOString().slice(0,10);
+    if(!weeks.length||day.getUTCDay()===1)weeks.push({from:date,...Object.fromEntries(Object.keys(fields).map(k=>[k,0]))});
+    const week=weeks[weeks.length-1],row=byDate.get(date);
+    week.to=date;
+    for(const [key,field] of Object.entries(fields)){
+      const value=row?.[field];
+      if(value==null)week[key]=null;
+      else if(week[key]!=null)week[key]=Math.round((week[key]+(key==='adSpend'?Math.abs(value):value))*100)/100;
+    }
+  }
+  return weeks;
 }

@@ -355,7 +355,7 @@ const PHASES=[
 ];
 const VIEWS=[['overview','总览'],['logistics','物流 · 到港'],['content','基础交付'],['promo','推广方案'],['reviews','评论维护'],['perf','经营数据']];
 const PF=['sessions','units','sales','adSpend','adSales','adOrders','returns'];
-const PF_NAME={sessions:'访客',units:'订单（件）',sales:'销售额',adSpend:'广告花费',adSales:'广告销售额',adOrders:'广告订单',returns:'退货（件）'};
+const PF_NAME={sessions:'访客',units:'销量（件）',sales:'销售额',adSpend:'广告花费',adSales:'广告销售额',adOrders:'广告订单',returns:'退货（件）'};
 const METRICS=[['net','净利润'],['tacos','TACoS vs 保本'],['cvr','CVR'],['ret','退货率'],['cpa','CPA']];
 const ECON=[['price','售价（无销售数据时用）'],['cogs','采购成本 / 件'],['head','头程 / 件'],['fba','FBA 配送费 / 件'],['commission','佣金 %'],['other','其它成本 / 件'],['unsellable','退货不可再售 %'],['targetMargin','目标净利率 %'],['trialAdSpend','试算广告花费（总额）'],['trialUnits','试算销售件数'],['trialAdOrders','试算广告订单数'],['trialReturnRate','试算退货率 %']];
 if(window.trackerSourceMode)VIEWS.splice(1,0,['360','ASIN 360']);
@@ -441,7 +441,7 @@ function syncedReport(l){
   return r?.metrics && r.scope===syncScope(l) && (r.range||'4w')===state.range?r:null;
 }
 function perfOf(id){const fresh=syncedReport(state.links.find(l=>l.id===id));
-  if(fresh)return fresh.trialMetrics?[{...fresh.trialMetrics,from:fresh.from,to:fresh.to,id:'lingxing-'+id,linkId:id}]:[];
+  if(window.trackerSourceMode)return (fresh?.modules?.weekly?.rows||[]).map(r=>({...r,id:'lingxing-week-'+id+'-'+r.from,linkId:id}));
   const p=productFor(state.links.find(l=>l.id===id));if(p && window.systemData.performance)return window.systemData.performance.filter(r=>r.linkId===p.id).sort((a,b)=>a.from.localeCompare(b.from));return state.perf.filter(r=>r.linkId===id).sort((a,b)=>String(a.from||'').localeCompare(String(b.from||'')));}
 function rangeRecs(recs,range){if(range==='all')return recs;const cut=addDays(window.systemData?.to||TODAY,range==='12w'?-84:-28);return recs.filter(r=>(r.to||r.from||'')>=cut);}
 function unitEcon(l,price,rr){
@@ -1013,7 +1013,7 @@ function refreshStage360(){
   const scope=syncScope(l),performance=state.view==='perf';
   const snap=performance?syncedReport(l):l.lingxingUpdate;
   const key=JSON.stringify([scope,performance?state.range:'360']);
-  const updated=snap?.scope===scope?Date.parse(snap.syncedAt)||0:0;
+  const updated=snap?.scope===scope&&(!performance||snap.modules?.weekly)?Date.parse(snap.syncedAt)||0:0;
   if(performance && !snap && !syncErrors.has(l.id))stageSyncAttempts.delete(key);
   if(Date.now()-Math.max(updated,stageSyncAttempts.get(key)||0)<300000)return;
   stageSyncAttempts.set(key,Date.now());syncLink(undefined,true);
@@ -1431,7 +1431,7 @@ function perfLatestPriceSuggestion(e,unit,analysis){
 function perfLatestView(link,records=null,previewWarning=''){
   const selected=perfSelectLatestPeriod(records||perfOf(link.id));
   const open='<section class="panel latest-perf" id="latest-perf-analysis" data-perf-latest aria-label="最新一期分析"><div class="ph"><h2>最新一期分析</h2><span class="hint">只分析当前链接最新一期 · 不随上方汇总范围改变</span></div>';
-  const messages={empty:'尚无周期记录，录入后显示最新一期分析。',invalid:'周期日期无效，无法确认最新一期。请核对起止日期。',ambiguous:'有多条记录的最新起止日期完全相同，无法唯一确认最新一期。请先核对重复周期。'};
+  const messages={empty:'尚无周期记录，有数据后显示最新一期分析。',invalid:'周期日期无效，无法确认最新一期。请核对起止日期。',ambiguous:'有多条记录的最新起止日期完全相同，无法唯一确认最新一期。请先核对重复周期。'};
   if(selected.status!=='ready')return open+'<p class="note" role="status">'+messages[selected.status]+'</p></section>';
   const r=selected.row,c=perfCalc(link,[r]);
   const intro='<p class="note" data-latest-period>分析周期 <b>'+esc(r.from)+' — '+esc(r.to)+'</b></p>'+(selected.invalid?'<p class="note" role="status">'+selected.invalid+' 条无效日期记录未参与选择；此处为最新有效一期，请核对异常日期。</p>':'')+(previewWarning?'<p class="note" role="alert">成本输入存在异常；此处暂用已明确提示的有效值预览，异常值未保存。</p>':'');
@@ -1462,7 +1462,7 @@ function perfPreviewPeriodInput(input){
 }
 
 function perfView(l,editorsOnly=false,previewOnly=false){
-  const all=perfOf(l.id);const recs=rangeRecs(all,state.range);const c=perfCalc(l,recs);const S=c.S;const ue=c.ue;const e=l.econ;
+  const all=perfOf(l.id);const recs=window.trackerSourceMode?all:rangeRecs(all,state.range);const c=perfCalc(l,recs);const S=c.S;const ue=c.ue;const e=l.econ;
   const seg=(items,cur,act,label)=>`<div class="seg" role="group" aria-label="${label}">${items.map(([k,t])=>`<button data-act="${act}" data-v="${k}" class="${cur===k?'on':''}" aria-pressed="${cur===k}">${t}</button>`).join('')}</div>`;
   const kpi=(k,v,nt,cls,vcls)=>`<div class="kpi"><span class="k">${k}</span><span class="v ${vcls||''}">${v}</span><span class="n ${cls||''}">${nt}</span></div>`;
   const tacosCls=num(c.tacos)&&num(c.beTacos)?(c.tacos>c.beTacos?'bad':c.tacos>c.beTacos*0.8?'warn':'ok'):'';
@@ -1501,7 +1501,7 @@ function perfView(l,editorsOnly=false,previewOnly=false){
     ${kpi('CPA',money2(c.cpa),'广告单 '+S.adOrders+' · 占比 '+pct(c.adShare,0))}
     ${kpi('TACoS',pct(c.tacos),'保本 '+pct(c.beTacos),tacosCls)}
     ${kpi('ACoS',pct(c.acos),'广告销售额 '+moneyS(S.adSales))}
-   </div>`:`<p class="hint">${all.length?'这个时间范围内没有记录，换「全部」看看。':'还没有经营数据。在下方「周期数据」里按周录入访客、订单、销售额、广告和退货，再把单件成本填好，就能算出 CPA、保本 TACoS 和净利润。'}</p>`}</div>`;
+   </div>`:`<p class="hint">${all.length?'这个时间范围内没有记录，换「全部」看看。':'还没有经营数据。取得周期数据并填好单件成本后，就能算出 CPA、保本 TACoS 和净利润。'}</p>`}</div>`;
 
   if(master?.trackerScoped){
     const key=trackerQuery(l)+'&range='+state.range;
@@ -1556,7 +1556,7 @@ function perfView(l,editorsOnly=false,previewOnly=false){
   else if(m==='ret'){series=[{kind:'line',vals:cs.map(x=>x.retRate)}];legend='<span><i></i>退货率 = 退货 ÷ 订单</span>';}
   else{series=[{kind:'line',vals:cs.map(x=>x.cpa)},{kind:'line',ref:true,vals:cs.map(x=>x.beCpa)}];axis=v=>currencyLabel()+axMoney(v);legend='<span><i></i>CPA</span><span><i class="ref"></i>保本 CPA（含自然单）</span>';}
   h+=`<div class="panel"><div class="ph"><h2>趋势</h2>${seg(METRICS,m,'metric','指标')}</div>
-    ${R.length?`<div class="lg">${legend}</div>`+chartSVG({labels:R.map(r=>short(r.from)),series,axis,aria:(METRICS.find(x=>x[0]===m)||['',''])[1]+' 趋势',tips:R.map(r=>tipFor(l,r))}):'<p class="hint">录入周期数据后显示趋势。</p>'}</div>`;
+    ${R.length?`<div class="lg">${legend}</div>`+chartSVG({labels:R.map(r=>short(r.from)),series,axis,aria:(METRICS.find(x=>x[0]===m)||['',''])[1]+' 趋势',tips:R.map(r=>tipFor(l,r))}):'<p class="hint">有周期数据后显示趋势。</p>'}</div>`;
 
   }
   if(previewOnly)return h;
@@ -1566,16 +1566,16 @@ function perfView(l,editorsOnly=false,previewOnly=false){
   const fallbackDate=monday(addDays(TODAY,-7)),lastDate=last&&(last.to||last.from);
   const suggested=validPeriodDate(lastDate)?addDays(lastDate,1):fallbackDate;
   const nf=validPeriodDate(suggested)&&validPeriodDate(addDays(suggested,6))?suggested:fallbackDate,nt=addDays(nf,6);
-  const rowsDesc=all.slice().reverse();
-  h+=`<div class="panel"><div class="ph"><h2>周期数据</h2><span class="hint">${productFor(l)?'按订单日期汇总 · '+esc(productFor(l).currency):'建议每周一录上一周（周一到周日）。周期数据和单件试算均按人民币，经营卡片按领星报表币种。'}</span></div>
+  const rowsDesc=all.slice().reverse(),auto=!!window.trackerSourceMode;
+  h+=`<div class="panel"><div class="ph"><h2>周期数据</h2><span class="hint">${auto?'领星自动更新 · 周一至周日 · 金额为人民币 · 首尾周按所选日期统计':productFor(l)?'按订单日期汇总 · '+esc(productFor(l).currency):'建议每周一录上一周（周一到周日）。周期数据和单件试算均按人民币，经营卡片按领星报表币种。'}</span></div>
    <div class="scrollx"><table class="tbl ptbl"><thead><tr><th>起始</th><th>结束</th>${PF.map(k=>`<th>${PF_NAME[k]}</th>`).join('')}<th class="c">CVR</th><th class="c">退货率</th><th class="c">CPA</th><th class="c">TACoS</th><th class="c">保本 TACoS</th><th class="c">净利润</th><th><span hidden>删除</span></th></tr></thead><tbody>
    ${rowsDesc.length?rowsDesc.map(r=>{const x=perfCalc(l,[r]);return `<tr><td class="d">${esc(r.from)}</td>
-     <td><input class="in" type="date" id="pf-${esc(r.id)}-to" ${productFor(l)?'readonly':''} data-pf="${esc(r.id)}" data-field="to" value="${esc(r.to||'')}" aria-label="结束日期"></td>
-     ${PF.map(k=>`<td><input class="in" type="number" step="any" inputmode="decimal" id="pf-${esc(r.id)}-${k}" ${productFor(l)?'readonly':''} data-pf="${esc(r.id)}" data-field="${k}" value="${num(r[k])?r[k]:''}" aria-label="${PF_NAME[k]}"></td>`).join('')}
+     ${auto?`<td class="d">${esc(r.to)}</td>${PF.map(k=>`<td>${num(r[k])?r[k]:'—'}</td>`).join('')}`:`<td><input class="in" type="date" id="pf-${esc(r.id)}-to" ${productFor(l)?'readonly':''} data-pf="${esc(r.id)}" data-field="to" value="${esc(r.to||'')}" aria-label="结束日期"></td>
+     ${PF.map(k=>`<td><input class="in" type="number" step="any" inputmode="decimal" id="pf-${esc(r.id)}-${k}" ${productFor(l)?'readonly':''} data-pf="${esc(r.id)}" data-field="${k}" value="${num(r[k])?r[k]:''}" aria-label="${PF_NAME[k]}"></td>`).join('')}`}
      <td class="c">${pct(x.cvr,2)}</td><td class="c">${pct(x.retRate)}</td><td class="c">${money2(x.cpa)}</td><td class="c ${num(x.tacos)&&num(x.beTacos)&&x.tacos>x.beTacos?'neg':''}">${pct(x.tacos)}</td><td class="c">${pct(x.beTacos)}</td><td class="c ${num(x.net)?(x.net<0?'neg':'pos'):''}">${moneyS(x.net)}</td>
-     <td><button ${productFor(l)?'hidden disabled':''} class="x" data-act="perf-del" data-id="${esc(r.id)}" aria-label="删除 ${esc(r.from)} 这条记录">×</button></td></tr>`;}).join(''):'<tr><td colspan="17" class="hint">还没有记录</td></tr>'}
+     <td><button ${auto||productFor(l)?'hidden disabled':''} class="x" data-act="perf-del" data-id="${esc(r.id)}" aria-label="删除 ${esc(r.from)} 这条记录">×</button></td></tr>`;}).join(''):`<tr><td colspan="17" class="hint">${auto?esc(syncedReport(l)?.modules?.weekly?.error||'等待领星周报更新'):'还没有记录'}</td></tr>`}
    </tbody></table></div>
-   <form ${productFor(l)?'style="display:none"':''} class="rowform perfform" data-form="perf">
+   <form ${auto||productFor(l)?'style="display:none"':''} class="rowform perfform" data-form="perf">
      <input class="in w-date" type="date" name="from" value="${nf}" required aria-label="起始日期">
      <input class="in w-date" type="date" name="to" value="${nt}" required aria-label="结束日期">
      ${PF.map(k=>`<input class="in" type="number" step="any" inputmode="decimal" name="${k}" placeholder="${PF_NAME[k]}" aria-label="${PF_NAME[k]}">`).join('')}
@@ -1598,7 +1598,7 @@ function perfReadInputs(link){
   }
   const preview={...link,econ:perfPreviewEcon(econ,link.econ)};
   if(!error){
-    const records=rangeRecs(perfOf(link.id),state.range),c=perfCalc(preview,records),trial=perfTrialContext(preview,c,records),unit=unitEcon(preview,trial.price,trial.rate);
+    const records=window.trackerSourceMode?perfOf(link.id):rangeRecs(perfOf(link.id),state.range),c=perfCalc(preview,records),trial=perfTrialContext(preview,c,records),unit=unitEcon(preview,trial.price,trial.rate);
     if(num(econ.trialAdOrders)&&num(econ.trialUnits)&&econ.trialAdOrders>econ.trialUnits)error='试算广告订单数不能超过销售件数';
     const values=[c.preAd,c.net,c.margin,...Object.values(unit||{}).filter(v=>typeof v==='number')];
     if(values.some(v=>v!=null&&(!num(v)||Math.abs(v)>Number.MAX_SAFE_INTEGER)))error='计算超出可靠范围，请核对金额、数量和小数点';

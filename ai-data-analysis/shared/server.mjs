@@ -1,5 +1,5 @@
 import {loadTrackerModules,loadTrackerShipments} from './tracker-modules.mjs';
-import {hourlyPath,loadTrackerPerformance,loadTrackerDays} from './tracker-reports.mjs';
+import {hourlyPath,loadTrackerPerformance,loadTrackerDays,loadTrackerWeeks} from './tracker-reports.mjs';
 import http from 'node:http';
 import {warehouseProjection} from './warehouse-projection.mjs';
 import {financeProjection} from './finance-projection.mjs';
@@ -170,9 +170,10 @@ export function service({directory,providers=connections(),client=providers.sour
           const currency=published.shops.find(shop=>String(shop.sid)===sid)?.currency;
           metrics=await loadTrackerPerformance(read,{sid,sku,asin,start,end,currency,includeReport:true});
           const scope={sid,asin:metrics.asin,msku:metrics.resolvedSku,byAsin:!!asin,start,end,currency};
-          const [details,daily]=await Promise.all([loadTrackerModules(client.trackerTool,scope),
+          const [details,weekly,daily]=await Promise.all([loadTrackerModules(client.trackerTool,scope),
+            loadTrackerWeeks(read,scope).then(rows=>({rows})).catch(e=>({error:e.message})),
             loadTrackerDays(read,scope).then(rows=>({rows})).catch(e=>({error:e.message}))]);
-          modules={...details,daily};
+          modules={...details,daily,weekly};
           if(!asin)args.summary_field_value=metrics.resolvedSku;
           if(currency==='CNY')trialMetrics=metrics;
           else try{

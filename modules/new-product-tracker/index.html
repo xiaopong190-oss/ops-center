@@ -304,6 +304,12 @@ body.orbit{margin:0;padding:18px clamp(12px,2.2vw,40px) 48px}
 .card360,.o360 .panel{padding:clamp(14px,1.8vw,24px)}
 .o360 h3{font-size:16px;margin:10px 0}
 .card360 header,.o360 .sectionbar{display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap}
+.hour-budget{margin-top:16px;border-top:1px solid var(--line);padding-top:12px}
+.hour-budget h4{margin:0}
+.hours-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(115px,1fr));gap:10px;margin:12px 0}
+.hours-grid label{display:grid;grid-template-columns:1fr auto;gap:4px}
+.hours-grid small{color:var(--fg2)}
+.hours-grid input{grid-column:span 2;width:100%}
 .o360 .pills{display:flex;gap:4px;flex-wrap:wrap}
 .o360 .pills button{border:0;background:var(--panel2);color:var(--fg2);border-radius:7px;padding:6px 10px}
 .o360 .pills button[aria-pressed=true]{background:var(--raise);color:var(--fg)}
@@ -988,6 +994,27 @@ function chart360(rows,metric,label){
   for(const h of [0,4,8,12,16,20,23])grid+='<text x="'+px(h)+'" y="205" text-anchor="middle">'+String(h).padStart(2,'0')+':00</text>';
   return '<svg role="img" aria-label="'+esc(label)+'按小时分布" viewBox="0 0 905 216" font-size="12" fill="var(--muted)">'+grid+'<path d="'+path+'" fill="none" stroke="var(--accent)" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"/>'+points.map(p=>'<circle cx="'+px(p.x)+'" cy="'+py(p.y)+'" r="3.8" fill="var(--panel)" stroke="var(--accent)" stroke-width="2"><title>'+p.x+':00 · '+esc(label)+' '+p.y+'</title></circle>').join('')+'</svg>';
 }
+let budgetEditorFor='';
+function hourlyOverview(l,snap){
+  const rows=snap.hours||[],counts=new Map();
+  for(const row of rows){
+    if(row.hour==null||String(row.hour).trim()==='')continue;
+    const hour=Number(row.hour),orders=Number(row.orders);
+    if(Number.isInteger(hour)&&hour>=0&&hour<24&&row.orders!=null&&String(row.orders).trim()!==''&&Number.isInteger(orders)&&orders>=0)counts.set(hour,orders);
+  }
+  const peak=Math.max(0,...counts.values()),clock=h=>String(h).padStart(2,'0')+':00';
+  const top=[...counts].filter(([,v])=>v===peak).sort((a,b)=>a[0]-b[0]).map(([h])=>clock(h));
+  const note=peak?'出单最多：'+top.join('、')+'（每个时段 '+peak+' 单）':counts.size?'已返回时段均为 0 单':'领星尚未返回小时订单';
+  return '<p>'+esc(note)+'</p><span class="hint">'+esc(snap.from+' 至 '+snap.to)+' · 按领星报表小时累计</span>'+chart360([...counts].map(([hour,orders])=>({hour,orders})),'orders','订单量');
+}
+function hourlyBudgetForm(l,snap){
+  const scope=syncScope(l),currency=snap.metrics.currency||snap.currency||'';
+  const saved=l.hourlyBudget?.scope===scope&&l.hourlyBudget.currency===currency?l.hourlyBudget.amounts:[];
+  const byHour=new Map((snap.hours||[]).map(r=>[Number(r.hour),r.orders]));
+  return '<form data-form="hour-budget" data-id="'+esc(l.id)+'" class="hour-budget"><h4>每日分时预算计划（'+esc(currency)+'）</h4><p class="hint">按领星报表小时填写，空白表示未设置。计划保存在当前商品，广告平台投放预算需另行设置。</p><div class="hours-grid">'+
+    Array.from({length:24},(_,h)=>'<label>'+String(h).padStart(2,'0')+':00 <small>'+esc(byHour.get(h)??'—')+' 单</small><input type="number" min="0" step="0.01" class="in" name="h'+h+'" value="'+esc(saved?.[h]??'')+'" aria-label="'+h+' 点预算"></label>').join('')+
+    '</div><button class="btn primary">保存分时预算</button></form>';
+}
 function dashboard360(l,links){
   const snap=l.lingxingUpdate?.scope===syncScope(l)?l.lingxingUpdate:null;
   if(!snap?.metrics?.report)return sourcePanel(l,'360');
@@ -1006,10 +1033,17 @@ function dashboard360(l,links){
   const dateForm='<form class="controls" data-orbit-dates><label>开始日期 <input class="in" type="date" name="from" value="'+esc(snap.from)+'" required></label><label>结束日期 <input class="in" type="date" name="to" value="'+esc(snap.to)+'" required></label><button class="btn" '+(syncPending.has(l.id)?'disabled':'')+'>应用并同步</button></form>';
   const modules=snap.modules||{},fields=orbitFields[orbitSection];
   let detail='';
-  if(fields){
-    const daily=modules.daily,rows=orbitBuckets(daily?.rows||[],orbitPeriod);
+  const overview=orbitSection==='overview';
+  const periods=overview?{hour:'小时',day:'日',week:'周',month:'月'}:{day:'日',week:'周',month:'月'};
+  const period=!overview&&orbitPeriod==='hour'?'day':orbitPeriod;
+  const budgetButton=overview?'<button class="btn" data-act="orbit-budget" aria-expanded="'+(budgetEditorFor===l.id)+'">按小时设预算</button>':'';
+  const budgetForm=overview&&budgetEditorFor===l.id?hourlyBudgetForm(l,snap):'';
+  if(overview&&period==='hour'){
+    detail+='<section class="card360"><header><h3>概览趋势 · 小时订单</h3>'+buttons('orbit-period',periods,period)+budgetButton+'</header>'+hourlyOverview(l,snap)+budgetForm+'</section>';
+  }else if(fields){
+    const daily=modules.daily,rows=orbitBuckets(daily?.rows||[],period);
     const field=Object.hasOwn(fields,orbitField)?orbitField:Object.keys(fields)[0];
-    detail+='<section class="card360"><header><h3>'+orbitTabs[orbitSection]+'趋势</h3>'+buttons('orbit-period',{day:'日',week:'周',month:'月'},orbitPeriod)+'</header>'+buttons('orbit-field',fields,field)+(rows.length?trend360(rows,field,fields[field]):'')+'</section>'+orbitDetail('期间明细 · '+(m.currency||''),['期间',...Object.values(fields)],daily?.rows?{rows:[...rows].reverse().map(x=>[x.date,...Object.keys(fields).map(k=>x[k])])}:daily);
+    detail+='<section class="card360"><header><h3>'+orbitTabs[orbitSection]+'趋势</h3>'+buttons('orbit-period',periods,period)+budgetButton+'</header>'+buttons('orbit-field',fields,field)+(rows.length?trend360(rows,field,fields[field]):'')+budgetForm+'</section>'+orbitDetail('期间明细 · '+(m.currency||''),['期间',...Object.values(fields)],daily?.rows?{rows:[...rows].reverse().map(x=>[x.date,...Object.keys(fields).map(k=>x[k])])}:daily);
   }
   if(orbitSection==='orders')detail+=chart;
   if(orbitSection==='overview' && modules.daily?.rows?.length){
@@ -1674,6 +1708,7 @@ app.addEventListener('submit',e=>{
 });
 app.addEventListener('click',async e=>{
   const t=e.target.closest('[data-act]');if(!t)return;const a=t.dataset.act;
+  if(a==='orbit-budget'){budgetEditorFor=budgetEditorFor===state.sel?'':state.sel;orbitPeriod='hour';render(true);return;}
   if(a==='orbit-metric'){orbitMetric=t.dataset.v;render(true);return;}
   if(a==='orbit-period'){orbitPeriod=t.dataset.v;render(true);return;}
   if(a==='orbit-field'){orbitField=t.dataset.v;render(true);return;}
@@ -1779,6 +1814,15 @@ app.addEventListener('change',e=>{
 
 app.addEventListener('submit',e=>{
   e.preventDefault();const f=e.target;const fd=Object.fromEntries(new FormData(f).entries());
+  if(f.dataset.form==='hour-budget'){
+    const l=state.links.find(x=>x.id===state.sel&&x.id===f.dataset.id);
+    if(!l||l.lingxingUpdate?.scope!==syncScope(l)||!f.reportValidity())return;
+    const amounts=Array.from({length:24},(_,h)=>fd['h'+h]===''?null:Number(fd['h'+h]));
+    if(amounts.some(v=>v!==null&&(!Number.isFinite(v)||v<0)))return;
+    budgetEditorFor='';
+    save(l.id,{hourlyBudget:{scope:syncScope(l),currency:l.lingxingUpdate.metrics.currency||l.lingxingUpdate.currency||'',amounts}});
+    toast('已保存当前商品的分时预算计划');return;
+  }
   Object.keys(fd).forEach(k=>{fd[k]=String(fd[k]).trim();});
   if(f.dataset.form==='add'){
     if(window.trackerSourceMode){

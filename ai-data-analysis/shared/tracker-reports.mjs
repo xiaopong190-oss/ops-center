@@ -1,6 +1,15 @@
 export const hourlyPath='/basicOpen/salesAnalysis/productPerformance/performanceTrendByHour';
 export const performancePath='/bd/productPerformance/openApi/asinList';
 
+export async function readTrackerReport(read,path,params,pause=ms=>new Promise(resolve=>setTimeout(resolve,ms))){
+  try{return await read(path,params);}
+  catch(error){
+    if(!/网络请求失败|fetch failed|ECONNRESET|ETIMEDOUT|socket hang up/i.test(error.message))throw error;
+    await pause(750);
+    return read(path,params);
+  }
+}
+
 export function reportRequest(path,args){
   if(path===hourlyPath)return {tool:'analytics_trend_hour_info',args:{...args,[args.summary_field]:args.summary_field_value}};
   const {sid,...rest}=args;

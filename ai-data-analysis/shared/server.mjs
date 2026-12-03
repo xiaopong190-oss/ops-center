@@ -1,5 +1,5 @@
 import {loadTrackerModules,loadTrackerShipments} from './tracker-modules.mjs';
-import {hourlyPath,loadTrackerPerformance,loadTrackerDays,loadTrackerWeeks} from './tracker-reports.mjs';
+import {hourlyPath,loadTrackerPerformance,loadTrackerDays,loadTrackerWeeks,readTrackerReport} from './tracker-reports.mjs';
 import http from 'node:http';
 import {warehouseProjection} from './warehouse-projection.mjs';
 import {financeProjection} from './finance-projection.mjs';
@@ -165,7 +165,8 @@ export function service({directory,providers=connections(),client=providers.sour
         if(fresh && !from && range==='all' && Date.parse(end)-Date.parse(published.from)>91*86400000)return send(400,{error:'领星产品表现单次最多查询 92 天，请选择近 4 周或近 12 周'});
         const start=from||(fresh?(range==='all'?published.from:cutoff):range==='all'||cutoff<published.from?published.from:cutoff);
         const args={sids:sid,date_start:start,date_end:end,summary_field:asin?'asin':'msku',summary_field_value:asin||sku};
-        const read=(path,params)=>client.trackerRead?client.trackerRead(path,params):client.read(path,params);
+        const reader=client.trackerRead||client.read;
+        const read=(path,params)=>readTrackerReport(reader.bind(client),path,params);
         let modules=null,metrics=null,trialMetrics=null,warning='';
         if(fresh){
           const currency=published.shops.find(shop=>String(shop.sid)===sid)?.currency;

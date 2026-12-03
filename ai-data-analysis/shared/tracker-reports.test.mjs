@@ -41,3 +41,16 @@ test('人民币周期按自然周拆分，保留首尾范围、缺日和真实�
   list[0].currency_icon='£';
   await assert.rejects(loadTrackerWeeks(read,scope),/人民币/);
 });
+test('只读报表瞬时断网重试一次，权限错误直接返回，连续失败不伪造成功',async()=>{
+  const {readTrackerReport}=await import('./tracker-reports.mjs');
+  const request={sid:'1'},path='/test';let calls=0,waits=0;
+  const pause=async()=>{waits++;};
+  const recovered=await readTrackerReport(async(p,args)=>{
+    assert.equal(p,path);assert.equal(args,request);if(++calls===1)throw Error('领星授权网络请求失败');return 7;
+  },path,request,pause);
+  assert.equal(recovered,7);assert.equal(calls,2);assert.equal(waits,1);
+  await assert.rejects(readTrackerReport(async()=>{throw Error('权限不足');},path,request,pause),/权限不足/);
+  assert.equal(waits,1);
+  await assert.rejects(readTrackerReport(async()=>{throw Error('ECONNRESET');},path,request,pause),/ECONNRESET/);
+  assert.equal(waits,2);
+});

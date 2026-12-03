@@ -188,7 +188,7 @@ test('新品入口按指定商品取数，小时趋势只请求所选单店铺�
     return {data:{list:[{r_date:'09',volume:2,order_items:1,amount:'12.00'}],currency_icon:'$'}};
   }};
   const products=['A','B'].map(sku=>({sid:'1',sku,id:sku,asin:'B00000000'+sku}));
-  const server=service({directory:dir,client,loadModel:async()=>({shops:[{sid:'1'}],products,rows:products,
+  const server=service({directory:dir,client,providers:{source:client},loadModel:async()=>({shops:[{sid:'1'}],products,rows:products,
     performance:products.map(p=>({linkId:p.id})),from:'2026-10-01',to:'2026-10-31'})});
   server.listen(0,'127.0.0.1');await once(server,'listening');
   t.after(async()=>{await new Promise(r=>server.close(r));await rm(dir,{recursive:true,force:true});});
@@ -218,7 +218,7 @@ test('指定商品最新报表：日期边界、币种、营业日和小时，�
       currency_icon:args.currency_code==='CNY'?'￥':'£',rdate:end};
     return {data:{total:1,list:[row]}};
   }};
-  const server=service({directory:dir,client,loadModel:async()=>({shops:[{sid,currency:'GBP'}],products:[],rows:[],from:start,to:end})});
+  const server=service({directory:dir,client,providers:{source:client},loadModel:async()=>({shops:[{sid,currency:'GBP'}],products:[],rows:[],from:start,to:end})});
   server.listen(0,'127.0.0.1');await once(server,'listening');
   t.after(async()=>{await new Promise(r=>server.close(r));await rm(dir,{recursive:true,force:true});});
   const get=(from,to)=>fetch('http://127.0.0.1:'+server.address().port+'/api/tracker/hourly?'+new URLSearchParams({sid,sku:'S',asin,range:'4w',latest:'1',from,to}));

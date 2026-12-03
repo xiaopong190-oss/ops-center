@@ -475,6 +475,10 @@ function perfHealth(l){
   const currency=productFor(l)?.currency;
   const formatProfit=v=>currency?currency+' '+v.toFixed(2):moneyS(v);
   const recs=rangeRecs(perfOf(l.id),'4w');
+  if(!recs.length && window.trackerSourceMode){
+    const snapshot=l.lingxingUpdate;
+    return snapshot?.scope===syncScope(l)&&snapshot.metrics?{tone:'doing',label:'已同步',sub:snapshot.from+' 至 '+snapshot.to,c:null}:{tone:'wait',label:'待同步',sub:'等待领星经营报表',c:null};
+  }
   if(!recs.length)return{tone:'wait',label:'未录入',sub:'近 4 周没有数据',c:null};
   const c=perfCalc(l,recs);
   if(!c.ue||c.ue.missing.length)return{tone:'wait',label:'缺成本数据',sub:c.ue?'待填 '+c.ue.missing.join('、'):'待填售价或销售额',c};
@@ -1003,11 +1007,14 @@ function dashboard360(l,links){
 }
 const stageSyncAttempts=new Map();
 function refreshStage360(){
-  if(!window.trackerSourceMode||document.hidden||!state.loaded||!['content','promo'].includes(state.view))return;
+  if(!window.trackerSourceMode||document.hidden||!state.loaded||!['content','promo','perf'].includes(state.view))return;
   const l=current(filtered());
   if(!l?.sid||syncPending.has(l.id))return;
-  const key=syncScope(l),snap=l.lingxingUpdate;
-  const updated=snap?.scope===key?Date.parse(snap.syncedAt)||0:0;
+  const scope=syncScope(l),performance=state.view==='perf';
+  const snap=performance?syncedReport(l):l.lingxingUpdate;
+  const key=JSON.stringify([scope,performance?state.range:'360']);
+  const updated=snap?.scope===scope?Date.parse(snap.syncedAt)||0:0;
+  if(performance && !snap && !syncErrors.has(l.id))stageSyncAttempts.delete(key);
   if(Date.now()-Math.max(updated,stageSyncAttempts.get(key)||0)<300000)return;
   stageSyncAttempts.set(key,Date.now());syncLink(undefined,true);
 }
@@ -1018,7 +1025,7 @@ function stageView(L){
   if(!L.length)return state.links.length?emptyBox('没有符合筛选的链接','换一个运营或站点试试。'):emptyBox('还没有新品链接','运营选定店铺并录入 SKU 后，该产品才会加入跟踪。',true);
   const l=current(L);const s=derive(l);const v=state.view;
   if(v==='360')return dashboard360(l,L);
-  if(v==='content'||v==='promo')queueMicrotask(refreshStage360);
+  if(['content','promo','perf'].includes(v))queueMicrotask(refreshStage360);
   const list=L.map(x=>{const xs=derive(x);const c=v==='perf'||v==='360'?perfHealth(x):stageOf(v,xs);
     return `<button class="li${x.id===l.id?' on':''}" data-act="sel" data-id="${esc(x.id)}"><span class="r1"><span class="sku">${esc(x.sku)}</span>${chip(c.tone,c.label)}</span><span class="ac">${esc(acct(x))}</span>${c.sub?`<span class="br">${esc(c.sub)}</span>`:''}</button>`;}).join('');
   const body=v==='360'?'':v==='logistics'?(window.trackerSourceMode?liveFreightView(l,s):logisticsView(l,s)):v==='content'?content(l,s):v==='promo'?promo(l,s):v==='perf'?perfView(l):reviews(l,s);
@@ -1472,11 +1479,15 @@ function perfView(l,editorsOnly=false,previewOnly=false){
     const currencies=new Set(orders.map(r=>r.orderCurrency));
     return currencies.size===1 && orders[0].orderCurrency?orders[0].orderCurrency+' '+orders.reduce((n,r)=>n+Number(r[key]),0).toFixed(2):'—';
   };
-  let h=`<div class="panel"><div class="ph"><h2>${master?.trackerScoped?'领星 ASIN 360':'经营数据'}</h2>${seg([['4w','近 4 周'],['12w','近 12 周'],['all','全部']],state.range,'range','时间范围')}</div>
-   ${syncedReport(l)?`<div class="kpis">${[['orders','订单数'],['units','销售件数'],['sales','销售额'],['profit','领星毛利'],['sessions','访客'],['adSpend','广告花费'],['adSales','广告销售额'],['adOrders','广告订单'],['returns','退货件数']].map(([key,label])=>{
-      const report=syncedReport(l),v=report.metrics[key],money=['sales','profit','adSpend','adSales'].includes(key);
+  const matched=syncedReport(l);
+  const previousReport=l.lingxingUpdate?.scope===syncScope(l)&&l.lingxingUpdate.metrics?l.lingxingUpdate:null;
+  const report=matched||(window.trackerSourceMode?previousReport:null);
+  let h=`<div class="panel"><div class="ph"><h2>经营数据</h2>${seg([['4w','近 4 周'],['12w','近 12 周'],['all','全部']],state.range,'range','时间范围')}</div>
+   ${!matched&&window.trackerSourceMode?`<p class="hint" role="status">${syncErrors.has(l.id)?'所选范围同步失败': '正在读取所选范围的领星数据…'}${report?' · 下方保留上次同步结果':''}</p>`:''}
+   ${report?`<div class="kpis">${[['orders','订单数'],['units','销售件数'],['sales','销售额'],['profit','领星毛利'],['sessions','访客'],['adSpend','广告花费'],['adSales','广告销售额'],['adOrders','广告订单'],['returns','退货件数']].map(([key,label])=>{
+      const v=report.metrics[key],money=['sales','profit','adSpend','adSales'].includes(key);
       return kpi(label,v==null?'—':esc((money?report.metrics.currency:'')+String(v)),v==null?'领星未返回':report.from+' 至 '+report.to);
-    }).join('')}</div>`:master?`<div class="kpis">
+    }).join('')}</div>`:window.trackerSourceMode?'':master?`<div class="kpis">
     ${kpi('订单数',selectedShop&&!unavailable?new Set(orders.map(r=>r.orderId)).size:'—',selectedShop?esc(selectedShop.name):'待匹配领星店铺')}
     ${kpi('销售件数',selectedShop&&!unavailable?units:'—',start+' 至 '+end)}
     ${kpi('销售额',total('sales'),'订单商品行合计')}

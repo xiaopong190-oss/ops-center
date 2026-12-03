@@ -248,7 +248,7 @@ function renderOverview() {
   document.getElementById('kpi-shipments').textContent = String(o.shipmentCount ?? 0);
   document.getElementById('kpi-anomalies').textContent = String(anomalies);
   document.getElementById('kpi-blocked').textContent = String(blocked);
-  document.getElementById('tab-count-fees').textContent = String((o.feeCount ?? 0) + (state.inboundFees?.length || 0));
+  document.getElementById('tab-count-fees').textContent = String(o.defectRecordCount ?? ((o.feeCount ?? 0) + (state.inboundFees?.length || 0)));
   document.getElementById('tab-count-stmts').textContent = String(o.statementCount ?? 0);
 }
 

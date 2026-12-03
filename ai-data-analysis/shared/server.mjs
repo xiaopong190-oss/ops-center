@@ -71,7 +71,7 @@ export function service({directory,providers=connections(),client=providers.sour
   async function workspace(){
     await initialize();
     const {nativeAds,...publicData}=published;
-    publicData.logistics=logistics.store.getStats();
+    publicData.logistics=logistics.summary();
     return {...publicData,...(lastError?{syncError:lastError,...(!published.syncedAt?{error:lastError}:{})}:{}),fees:await fees()};
   }
   async function bootstrap(){

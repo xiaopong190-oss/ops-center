@@ -6,7 +6,6 @@ import {freightWriter} from './write-freight.mjs';
 import {fulfillmentBoard,saveFollowup} from './board.mjs';
 import { listInboundFees } from './inbound-fees.mjs';
 import { retentionWindow } from './retention.mjs';
-import {claimDailyRead} from './cadence.mjs';
 import { startShipmentUpdates } from './updates.mjs';
 import { syncAllShops } from './sync.mjs';
 import { createDemoLogisticsClient, seedDemoPricingAndFees } from './demo-data.mjs';
@@ -155,14 +154,11 @@ export function createLogisticsRouter({ directory, client = null, providers = nu
       }
       // GET /api/logistics/overview
       if (path === '/api/logistics/overview' && req.method === 'GET') {
-        const stats = store.getStats();
+        const stats = summary();
         const cfg = store.getConfig();
         const liveConfigured = isLiveConfigured();
         send(200, {
           ...stats,
-          lastSuccessfulSyncAt:['full-sync-success','gateway-success','shipment-modified-v4']
-            .map(key=>store.getCursor('all',key)).filter(cursor=>cursor?.completed)
-            .map(cursor=>cursor.updated_at).sort().at(-1) || null,
           retention: demo ? null : retention,
           accounts: store.listAccounts(),
           inboundFeesSyncedAt:store.getCursor('all','inbound-defect-transactions')?.updated_at || null,
@@ -493,32 +489,20 @@ export function createLogisticsRouter({ directory, client = null, providers = nu
     }
   }
 
+  function summary() {
+    enforceRetention();
+    const stats=store.getStats();
+    return {...stats, defectRecordCount:stats.feeCount+listInboundFees(store).length,
+      lastSuccessfulSyncAt:['full-sync-success','gateway-success','shipment-modified-v4']
+            .map(key=>store.getCursor('all',key)).filter(cursor=>cursor?.completed)
+            .map(cursor=>cursor.updated_at).sort().at(-1) || null};
+  }
+
   function close() {
     scheduler?.stop?.();
     if (updates) updates.stop().finally(() => store.close());
     else store.close();
   }
 
-  return { handle, store, scheduler, close, async syncLive(start,end){
-    if (activeSync) return activeSync;
-    if (updates) {
-      await updates.tick();
-      const apiResult = !client.report && store.getCursor('all','gateway-success');
-      const syncedAt = apiResult?.updated_at || store.getCursor('all','shipment-modified-v4')?.updated_at;
-      if (updates.status.error || !syncedAt) throw Error(updates.status.error || '物流货件尚未完成同步');
-      const {shopCount} = store.db.prepare('SELECT COUNT(*) AS shopCount FROM logistics_accounts').get();
-      return {shopCount:apiResult ? apiResult.last_offset : shopCount, syncedAt};
-    }
-    const {effectiveClient}=resolveClient('live');
-    if(!effectiveClient)throw Error('领星物流连接未配置');
-    if (!claimDailyRead(store,'gateway-sync')) {
-      const last = store.getCursor('all','gateway-success');
-      if (!last) throw Error('物流同步尚未成功，等待下次更新');
-      return {shopCount:last.last_offset,syncedAt:last.updated_at};
-    }
-    const result = await synchronize(effectiveClient,'live',start,end);
-    store.saveCursor('all','gateway-success',{lastOffset:result.shopCount,completed:true});
-    return result;
-  } };
+  return {handle,store,scheduler,close,summary};
 }
-

@@ -895,7 +895,6 @@ function sourcePanel(l,view){
       const cvr=Number.isFinite(m.orders)&&m.sessions>0?(100*m.orders/m.sessions).toFixed(2)+'%':null;
       h+='<div class="facts">'+[['流量（Sessions）',m.sessions],['订单量',m.orders],['链接转化率',cvr],['平均星级',report.avg_star],['评分数',report.reviews_count]].map(([label,v])=>fact(label,'<strong>'+esc(show(v))+'</strong>')).join('')+'</div>';
     }
-    if(key==='promo' && state.view==='promo')h+=table('广告活动 · 花费前 50',['活动','花费','广告销售额','点击','曝光'],modules.campaigns,'期间内没有匹配活动')+table('关联广告组搜索词 · 花费前 200',['搜索词','花费','广告销售额','点击','曝光'],modules.keywords,'期间内没有匹配搜索词');
     if(key==='content')h+=table('运营日志',['日期','内容'],modules.logs,'所选期间没有运营日志');
   }
   if(all){

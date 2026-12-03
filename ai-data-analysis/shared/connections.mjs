@@ -39,7 +39,7 @@ export function connections(env=process.env,{fetchImpl=fetch,sourceFactory=globa
   }
   return {
     describe:()=>({selected,providers:Object.keys(settings).map(status)}),
-    source:{trackerRead,transport:selected.toUpperCase(),read:(...args)=>dataClient().read(...args),orderDetails:ids=>dataClient().orderDetails(ids)},
+    source:{trackerTool:(tool,args)=>dataClient('mcp').trackerTool(tool,args),trackerRead,transport:selected.toUpperCase(),read:(...args)=>dataClient().read(...args),orderDetails:ids=>dataClient().orderDetails(ids)},
     async check(id){
       requireSettings(id);
       if(id==='llm')await openai('models/'+encodeURIComponent(env.OPENAI_MODEL),{method:'GET'});

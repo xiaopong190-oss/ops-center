@@ -301,11 +301,12 @@ const PHASES=[
   {name:'推排名 · 第 3–4 周',tactics:'核心词精准加价、SB 品牌 / SD 再营销、秒杀'},
   {name:'稳定期',tactics:'否定低转化词、品牌词防御、ACoS 控至目标'}
 ];
-const VIEWS=[['overview','总览'],['logistics','物流 · 到港'],['content','基础交付'],['promo','推广方案'],['reviews','评论维护'],['perf',window.systemData?.trackerScoped?'领星 ASIN 360':'经营数据']];
+const VIEWS=[['overview','总览'],['logistics','物流 · 到港'],['content','基础交付'],['promo','推广方案'],['reviews','评论维护'],['perf','经营数据']];
 const PF=['sessions','units','sales','adSpend','adSales','adOrders','returns'];
 const PF_NAME={sessions:'访客',units:'订单（件）',sales:'销售额',adSpend:'广告花费',adSales:'广告销售额',adOrders:'广告订单',returns:'退货（件）'};
 const METRICS=[['net','净利润'],['tacos','TACoS vs 保本'],['cvr','CVR'],['ret','退货率'],['cpa','CPA']];
 const ECON=[['price','售价（无销售数据时用）'],['cogs','采购成本 / 件'],['head','头程 / 件'],['fba','FBA 配送费 / 件'],['commission','佣金 %'],['other','其它成本 / 件'],['unsellable','退货不可再售 %'],['targetMargin','目标净利率 %'],['trialAdSpend','试算广告花费（总额）'],['trialUnits','试算销售件数'],['trialAdOrders','试算广告订单数'],['trialReturnRate','试算退货率 %']];
+if(window.trackerSourceMode)VIEWS.splice(1,0,['360','ASIN 360']);
 const VIEW_NAME=Object.fromEntries(VIEWS);
 
 const pad=n=>String(n).padStart(2,'0');
@@ -547,8 +548,16 @@ function derive(l){
   else if(num(r.count)&&r.count>0)reviews={tone:'doing',label:'评分 '+(rs||'—'),sub:r.count+' 条'+(num(r.target)?' · 目标 '+r.target:'')};
   else if(r.plan.some(x=>x.status!=='wait'))reviews={tone:'doing',label:'维护中',sub:nextPlan?nextPlan.text:''};
   else reviews={tone:'wait',label:'未开始',sub:nextPlan?((nextPlan.date?short(nextPlan.date)+' ':'')+nextPlan.text):''};
+  const synced=l.lingxingUpdate?.scope===syncScope(l)?l.lingxingUpdate:null;
+  const report=synced?.metrics?.report;
+  if(report){
+    const shipments=synced.modules?.shipments?.rows;
+    if(!nS && shipments?.length)ship={tone:'doing',label:'领星货件 '+new Set(shipments.map(row=>row[0])).size+' 票',sub:'查看物流明细'};
+    if(!nS && Number(report.afn_fulfillable_quantity)>0)port={tone:'done',label:'FBA 可售 '+report.afn_fulfillable_quantity+' 件',sub:'领星库存'};
+    if(!open && Number(report.reviews_count)>0)reviews={tone:'doing',label:'评分 '+(report.avg_star??'—')+'★',sub:report.reviews_count+' 个评分'};
+  }
   return{ship,port,content,promo,reviews,delay,done,total,late,acosOver,open,SH,
-    sellable:sellN>0,transitShips:inTransit.length,delayedShips:delayed.length+blockShip.length+blockPort.length};
+    sellable:sellN>0||Number(report?.afn_fulfillable_quantity)>0,transitShips:inTransit.length,delayedShips:delayed.length+blockShip.length+blockPort.length};
 }
 const stageOf=(view,s)=>view==='logistics'?(s.ship.tone==='done'?s.port:s.ship):view==='content'?s.content:view==='promo'?s.promo:s.reviews;
 
@@ -639,7 +648,7 @@ function syncControl(){
   const total=field=>snapshot.metrics?(snapshot.metrics[field]??'—'):snapshot.hours.length && snapshot.hours.every(row=>row[field]!=null && row[field]!=='' && Number.isFinite(Number(row[field])))
     ?snapshot.hours.reduce((sum,row)=>sum+Number(row[field]),0).toLocaleString('zh-CN',{maximumFractionDigits:2}):'—';
   const summary=snapshot?'<span>'+esc(snapshot.from)+' 至 '+esc(snapshot.to)+' · 订单 '+total('orders')+' · 销量 '+total('units')+' · 销售额 '+esc(snapshot.metrics?.currency||snapshot.currency)+total('sales')+' · 更新于 '+esc(new Date(snapshot.syncedAt).toLocaleString('zh-CN'))+'</span>':'';
-  return '<div class="controls" aria-live="polite"><button class="btn primary" data-act="sync-link" '+(!l?.sid||busy?'disabled':'')+'>'+(busy?'正在同步…':'更新领星数据')+'</button><span>'+esc(l?(l.store||l.sid)+' · '+(l.asin||l.sku):'请先添加产品链接')+'</span>'+summary+(snapshot?.warning?'<span>'+esc(snapshot.warning)+'</span>':'')+(l&&syncErrors.has(l.id)?'<span>'+esc(syncErrors.get(l.id))+'</span>':'')+'</div>';
+  return '<div class="controls" aria-live="polite"><button class="btn primary" data-act="sync-link" '+(!l?.sid||busy?'disabled':'')+'>'+(busy?'正在同步…':'更新领星数据')+'</button><button class="btn" data-act="view" data-v="360" '+(!l?'disabled':'')+'>查看 ASIN 360</button><span>'+esc(l?(l.store||l.sid)+' · '+(l.asin||l.sku):'请先添加产品链接')+'</span>'+summary+(snapshot?.warning?'<span>'+esc(snapshot.warning)+'</span>':'')+(l&&syncErrors.has(l.id)?'<span>'+esc(syncErrors.get(l.id))+'</span>':'')+'</div>';
 }
 async function syncLink(){
   const l=current(filtered());
@@ -772,7 +781,7 @@ function teamTrend(D){
     tips:keys.map(k=>`${k} 当周\n净利润 ${moneyS(B[k].net)}\n销售额 ${moneyS(B[k].sales)}\n广告花费 ${moneyS(B[k].ad)} · TACoS ${pct(B[k].sales?B[k].ad/B[k].sales:null)}\n${B[k].n} 条链接有数据`)});
   return `<section class="panel"><div class="ph"><h2>团队净利润 · 按周</h2><div class="lg"><span><i class="pos"></i>盈利</span><span><i class="neg"></i>亏损</span><span>近 12 周，按记录起始日所在周汇总</span></div></div>${chart}</section>`;
 }
-function avgRating(L){const r=L.filter(l=>num(l.reviews.rating));if(!r.length)return '—';return (r.reduce((a,l)=>a+l.reviews.rating,0)/r.length).toFixed(1)+'★';}
+function avgRating(L){const ratings=L.map(l=>l.lingxingUpdate?.scope===syncScope(l)?l.lingxingUpdate.metrics?.report?.avg_star??l.reviews.rating:l.reviews.rating).filter(v=>v!=null && v!=='' && Number.isFinite(Number(v)));return ratings.length?(ratings.reduce((n,v)=>n+Number(v),0)/ratings.length).toFixed(1)+'★':'—';}
 
 /* ---------- stage views ---------- */
 const fid=(l,p)=>'f-'+l.id+'-'+p.replace(/\./g,'-');
@@ -785,15 +794,50 @@ const ent=o=>Object.entries(o);
 function rowForm(list,fields,btn){return `<form class="rowform" data-form="row" data-list="${list}">${fields}<button class="btn" type="submit">${btn||'添加'}</button></form>`;}
 const dateIn=(name)=>`<input class="in w-date" type="date" name="${name}" value="${TODAY}" aria-label="日期">`;
 
+const trackerSections={
+  logistics:['物流与库存',{afn_fulfillable_quantity:'FBA 可售',afn_inbound_shipped_quantity:'FBA 已发在途',afn_inbound_receiving_quantity:'FBA 接收中',afn_inbound_working_quantity:'计划入库',afn_reserved_quantity:'预留库存',afn_unsellable_quantity:'不可售',fbm_quantity:'自配送库存',stock_up_num:'备货量'}],
+  content:['商品与 Listing',{item_name:'商品标题',product_create_time:'领星商品创建时间',brands:'品牌',parent_asin:'父 ASIN',categories:'分类',principal_names:'负责人',page_views_total:'页面浏览量',buy_box_percentage:'购物车占比（原值）'}],
+  promo:['广告与推广',{impressions:'广告曝光',clicks:'广告点击',spend:'广告花费',ad_sales_amount:'广告销售额',ad_order_quantity:'广告订单',promotion_volume:'促销销量',promotion_order_items:'促销订单',promotion_discount:'促销折扣金额'}],
+  reviews:['评分与评论',{avg_star:'平均星级',reviews_count:'评分数',prev_star:'上期星级',comment_rate:'留评率（原值）'}],
+  perf:['销售与利润',{order_items:'订单量',volume:'销量',amount:'销售额',gross_profit:'毛利',sessions_total:'访客',return_goods_count:'退货件数'}]
+};
+function sourcePanel(l,view){
+  if(!window.trackerSourceMode)return '';
+  const snap=l.lingxingUpdate,all=view==='360';
+  if(!snap?.metrics?.report||snap.scope!==syncScope(l))return '<section class="panel"><p class="hint">点击顶部「更新领星数据」，读取当前款的领星报表和业务明细。</p></section>';
+  const report=snap.metrics.report,modules=snap.modules||{};
+  const show=v=>v==null||v===''?'—':typeof v==='object'?JSON.stringify(v):String(v);
+  function table(title,cols,data,empty){
+    let body;
+    if(data?.error)body='<p role="status">'+esc('读取失败：'+data.error)+'</p>';
+    else if(!data?.rows?.length)body='<p class="hint">'+esc(data?empty:'尚未同步')+'</p>';
+    else body='<div style="overflow-x:auto"><table><thead><tr>'+cols.map(c=>'<th>'+esc(c)+'</th>').join('')+'</tr></thead><tbody>'+data.rows.map(row=>'<tr>'+row.map(v=>'<td>'+esc(show(v))+'</td>').join('')+'</tr>').join('')+'</tbody></table></div>';
+    return '<h3>'+esc(title)+'</h3>'+body;
+  }
+  let h='<section class="panel"><div class="ph"><h2>'+esc(all?'领星 ASIN 360':trackerSections[view]?.[0]||'领星数据')+'</h2></div><p class="hint">'+esc([l.store,snap.metrics.asin,snap.metrics.resolvedSku,snap.from+' 至 '+snap.to,snap.metrics.currency].filter(Boolean).join(' · '))+'</p>';
+  for(const [key,[name,fields]] of Object.entries(trackerSections)){
+    if(!all&&view!==key)continue;
+    if(all)h+='<h3>'+esc(name)+'</h3>';
+    h+='<div class="facts">'+Object.entries(fields).filter(([f])=>report[f]!=null).map(([f,label])=>'<div class="fact"><span>'+esc(label)+'</span><strong>'+esc(show(report[f]))+'</strong></div>').join('')+'</div>';
+    if(key==='logistics')h+=table('近 90 天创建的 FBA 货件',['货件号','状态','目的仓','MSKU','发货件数','接收件数','创建时间'],modules.shipments,'没有匹配货件')+table('发货单',['单号','货件号','运单号','状态'],modules.dispatch,'没有匹配发货单');
+    if(key==='reviews')h+=table('评论明细',['日期','星级','标题','正文'],modules.reviews,'领星评论管理未返回该 ASIN 的评论正文');
+    if(key==='content')h+=table('运营日志',['日期','内容'],modules.logs,'所选期间没有运营日志');
+  }
+  if(all){
+    h+=table('ASIN 360 小时趋势',['小时','订单','销量','销售额 '+(snap.currency||'')],snap.warning?.includes('小时趋势')?{error:snap.warning}:{rows:(snap.hours||[]).map(r=>[r.hour,r.orders,r.units,r.sales])},'所选期间没有小时数据');
+    h+='<details><summary>查看产品表现报表全部字段</summary><pre style="white-space:pre-wrap;overflow-wrap:anywhere">'+esc(JSON.stringify(report,null,2))+'</pre></details>';
+  }
+  return h+'</section>';
+}
 function stageView(L){
   if(!state.loaded)return emptyBox('正在读取共享数据…','稍等片刻。');
   if(!L.length)return state.links.length?emptyBox('没有符合筛选的链接','换一个运营或站点试试。'):emptyBox('还没有新品链接','运营选定店铺并录入 SKU 后，该产品才会加入跟踪。',true);
   const l=current(L);const s=derive(l);const v=state.view;
-  const list=L.map(x=>{const xs=derive(x);const c=v==='perf'?perfHealth(x):stageOf(v,xs);
+  const list=L.map(x=>{const xs=derive(x);const c=v==='perf'||v==='360'?perfHealth(x):stageOf(v,xs);
     return `<button class="li${x.id===l.id?' on':''}" data-act="sel" data-id="${esc(x.id)}"><span class="r1"><span class="sku">${esc(x.sku)}</span>${chip(c.tone,c.label)}</span><span class="ac">${esc(acct(x))}</span>${c.sub?`<span class="br">${esc(c.sub)}</span>`:''}</button>`;}).join('');
-  const body=v==='logistics'?logisticsView(l,s):v==='content'?content(l,s):v==='promo'?promo(l,s):v==='perf'?perfView(l):reviews(l,s);
+  const body=v==='360'?'':v==='logistics'?logisticsView(l,s):v==='content'?content(l,s):v==='promo'?promo(l,s):v==='perf'?perfView(l):reviews(l,s);
   return `<section class="split"><aside class="list"><span class="hint">链接（${L.length}）</span>${list}</aside>
-    <div class="detail">${detailHead(l,v==='perf'?perfHealth(l):stageOf(v,s))}${body}</div></section>`;
+    <div class="detail">${detailHead(l,v==='perf'||v==='360'?perfHealth(l):stageOf(v,s))}${v==='perf'?'':sourcePanel(l,v)}${body}</div></section>`;
 }
 function detailHead(l,c){
   const info=state.editInfo?`<div class="facts">${fact('SKU',inp(l,'sku'))}${window.systemData?.trackerScoped?fact('ASIN',inp(l,'asin')):''}${fact('品名',inp(l,'name'))}${fact('帐号',inp(l,'account'))}${window.systemData?fact('店铺 / 站点','<select class="in" data-shared-shop="'+esc(l.id)+'" '+(productFor(l)?'disabled':'')+'><option value="">选择店铺</option>'+window.systemData.shops.map(s=>'<option value="'+esc(s.sid)+'" '+(shopFor(l)?.sid===s.sid?'selected':'')+'>'+esc(s.name+' · '+s.site+' · '+s.sid)+'</option>').join('')+'</select>'):fact('店铺',inp(l,'store'))+fact('站点',inp(l,'site'))}${fact('负责运营',inp(l,'owner'))}${fact('计划上架日',inp(l,'launchDate',{type:'date'}))}${fact('当前问题点',inp(l,'issue',{ph:'显示在总览矩阵里'}))}</div>`:'';
@@ -860,7 +904,7 @@ function logisticsView(l,s){
   const st=(k,v,n,c)=>`<div class="kpi"><span class="k">${k}</span><span class="v ${c||''}" style="font-size:22px">${v}</span><span class="n">${n}</span></div>`;
   const F={all:['全部',all],transit:['在途',P('transit')],port:['到港处理',P('port')],wait:['未出货',P('wait')],sellable:['已可售',P('sellable')],issue:['延误 / 异常',issue]};
   const fk=F[state.shipFilter]?state.shipFilter:'all';const list=F[fk][1];
-  let h=`<div class="panel"><div class="ph"><h2>货件汇总</h2><button class="btn primary" data-act="ship-add">新增货件</button></div>
+  let h=`<div class="panel"><div class="ph"><h2>${window.trackerSourceMode?'手动登记货件汇总':'货件汇总'}</h2><button class="btn primary" data-act="ship-add">新增货件</button></div>
    <div class="kpis" id="perf-kpis-output">
     ${st('货件',all.length+' 票',q(all)+' 件')}
     ${st('在途',P('transit').length+' 票',q(P('transit'))+' 件')}
@@ -885,7 +929,7 @@ function logisticsView(l,s){
    ${list.length?list.map(({sh,st})=>{const d=shipDates(sh);const on=sh.id===state.shipSel;
      return `<tr${on?' style="background:var(--raise)"':''}><td style="font-weight:500">${esc(sh.no||'—')}</td><td class="mono" style="font-size:12px;color:var(--fg2)">${esc(sh.shipment||'—')}</td><td>${esc(sh.mode||'—')}</td><td class="mono">${num(sh.qty)?sh.qty:'—'}</td><td style="color:var(--fg2)">${esc(sh.route||'—')}</td>
       <td>${chip(st.tone,st.label)}</td><td class="d">${short(d.s0)||'—'}</td><td class="d">${short(d.arr)||'—'}${st.delay>0?` <span class="neg" style="font-family:var(--sans);font-size:11.5px">+${st.delay}天</span>`:''}</td><td class="d">${sh.steps[6].date?short(sh.steps[6].date):'—'}</td><td class="mono">${num(sh.headFreight)?moneyS(sh.headFreight):'—'}</td>
-      <td><button class="btn" data-act="ship-sel" data-id="${esc(sh.id)}" aria-expanded="${on}">${on?'收起':'明细'}</button></td></tr>`;}).join(''):`<tr><td colspan="11" class="hint">${all.length?'这个筛选下没有货件':'还没有货件，点「新增货件」录入第一票。'}</td></tr>`}
+      <td><button class="btn" data-act="ship-sel" data-id="${esc(sh.id)}" aria-expanded="${on}">${on?'收起':'明细'}</button></td></tr>`;}).join(''):`<tr><td colspan="11" class="hint">${all.length?'这个筛选下没有货件':'当前没有手动登记的货件。'}</td></tr>`}
    </tbody></table></div></div>`;
   const cur=all.find(x=>x.sh.id===state.shipSel);
   if(cur)h+=shipDetail(cur.sh,cur.st);

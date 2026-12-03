@@ -7,7 +7,7 @@ export function reportRequest(path,args){
   return {tool:'query_product_performance_asin_lists',args:{...rest,sids:String(sid),query_order_profit:true}};
 }
 
-export async function loadTrackerPerformance(read,{sid,sku,asin,start,end,currency}){
+export async function loadTrackerPerformance(read,{sid,sku,asin,start,end,currency,includeReport=false}){
   const dimension=asin?'asin':'msku',value=asin||sku;
   const args={sid,start_date:start,end_date:end,summary_field:dimension,search_field:dimension,
     search_value:[value],offset:0,length:20,sort_field:'volume',sort_type:'desc',...(currency?{currency_code:currency}:{})};
@@ -43,5 +43,5 @@ export async function loadTrackerPerformance(read,{sid,sku,asin,start,end,curren
   }
   if(metrics.adSpend!=null)metrics.adSpend=Math.abs(metrics.adSpend);
   if(Object.values(metrics).every(v=>v===null))throw Error('领星产品表现未返回可用指标');
-  return {...metrics,resolvedSku,asin:asin||row.asin||null,currency:row.currency_icon||currency||''};
+  return {...metrics,...(includeReport?{report:row}:{}),resolvedSku,asin:asin||row.asin||null,currency:row.currency_icon||currency||''};
 }

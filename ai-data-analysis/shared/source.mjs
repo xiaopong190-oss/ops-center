@@ -59,5 +59,13 @@ export function mcpReader(names,connect){
       throw error;
     }
   }
-  return {transport:'MCP',read,orderDetails:ids=>read('/erp/sc/data/mws/orderDetail',{order_id:ids.join(',')})};
+  async function trackerTool(tool,args){
+    session??=connect();
+    const result=await (await session).callTool({name:tool,arguments:args});
+    if(result.isError)throw Error('领星明细调用失败');
+    const reply=result.structuredContent??JSON.parse(result.content.find(c=>c.type==='text').text);
+    if(reply.success===false || (reply.code!=null&&!['0','1','200'].includes(String(reply.code))))throw Error('领星明细调用失败');
+    return reply.data?.data?reply.data:reply;
+  }
+  return {transport:'MCP',trackerTool,read,orderDetails:ids=>read('/erp/sc/data/mws/orderDetail',{order_id:ids.join(',')})};
 }

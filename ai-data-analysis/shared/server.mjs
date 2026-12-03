@@ -1,3 +1,4 @@
+import {loadTrackerModules} from './tracker-modules.mjs';
 import {hourlyPath,loadTrackerPerformance} from './tracker-reports.mjs';
 import http from 'node:http';
 import {warehouseProjection} from './warehouse-projection.mjs';
@@ -150,10 +151,11 @@ export function service({directory,providers=connections(),client=providers.sour
         const start=fresh?(range==='all'?published.from:cutoff):range==='all'||cutoff<published.from?published.from:cutoff;
         const args={sids:sid,date_start:start,date_end:end,summary_field:asin?'asin':'msku',summary_field_value:asin||sku};
         const read=(path,params)=>client.trackerRead?client.trackerRead(path,params):client.read(path,params);
-        let metrics=null,trialMetrics=null,warning='';
+        let modules=null,metrics=null,trialMetrics=null,warning='';
         if(fresh){
           const currency=published.shops.find(shop=>String(shop.sid)===sid)?.currency;
-          metrics=await loadTrackerPerformance(read,{sid,sku,asin,start,end,currency});
+          metrics=await loadTrackerPerformance(read,{sid,sku,asin,start,end,currency,includeReport:true});
+          modules=await loadTrackerModules(client.trackerTool,{sid,asin:metrics.asin,msku:metrics.resolvedSku,byAsin:!!asin,start,end});
           if(!asin)args.summary_field_value=metrics.resolvedSku;
           if(currency==='CNY')trialMetrics=metrics;
           else try{
@@ -170,7 +172,7 @@ export function service({directory,providers=connections(),client=providers.sour
           if(!metrics)throw error;
           warning=[warning,'小时趋势未更新：'+error.message].filter(Boolean).join(' · ');
         }
-        return send(200,{from:start,to:end,syncedAt:new Date().toISOString(),metrics,trialMetrics,warning,currency:detail?.currency_icon||'',
+        return send(200,{from:start,to:end,syncedAt:new Date().toISOString(),modules,metrics,trialMetrics,warning,currency:detail?.currency_icon||'',
           hours:(detail?.list||[]).map(({r_date,order_items,volume,amount})=>({hour:r_date,orders:order_items,units:volume,sales:amount}))});
       }
       if(path==='/api/tracker/product' && req.method==='GET'){

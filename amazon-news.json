@@ -1,31 +1,31 @@
 {
-  "updatedAt": "2026-12-02T20:09:54.544Z",
+  "updatedAt": "2026-12-03T23:50:20.840Z",
   "source": "aboutamazon.com/news/feed",
   "sourceLabel": "Amazon 官方新闻",
   "items": [
     {
-      "title": "Amazon's water conservation and replenishment efforts around the world",
-      "link": "https://www.aboutamazon.com/news/sustainability/amazon-water-conservation-replenishment-sustainability?utm_source=rss",
-      "pubDate": "Wed, 02 Dec 2026 15:30:00 GMT",
-      "date": "12/2",
-      "summary": "Get the latest updates on how we’re reducing our water footprint and investing in innovations to address water scarcity.",
-      "category": "Sustainability"
+      "title": "Amazon data center communities: Here’s what’s happening near data centers across the US in 2026",
+      "link": "https://www.aboutamazon.com/news/aws/amazon-data-centers-locations-news?utm_source=rss",
+      "pubDate": "Thu, 03 Dec 2026 22:52:00 GMT",
+      "date": "12/3",
+      "summary": "Get the latest updates on how Amazon supports small businesses, creates jobs, sets up sustainability initiatives, and develops educational p",
+      "category": "AWS"
     },
     {
-      "title": "New Kindle Scribe update adds easier navigation, voice search, and annotation upgrades",
-      "link": "https://www.aboutamazon.com/news/devices/kindle-scribe-update-new-features?utm_source=rss",
-      "pubDate": "Wed, 02 Dec 2026 14:00:23 GMT",
-      "date": "12/2",
-      "summary": "Kindle Scribe just got even better, with all-new features including a redesigned navigation sidebar, voice transcription, and upgrades to no",
-      "category": "Devices"
+      "title": "New AWS research shows that AI systems are the fastest-growing target for threat actors",
+      "link": "https://www.aboutamazon.com/news/aws/aws-madpot-ai-threat-intelligence?utm_source=rss",
+      "pubDate": "Thu, 03 Dec 2026 16:30:28 GMT",
+      "date": "12/3",
+      "summary": "Findings from MadPot, AWS’s global honeypot network, show AI agents being used to automate operations and move at machine speed.",
+      "category": "AWS"
     },
     {
-      "title": "Meet the small business sellers behind some of this season’s most unique stocking stuffers",
-      "link": "https://www.aboutamazon.com/news/retail/small-business-stocking-stuffers-amazon?utm_source=rss",
-      "pubDate": "Wed, 02 Dec 2026 14:00:13 GMT",
-      "date": "12/2",
-      "summary": "From hand-blended Ethiopian spices to bilingual baby books, these founders turned personal passions into thriving businesses.",
-      "category": "Retail"
+      "title": "Amazon and Blue Origin sign 120-launch contract to deploy more than 5,000 next-generation Leo satellites",
+      "link": "https://www.aboutamazon.com/news/amazon-leo/amazon-leo-blue-origin-launch-deal?utm_source=rss",
+      "pubDate": "Thu, 03 Dec 2026 10:31:03 GMT",
+      "date": "12/3",
+      "summary": "The deal more than doubles Amazon's launch capacity, with dedicated infrastructure to help Amazon Leo deploy satellites faster.",
+      "category": "Amazon Leo"
     }
   ]
 }

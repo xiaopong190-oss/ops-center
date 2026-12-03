@@ -191,6 +191,11 @@ select.in{padding-right:4px}
 .phases{display:grid;grid-template-columns:repeat(auto-fit,minmax(200px,1fr));gap:12px}
 .phase{border-radius:8px;padding:12px 14px;display:flex;flex-direction:column;gap:8px;background:var(--panel2);border:1px solid var(--line2)}
 .phase.cur{background:var(--raise);border-color:var(--accent)}
+.promo-stages{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,400px),1fr));gap:12px;margin:18px 0}
+.promo-stages h3,.promo-actions h3{margin:0;font-size:14px}
+.promo-stages .ph select{width:auto}
+.promo-stages .facts{grid-template-columns:repeat(auto-fit,minmax(120px,1fr))}
+.promo-actions h3{margin:16px 0 10px}
 .phase .pn{font-size:14px;font-weight:700}
 .phase p{margin:0;font-size:12.5px;color:var(--fg2);line-height:1.6}
 
@@ -535,7 +540,10 @@ function norm(id,raw){
   ['mgr','gm'].forEach(k=>{if(!isObj(d.content.review[k]))d.content.review[k]=null;});
   if(typeof d.content.frontUrl!=='string')d.content.frontUrl='';
   const ph=Array.isArray(d.promo.phases)?d.promo.phases:[];
-  d.promo.phases=PHASES.map((_,i)=>merge({status:'wait',range:''},ph[i]||{}));
+  d.promo.phases=Array.from({length:Math.max(PHASES.length,ph.length)},(_,i)=>merge({
+    name:PHASES[i]?.name||'第 '+(i+1)+' 阶段',tactics:PHASES[i]?.tactics||'',status:'wait',
+    range:'',start:'',end:'',goal:'',acosTarget:null,ordersTarget:null
+  },ph[i]));
   if(!Array.isArray(d.promo.actions))d.promo.actions=[];
   const ds=Array.isArray(d.reviews.dist)?d.reviews.dist:[];
   d.reviews.dist=[0,1,2,3,4].map(i=>num(ds[i])?ds[i]:0);
@@ -1269,8 +1277,11 @@ function promo(l,s){
   const p=l.promo,actual=stageActuals(l);
   const readout=v=>'<strong class="mono">'+esc(v??'—')+'</strong>';
   const acts=p.actions.map((x,i)=>({x,i})).sort((a,b)=>(b.x.date||'').localeCompare(a.x.date||''));
-  return `<div class="panel"><h2>方案与指标</h2><div class="facts">
+  const phaseOptions=p.phases.map((ph,i)=>[String(i),ph.name||'第 '+(i+1)+' 阶段']);
+  return `<section class="panel"><div class="ph"><h2>推广方案与阶段指标</h2><button class="btn primary" data-act="promo-phase-add">添加下一阶段</button></div><div class="facts">
     ${fact('方案状态',sel(l,'promo.status',PROMO_ST.map(x=>[x,x]),'方案状态'))}
+    ${fact('方案开始',inp(l,'promo.start',{type:'date',label:'方案开始'}))}
+    ${fact('方案结束',inp(l,'promo.end',{type:'date',label:'方案结束'}))}
     ${fact('审核人',inp(l,'promo.reviewer',{ph:'如 主管'}))}
     ${fact('预算（'+currencyLabel().trim()+'）',inp(l,'promo.budget',{type:'number',kind:'num'}))}
     ${actual?fact('期间广告花费（'+esc(actual.currency)+'）',readout(actual.spent)):fact('已花费（'+currencyLabel().trim()+'）'+(num(p.budget)&&num(p.spent)&&p.budget>0?` · ${Math.round(p.spent/p.budget*100)}%`:''),inp(l,'promo.spent',{type:'number',kind:'num'}))}
@@ -1279,14 +1290,21 @@ function promo(l,s){
     ${fact(actual?'截至 '+esc(actual.end)+' 的近 7 天订单':'近 7 天订单',actual?readout(actual.orders7d):inp(l,'promo.orders7d',{type:'number',kind:'num'}))}
     ${fact('核心词自然位',inp(l,'promo.rank',{ph:'如 第 2 页'}))}
     ${fact('Vine',inp(l,'promo.vine',{ph:'如 30 件'}))}
-  </div></div>
-  <div class="panel"><h2>阶段方案</h2><div class="phases">${PHASES.map((ph,i)=>`<div class="phase${p.phases[i].status==='doing'?' cur':''}"><span class="pn">${ph.name}</span><p>${ph.tactics}</p>
-    ${sel(l,'promo.phases.'+i+'.status',[['wait','未开始'],['doing','进行中'],['done','已完成']],ph.name+' 状态')}
-    ${inp(l,'promo.phases.'+i+'.range',{ph:'时间段，如 10-24 ~ 11-07',label:ph.name+' 时间段'})}</div>`).join('')}</div></div>
-  <div class="panel"><h2>执行动作</h2><div class="scrollx"><table class="tbl"><thead><tr><th style="width:64px">日期</th><th>动作</th><th style="width:90px">执行人</th><th style="width:120px">状态</th><th style="width:40px"><span hidden>删除</span></th></tr></thead><tbody>
-    ${acts.length?acts.map(({x,i})=>`<tr><td class="d">${short(x.date)}</td><td>${esc(x.text)}</td><td style="color:var(--fg2)">${esc(x.who)}</td><td>${sel(l,'promo.actions.'+i+'.status',ent(ACT_ST),'动作状态')}</td><td><button class="x" data-act="row-del" data-list="promo.actions" data-i="${i}" aria-label="删除这条动作">×</button></td></tr>`).join(''):'<tr><td colspan="5" class="hint">还没有动作</td></tr>'}
+  </div>
+  <div class="promo-stages">${p.phases.map((ph,i)=>{
+    const path='promo.phases.'+i+'.';
+    const field=(key,label,options={})=>fact(label,inp(l,path+key,{...options,label:ph.name+' '+label}));
+    return `<section class="phase${ph.status==='doing'?' cur':''}"><div class="ph"><h3>${esc(ph.name||'第 '+(i+1)+' 阶段')}</h3>
+      ${sel(l,path+'status',[['wait','未开始'],['doing','进行中'],['done','已完成']],ph.name+' 状态')}</div>
+      <div class="facts">${field('name','阶段名称')}${field('start','开始日期',{type:'date'})}${field('end','结束日期',{type:'date'})}
+      ${ph.range?field('range','原时间段'):''}</div>
+      <div class="facts">${field('tactics','执行方案',{ph:'填写本阶段执行动作'})}${field('goal','阶段目标',{ph:'如核心词进入前两页'})}</div>
+      <div class="facts">${field('acosTarget','目标 ACoS（%）',{type:'number',kind:'num'})}${field('ordersTarget','目标订单量（单）',{type:'number',kind:'num'})}</div></section>`;
+  }).join('')}</div>
+  <div class="promo-actions"><h3>执行动作</h3><div class="scrollx"><table class="tbl"><thead><tr><th style="width:64px">日期</th><th>所属阶段</th><th>动作</th><th style="width:90px">执行人</th><th style="width:120px">状态</th><th style="width:40px"><span hidden>删除</span></th></tr></thead><tbody>
+    ${acts.length?acts.map(({x,i})=>`<tr><td class="d">${short(x.date)}</td><td>${sel(l,'promo.actions.'+i+'.phase',[['','整份方案'],...phaseOptions],'所属阶段')}</td><td>${esc(x.text)}</td><td style="color:var(--fg2)">${esc(x.who)}</td><td>${sel(l,'promo.actions.'+i+'.status',ent(ACT_ST),'动作状态')}</td><td><button class="x" data-act="row-del" data-list="promo.actions" data-i="${i}" aria-label="删除这条动作">×</button></td></tr>`).join(''):'<tr><td colspan="6" class="hint">还没有动作</td></tr>'}
   </tbody></table></div>
-  ${rowForm('promo.actions',dateIn('date')+'<input class="in" name="text" placeholder="例如：开启 SP 自动，日预算 300" required aria-label="动作"><input class="in w-s" name="who" placeholder="执行人" aria-label="执行人">')}</div>`;
+  ${rowForm('promo.actions',dateIn('date')+'<select class="in" name="phase" aria-label="动作所属阶段"><option value="">整份方案</option>'+phaseOptions.map(([v,n])=>'<option value="'+v+'">'+esc(n)+'</option>').join('')+'</select>'+'<input class="in" name="text" placeholder="例如：开启 SP 自动，日预算 300" required aria-label="动作"><input class="in w-s" name="who" placeholder="执行人" aria-label="执行人">')}</div></section>`;
 }
 
 function reviews(l,s){
@@ -1684,6 +1702,12 @@ app.addEventListener('click',async e=>{
   else if(a==='rv-rej-cancel'){state.rejecting=null;render(true);}
   else if(a==='rv-resubmit'){save(state.sel,{content:{review:{mgr:null,gm:null}}});toast('已重新提交给主管');}
   else if(a==='perf-del'){const id=t.dataset.id;state.perf=state.perf.filter(r=>r.id!==id);render(true);if(db)db.doc('perf/'+id).delete().catch(writeErr);}
+  else if(a==='promo-phase-add'){
+    const l=state.links.find(x=>x.id===state.sel);if(!l)return;
+    const i=l.promo.phases.length;
+    save(l.id,{promo:{...l.promo,phases:[...l.promo.phases,{name:'第 '+(i+1)+' 阶段'}]}});
+    const input=document.getElementById(fid(l,'promo.phases.'+i+'.name'));input?.focus();input?.select();
+  }
   else if(a==='row-del'){const l=state.links.find(x=>x.id===state.sel);if(!l)return;const c=strip(l);const arr=getPath(c,t.dataset.list);arr.splice(Number(t.dataset.i),1);const top=t.dataset.list.split('.')[0];save(l.id,{[top]:c[top]});}
 });
 
@@ -1718,6 +1742,12 @@ app.addEventListener('change',e=>{
   if(k==='num'&&v!==null&&!isFinite(v))v=null;
   const path=t.dataset.f;const top=path.split('.')[0];
   if(!path.includes('.')){if(path==='sku'&&!v){toast('SKU 不能为空');render(true);return;}save(l.id,{[path]:v});return;}
+  if(/^promo\.(?:phases\.\d+\.)?(?:start|end)$/.test(path)&&v){
+    const group=getPath(l,path.slice(0,path.lastIndexOf('.')));
+    if(path.endsWith('.start')?group.end&&v>group.end:group.start&&v<group.start){
+      toast('结束日期不能早于开始日期');render(true);return;
+    }
+  }
   const c=strip(l);setPath(c,path,v);save(l.id,{[top]:c[top]});
 });
 
@@ -1783,7 +1813,7 @@ app.addEventListener('submit',e=>{
     let row;
     if(list==='logistics.checks')row={text:fd.text,done:false};
     else if(list==='logistics.logs')row={date:fd.date,text:fd.text,who:fd.who||''};
-    else if(list==='promo.actions')row={date:fd.date,text:fd.text,who:fd.who||'',status:'wait'};
+    else if(list==='promo.actions')row={phase:fd.phase||'',date:fd.date,text:fd.text,who:fd.who||'',status:'wait'};
     else if(list==='reviews.plan')row={date:fd.date,text:fd.text,status:'wait'};
     else if(list==='reviews.bad')row={star:Number(fd.star)||1,date:fd.date,issue:fd.issue,action:fd.action||'',status:'open'};
     if(!row)return;arr.push(row);const top=list.split('.')[0];save(l.id,{[top]:c[top]});

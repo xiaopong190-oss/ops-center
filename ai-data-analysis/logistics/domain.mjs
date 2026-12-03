@@ -1,3 +1,5 @@
+import {shipmentReceipt} from './receipt.mjs';
+import {shipmentCreatedDay} from './retention.mjs';
 // Single source of truth for logistics mapping, box weight aggregation,
 // arrival calendar-day evaluation, pricing, and rating calculations.
 // All lists, statements, exports, and ratings MUST use these functions.
@@ -860,6 +862,11 @@ export function extractChargeableWeight(rawDetail, rawShipment, targetShipmentId
   return null;
 }
 
+export function shipmentDestination(row, detail) {
+  return [row.local_ship_to_address?.ship_to_country_code,row.orig_ship_to_address?.ship_to_country_code,
+    row.dest_country,detail?.dest_country,row.country_code,detail?.country_code].find(v=>typeof v === 'string' && v.trim())?.trim().toUpperCase() || null;
+}
+
 export function mapLingxingShipment(rawShipment, rawDetail, { sid, collectedAt = new Date().toISOString(), dispatchShipmentCount = 1 } = {}) {
   const shopSid = String(sid ?? rawShipment.sid ?? rawShipment.store_id ?? '').trim();
   const fbaShipmentId = String(rawShipment.shipment_id ?? rawShipment.fba_shipment_id ?? rawShipment.shipmentId ?? '').trim();
@@ -872,7 +879,7 @@ export function mapLingxingShipment(rawShipment, rawDetail, { sid, collectedAt =
   const batchGroupId = rawShipment.batch_group_id ?? null;
   const destFc = rawShipment.destination_fulfillment_center_id ?? rawShipment.dest_fc ?? rawDetail?.destination_fulfillment_center_id ?? '';
   // NEVER default missing country/timezone to US or America/Los_Angeles
-  const destCountry = rawShipment.country_code ?? rawShipment.dest_country ?? rawDetail?.country_code ?? rawDetail?.dest_country ?? null;
+  const destCountry = shipmentDestination(rawShipment, rawDetail);
   const destTimezone = rawShipment.dest_timezone ?? rawDetail?.dest_timezone ?? null;
   const routeLane = rawShipment.route_lane ?? rawDetail?.route_lane ?? (destCountry ? `CN-${destCountry}` : null);
   const serviceLevel = rawShipment.service_level ?? rawShipment.transport_type_name ?? 'STANDARD';
@@ -1085,6 +1092,9 @@ export function mapLingxingShipment(rawShipment, rawDetail, { sid, collectedAt =
     destTimezone,
     routeLane,
     serviceLevel,
+    sourceStatus: String(rawShipment.shipment_status ?? '').trim().toUpperCase() || null,
+    receipt: shipmentReceipt(rawShipment),
+    createdDay: shipmentCreatedDay(rawShipment),
     shippedAt: rawShipment.shipped_at ?? rawDetail?.shipped_at ?? null,
     promisedStart: isValidIsoDate(promisedStart) ? promisedStart : null,
     promisedEnd: isValidIsoDate(promisedEnd) ? promisedEnd : null,

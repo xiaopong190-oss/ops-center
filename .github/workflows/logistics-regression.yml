@@ -1,0 +1,25 @@
+name: Logistics regression
+on:
+  pull_request:
+    paths:
+      - 'ai-data-analysis/**'
+      - '.github/workflows/logistics-regression.yml'
+permissions:
+  contents: read
+jobs:
+  regression:
+    runs-on: windows-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24.16.0'
+      - run: npm ci --ignore-scripts --no-audit --no-fund
+        working-directory: ai-data-analysis
+      - name: Run AI data system regression suite
+        shell: pwsh
+        run: |
+          $tests = git ls-files 'ai-data-analysis/*.test.mjs'
+          if (!$tests) { throw 'No regression tests found' }
+          node --test @tests

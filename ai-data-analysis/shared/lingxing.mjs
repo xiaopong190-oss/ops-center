@@ -63,7 +63,11 @@ export class LingxingClient {
     if (response.status === 429 && attempt < 3) { await this.pause(1000 * 2 ** attempt); return this.read(path,body,attempt+1); }
     if (response.status === 401 && attempt === 0) { this.token=null; return this.read(path,body,1); }
     if (!response.ok) throw new Error(`领星业务 HTTP ${response.status}`);
-    const result=await response.json();
+    // Preserve long Lingxing identifiers when a detail snapshot is written back.
+    const result=path===FBA_DETAIL_PATH && typeof response.text==='function'
+      ? JSON.parse((await response.text()).replace(/"(?:\\.|[^"\\])*"|-?\d+(?:\.\d+)?(?:[eE][+-]?\d+)?/g,
+        token=>/^-?\d{16,}$/.test(token)?JSON.stringify(token):token))
+      : await response.json();
     if (String(result.code) === '3001008' && attempt < 3) { await this.pause(1100 * 2 ** attempt); return this.read(path,body,attempt+1); }
     if (String(result.code) !== '0') throw new Error(`领星业务返回错误码 ${String(result.code).replace(/[^\w-]/g,'').slice(0,32)}`);
     if (path === FBA_LIST_PATH) {
@@ -83,6 +87,21 @@ export class LingxingClient {
       throw new Error('领星响应结构变化，已停止同步');
     }
     return result;
+  }
+  async writeFreight(order){
+    const token=await this.tokenValue();
+    const body={data:[order]},timestamp=String(Math.floor(this.now()/1000));
+    const url=new URL('/erp/sc/routing/storage/shipment/updateListLogistics',ORIGIN);
+    const app_key=this.appId;
+    url.search=new URLSearchParams({app_key,timestamp,sign:sign({...body,app_key,timestamp,access_token:token},app_key)});
+    let response;
+    try{
+      response=await this.fetchImpl(url,{method:'POST',redirect:'error',signal:AbortSignal.timeout(30000),
+        headers:{'Content-Type':'application/json',Authorization:'Bearer '+token},body:JSON.stringify(body)});
+    }catch{throw Error('领星写回网络异常，提交结果未知，请回查原单');}
+    if(!response.ok)throw Error('领星写回 HTTP '+response.status+'，请回查原单');
+    const result=await response.json();
+    if(String(result.code)!=='0'||result.error_details?.length)throw Error('领星拒绝写回：'+(result.error_details?.join('；')||result.message||result.code));
   }
   orderDetails(ids) {
     if (!Array.isArray(ids) || !ids.length || ids.length > 200 || ids.some(id=>!/^\d{3}-\d{7}-\d{7}$/.test(id))) throw new Error('亚马逊订单号格式错误或数量超过200');

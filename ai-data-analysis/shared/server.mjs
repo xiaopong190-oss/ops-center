@@ -202,7 +202,10 @@ export function service({directory,providers=connections(),client=providers.sour
   return server;
 }
 if (process.argv[1] && resolve(process.argv[1])===fileURLToPath(import.meta.url)) {
+  const businessMcp=process.env.LINGXING_TRANSPORT==='business-mcp'
+    ? await (await import('./lingxing-business-mcp.mjs')).localBusinessMcp() : null;
   service({
+    providers:connections(process.env,{businessMcp}),
     directory:process.env.LINGXING_DATA_DIR || join(homedir(),'.ai-data-analysis','live-snapshots')
   }).listen(4188,'127.0.0.1',()=>console.log('AI 数据分析系统 http://127.0.0.1:4188/system/'));
 }

@@ -690,7 +690,7 @@ test('场景8：端到端（首页进入、工作台、同步、改价、月结�
   assert.equal(syncRes.data.dataMode, 'demo');
 
   // 3. Rating BEFORE price change
-  const ratingBefore = await getJson('/api/logistics/ratings');
+  const ratingBefore = await getJson('/api/logistics/ratings?now=2026-06-30');
   const slowBefore = ratingBefore.ratings.find(r => r.carrierId === 'CARRIER-SLOW');
   const apexBefore = ratingBefore.ratings.find(r => r.carrierId === 'CARRIER-APEX');
   assert.ok(slowBefore && apexBefore);
@@ -736,7 +736,7 @@ test('场景8：端到端（首页进入、工作台、同步、改价、月结�
   assert.ok(adjStmt, '跨月/冻结后变更必须生成引用原账单的调整单');
 
   // 6. Rating AFTER price increase -> pricePoints decreases explainably
-  const ratingAfter = await getJson('/api/logistics/ratings');
+  const ratingAfter = await getJson('/api/logistics/ratings?now=2026-06-30');
   const apexAfter = ratingAfter.ratings.find(r => r.carrierId === 'CARRIER-APEX');
   assert.ok(apexAfter.weightedUnitPrice > apexBefore.weightedUnitPrice);
   assert.ok(apexAfter.scoreBreakdown.pricePoints <= apexBefore.scoreBreakdown.pricePoints);
@@ -1136,8 +1136,8 @@ test('场景10：真实模式拒绝演示同步写入，演示账簿与真实账
   assert.equal(demoFeeStmt.defectDeductionAmount, '88.00');
 
   // Ratings also strictly use their own ledger
-  const liveRatings = (await (await fetch(liveBase + '/api/logistics/ratings')).json()).ratings;
-  const demoRatings = (await (await fetch(demoBase + '/api/logistics/ratings')).json()).ratings;
+  const liveRatings = (await (await fetch(liveBase + '/api/logistics/ratings?now=2026-06-30')).json()).ratings;
+  const demoRatings = (await (await fetch(demoBase + '/api/logistics/ratings?now=2026-06-30')).json()).ratings;
   assert.equal(liveRatings.length, 1);
   assert.equal(liveRatings[0].carrierId, 'CARRIER-LIVE');
   assert.equal(liveRatings[0].defectShipmentCount, 0);

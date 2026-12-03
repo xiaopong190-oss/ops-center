@@ -566,7 +566,7 @@ function norm(id,raw){
   ['bad','plan'].forEach(k=>{if(!Array.isArray(d.reviews[k]))d.reviews[k]=[];});
   const p=productFor(d);
   if(p){
-    Object.assign(d,{sid:p.sid,sku:p.sku,asin:p.asin,name:p.name,owner:d.syncedOwner||p.operatorName||d.owner,site:p.site,store:window.systemData.shops.find(s=>s.sid===p.sid)?.name});
+    Object.assign(d,{sid:p.sid,sku:p.sku,asin:p.asin,name:p.name,owner:d.ownerSelected?d.owner:d.syncedOwner||p.operatorName||d.owner,site:p.site,store:window.systemData.shops.find(s=>s.sid===p.sid)?.name});
     d.content.frontUrl=p.url;
     Object.assign(d.econ,{price:p.price,cogs:p.cogs,head:p.head,fba:p.fba,commission:p.price>0?100*p.commission/p.price:null});
   }
@@ -814,17 +814,26 @@ async function syncOneLink(l,dates,background){
       const fallback=(Array.isArray(reported)?reported:[reported]).filter(n=>typeof n==='string'&&n.trim()).map(n=>n.trim());
       const name=[...new Set(listing?.rows?.length?listing.rows:fallback)].join('、');
       let ownerPatch={};
-      if(name)ownerPatch={owner:name,syncedOwner:name};
+      if(name)ownerPatch={owner:name,syncedOwner:name,ownerSelected:false};
       else if(Array.isArray(listing?.rows)&&currentLink.syncedOwner===currentLink.owner)ownerPatch={owner:'',syncedOwner:''};
       save(id,{...ownerPatch,lingxingUpdate:{...result,scope,range:dates?'custom':range}});
     }
   }catch(error){syncErrors.set(id,'同步失败：'+error.message);}
   finally{syncPending.delete(id);render(!background);}
 }
-function header(){
+function sharedOperatorNames(){
   const master=window.systemData;
   const people=[...(master?.operatorNames||[]),...(master?.products||[]).map(p=>p.operatorName),...state.links.map(l=>l.owner)];
-  const owners=[...new Set(people.flatMap(ownerNames))].sort((a,b)=>a.localeCompare(b,'zh-CN'));
+  return [...new Set(people.flatMap(ownerNames))].sort((a,b)=>a.localeCompare(b,'zh-CN'));
+}
+function ownerPicker(link){
+  const current=link?.owner||'',names=sharedOperatorNames();
+  if(current&&!names.includes(current))names.unshift(current);
+  const attrs=link?'id="'+esc(fid(link,'owner'))+'" data-f="owner"':'name="owner"';
+  return '<select class="in" aria-label="负责运营" '+attrs+'><option value="">未分配</option>'+names.map(name=>'<option value="'+esc(name)+'"'+(name===current?' selected':'')+'>'+esc(name)+'</option>').join('')+'</select>';
+}
+function header(){
+  const owners=sharedOperatorNames();
   const sites=[...new Set(state.links.map(l=>l.site).filter(Boolean))].sort();
   const o=(v,cur)=>`<option value="${esc(v)}"${v===cur?' selected':''}>${esc(v)}</option>`;
   return `<header class="top">
@@ -844,7 +853,7 @@ function addForm(){
   const f=(id,label,ph,req,type)=>`<label class="fact" for="add-${id}">${label}<input class="in" id="add-${id}" name="${id}" type="${type||'text'}" placeholder="${esc(ph)}"${req?' required':''}></label>`;
   return `<form class="panel addbox" data-form="add">
   <div class="ph"><h2>新增链接</h2><span class="hint">一个 SKU 在一个帐号 / 店铺 / 站点下算一条链接</span></div>
-  <div class="facts">${window.trackerSourceMode?f('productUrl','Amazon 产品链接','粘贴含 ASIN 的商品详情页链接'):''}${f('sku',window.trackerSourceMode?'SKU（未填链接时必填）':'SKU *','如 TCQ100',!window.trackerSourceMode)}${window.systemData?.trackerScoped?f('asin','ASIN','选填，用于区分同店铺 SKU'):''}${f('name','品名','如 探测器')}${f('account','帐号','如 烈森拓创')}${window.systemData?`<label class="fact">店铺 / 站点<select name="sid" required><option value="">选择店铺</option>${window.systemData.shops.map(s=>`<option value="${esc(s.sid)}">${esc(s.name)} · ${esc(s.site)} · ${esc(s.sid)}</option>`).join('')}</select></label>`:f('store','店铺','如 HS')+f('site','站点 *','如 US / UK / DE',true)}${f('owner','负责运营','如 stella')}${f('launchDate','计划上架日','', false,'date')}${f('issue','当前问题点','如 缺红人视频')}</div>
+  <div class="facts">${window.trackerSourceMode?f('productUrl','Amazon 产品链接','粘贴含 ASIN 的商品详情页链接'):''}${f('sku',window.trackerSourceMode?'SKU（未填链接时必填）':'SKU *','如 TCQ100',!window.trackerSourceMode)}${window.systemData?.trackerScoped?f('asin','ASIN','选填，用于区分同店铺 SKU'):''}${f('name','品名','如 探测器')}${f('account','帐号','如 烈森拓创')}${window.systemData?`<label class="fact">店铺 / 站点<select name="sid" required><option value="">选择店铺</option>${window.systemData.shops.map(s=>`<option value="${esc(s.sid)}">${esc(s.name)} · ${esc(s.site)} · ${esc(s.sid)}</option>`).join('')}</select></label>`:f('store','店铺','如 HS')+f('site','站点 *','如 US / UK / DE',true)}${window.trackerSourceMode?fact('负责运营',ownerPicker()):f('owner','负责运营','如 stella')}${f('launchDate','计划上架日','', false,'date')}${f('issue','当前问题点','如 缺红人视频')}</div>
   <div class="acts"><button class="btn primary" type="submit">创建</button><button class="btn" type="button" data-act="add-cancel">取消</button></div></form>`;
 }
 
@@ -1159,7 +1168,7 @@ function ownerLabel(l){
   return owners?.error?'负责人读取失败':Array.isArray(owners?.rows)?'领星未分配':'待同步';
 }
 function detailHead(l,c){
-  const info=state.editInfo?`<div class="facts">${fact('SKU',inp(l,'sku'))}${window.systemData?.trackerScoped?fact('ASIN',inp(l,'asin')):''}${fact('品名',inp(l,'name'))}${fact('帐号',inp(l,'account'))}${window.systemData?fact('店铺 / 站点','<select class="in" data-shared-shop="'+esc(l.id)+'" '+(productFor(l)?'disabled':'')+'><option value="">选择店铺</option>'+window.systemData.shops.map(s=>'<option value="'+esc(s.sid)+'" '+(shopFor(l)?.sid===s.sid?'selected':'')+'>'+esc(s.name+' · '+s.site+' · '+s.sid)+'</option>').join('')+'</select>'):fact('店铺',inp(l,'store'))+fact('站点',inp(l,'site'))}${fact('负责运营',inp(l,'owner'))}${fact('计划上架日',inp(l,'launchDate',{type:'date'}))}${fact('当前问题点',inp(l,'issue',{ph:'显示在总览矩阵里'}))}</div>`:'';
+  const info=state.editInfo?`<div class="facts">${fact('SKU',inp(l,'sku'))}${window.systemData?.trackerScoped?fact('ASIN',inp(l,'asin')):''}${fact('品名',inp(l,'name'))}${fact('帐号',inp(l,'account'))}${window.systemData?fact('店铺 / 站点','<select class="in" data-shared-shop="'+esc(l.id)+'" '+(productFor(l)?'disabled':'')+'><option value="">选择店铺</option>'+window.systemData.shops.map(s=>'<option value="'+esc(s.sid)+'" '+(shopFor(l)?.sid===s.sid?'selected':'')+'>'+esc(s.name+' · '+s.site+' · '+s.sid)+'</option>').join('')+'</select>'):fact('店铺',inp(l,'store'))+fact('站点',inp(l,'site'))}${fact('负责运营',window.trackerSourceMode?ownerPicker(l):inp(l,'owner'))}${fact('计划上架日',inp(l,'launchDate',{type:'date'}))}${fact('当前问题点',inp(l,'issue',{ph:'显示在总览矩阵里'}))}</div>`:'';
   const del=state.delAsk===l.id?`<span class="hint">删除这条链接和它所有阶段的记录？</span><button class="btn danger" data-act="del-yes">删除</button><button class="btn" data-act="del-no">取消</button>`
     :`<button class="btn" data-act="info">${state.editInfo?'收起':'编辑信息'}</button><button class="btn" data-act="del-ask">删除</button>`;
   return `<div class="panel"><div class="dh"><div style="display:flex;flex-direction:column;gap:4px;min-width:0">
@@ -1871,6 +1880,7 @@ app.addEventListener('change',e=>{
   const k=t.dataset.kind;let v=k==='bool'?t.checked:k==='num'?(t.value===''?null:Number(t.value)):t.value.trim();
   if(k==='num'&&v!==null&&!isFinite(v))v=null;
   const path=t.dataset.f;const top=path.split('.')[0];
+  if(path==='owner'&&window.trackerSourceMode){save(l.id,{owner:v,syncedOwner:'',ownerSelected:true});return;}
   if(!path.includes('.')){if(path==='sku'&&!v){toast('SKU 不能为空');render(true);return;}save(l.id,{[path]:v});return;}
   if(/^promo\.(?:phases\.\d+\.)?(?:start|end)$/.test(path)&&v){
     const group=getPath(l,path.slice(0,path.lastIndexOf('.')));
@@ -1912,6 +1922,7 @@ app.addEventListener('submit',e=>{
     if(!fd.sku||!fd.site)return;
     const id=(fd.sku+'-'+(fd.store||fd.account||'x')+'-'+fd.site).toLowerCase().replace(/[^a-z0-9_-]+/g,'-').replace(/^-+|-+$/g,'').slice(0,60)+'-'+Math.random().toString(36).slice(2,6);
     const doc=Object.assign(strip(norm(id,{})),fd,{updatedAt:new Date().toISOString()});
+    if(window.trackerSourceMode&&fd.owner)doc.ownerSelected=true;
     state.links.push(norm(id,doc));state.adding=false;state.sel=id;state.view=window.systemData?.trackerScoped?'perf':'logistics';
     try{localStorage.setItem('xp-view',state.view);}catch(_){}
     render(true);

@@ -59,9 +59,10 @@ test('日期选择从同一份已同步报表恢复，大屏与各 Tab 使用相
     reads.push(q);
     return {ok:true,json:async()=>({...snap(),from:q.get('from'),to:q.get('to'),syncedAt:new Date().toISOString()})};
   });
-  const range={range:'custom',from:'2026-11-02',to:'2026-11-08'};
+  const range={range:'custom',from:'2024-11-02',to:'2024-11-08'};
   await ctx.syncLink(range);
   const report=ctx.syncedReport(link);
+  report.syncedAt='2024-11-09T12:00:00Z';
   for(const view of ['overview','360','logistics','content','promo','reviews','perf']){
     ctx.state.view=view;
     assert.equal(await ctx.syncLink(),report);
@@ -109,6 +110,7 @@ test('前台自动更新的五分钟边界、后台标签页和同款在途请�
   const ctx=vm.createContext({window:{trackerSourceMode:'live'},document:{hidden:false},state,current:()=>l,filtered:()=>[l],
     Date:class extends Date{static now(){return now;}},syncScope:()=>l.id,syncPending:new Set(),syncErrors:new Map(),
     reportSelection:()=>({range:'4w'}),reportKey:()=>l.id,
+    reportIsCurrent:(_link,snap)=>now-Date.parse(snap.syncedAt)<300000,
     syncedReport:()=>({scope:l.id,syncedAt:new Date(updated).toISOString(),modules:{weekly:{rows:[]}}})});
   vm.runInContext("const stageSyncAttempts=new Map();"+block('const reportTabs=','document.addEventListener(\'visibilitychange\''),ctx);
   ctx.syncLink=()=>{calls++;vm.runInContext("stageSyncAttempts.set('a',Date.now())",ctx);};

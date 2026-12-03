@@ -776,6 +776,14 @@ function reportSelection(l){
 function reportKey(l,selection){
   return JSON.stringify([syncScope(l),selection.range||'4w',...(selection.range==='custom'?[selection.from,selection.to]:[])]);
 }
+function reportIsCurrent(l,snap,selection){
+  if(!snap||reportKey(l,snap)!==reportKey(l,selection))return false;
+  const updated=Date.parse(snap.syncedAt);
+  if(!Number.isFinite(updated))return false;
+  // Retain a selected historical period until the operator asks to refresh it.
+  const closed=selection.range==='custom'&&selection.to<new Date().toISOString().slice(0,10);
+  return closed||Date.now()-updated<300000;
+}
 function selectReport(l,selection){
   reportSelections.set(syncScope(l),selection);
   syncLink(selection,false,l);
@@ -816,7 +824,7 @@ function syncLink(selection,background=false,l=current(filtered()),refresh=false
       if(latest&&syncScope(latest)===scope)return syncLink(selection,background,latest,refresh);
     });
   }
-  if(!refresh&&snap&&reportKey(l,snap)===request&&Date.now()-Date.parse(snap.syncedAt)<300000){
+  if(!refresh&&reportIsCurrent(l,snap,selection)){
     if(reportSelections.get(scope)===selection)reportSelections.delete(scope);
     syncErrors.delete(l.id);render(!background);return Promise.resolve(snap);
   }
@@ -1191,8 +1199,7 @@ function refreshStage360(){
   const l=current(filtered());
   if(!l?.sid||syncPending.has(l.id))return;
   const selection=reportSelection(l),key=reportKey(l,selection),snap=syncedReport(l);
-  const updated=snap&&reportKey(l,snap)===key?Date.parse(snap.syncedAt)||0:0;
-  if(Date.now()-Math.max(updated,stageSyncAttempts.get(key)||0)<300000)return;
+  if(reportIsCurrent(l,snap,selection)||Date.now()-(stageSyncAttempts.get(key)||0)<300000)return;
   syncLink(selection,true,l);
 }
 document.addEventListener('visibilitychange',refreshStage360);

@@ -69,7 +69,7 @@ export async function loadTrackerDays(read,{sid,asin,msku,byAsin,start,end,curre
 export async function loadTrackerWeeks(read,scope){
   const days=await loadTrackerDays(read,{...scope,currency:'CNY',requireCny:true});
   const byDate=new Map(days.map(row=>[row.date,row]));
-  const fields={sessions:'sessions_total',units:'volume',sales:'amount',adSpend:'spend',
+  const fields={orders:'order_items',sessions:'sessions_total',units:'volume',sales:'amount',adSpend:'spend',
     adSales:'ad_sales_amount',adOrders:'ad_order_quantity',returns:'return_goods_count'};
   const weeks=[];
   for(let time=Date.parse(scope.start);time<=Date.parse(scope.end);time+=86400000){

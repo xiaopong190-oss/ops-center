@@ -473,12 +473,19 @@ function unitEcon(l,price,rr){
 function perfCalc(l,recs){
   const S={},has={};PF.forEach(k=>{S[k]=0;});
   recs.forEach(r=>PF.forEach(k=>{if(num(r[k])){S[k]+=r[k];has[k]=true;}}));
+  if(window.trackerSourceMode){
+    for(const key of PF){
+      if(!recs.length||recs.some(r=>!num(r[key]))){has[key]=false;S[key]=null;}
+    }
+  }
   const div=(a,b)=>has[a]&&has[b]&&S[b]>0?S[a]/S[b]:null;
   const price=has.sales&&S.units>0?S.sales/S.units:(num(l.econ.price)?l.econ.price:null);
-  const cvr=div('units','sessions'),retRate=div('returns','units'),cpa=div('adSpend','adOrders'),acos=div('adSpend','adSales'),tacos=div('adSpend','sales'),adShare=div('adOrders','units');
+  const complete=(key)=>recs.length>0&&recs.every(r=>num(r[key]));
+  const cvr=window.trackerSourceMode?(complete('orders')&&complete('sessions')&&S.sessions>0?recs.reduce((n,r)=>n+r.orders,0)/S.sessions:null):div('units','sessions');
+  const retRate=div('returns','units'),cpa=div('adSpend','adOrders'),acos=div('adSpend','adSales'),tacos=div('adSpend','sales'),adShare=div('adOrders','units');
   const ue=unitEcon(l,price,retRate);
   const preAd=ue&&has.units?ue.unit*S.units:null;
-  const net=preAd!=null?preAd-S.adSpend:null;
+  const net=preAd!=null&&(!window.trackerSourceMode||has.adSpend&&has.returns&&has.sales&&!ue.missing.length)?preAd-S.adSpend:null;
   const beTacos=ue?ue.unit/ue.price:null;
   const cpaUnits=num(cpa)&&ue&&ue.unit>0?cpa/ue.unit:null;
   const beCpa=ue?(S.adOrders>0&&S.units>0?ue.unit*S.units/S.adOrders:ue.unit):null;
@@ -675,6 +682,7 @@ function writeErr(e){const c=e&&e.code;toast(c==='quota_exceeded'?'存储已满�
 function save(id,patch){
   const i=state.links.findIndex(l=>l.id===id);if(i<0)return;
   const stamp=new Date().toISOString();
+  if(db&&patch.lingxingUpdate)return db.doc('links/'+id).update({...patch,updatedAt:stamp});
   state.links[i]=norm(id,merge(state.links[i],Object.assign({},patch,{updatedAt:stamp})));
   render(true);
   if(db)db.doc('links/'+id).update(Object.assign({},patch,{updatedAt:stamp})).catch(writeErr);
@@ -753,7 +761,7 @@ function syncControl(){
   const snapshot=l?.lingxingUpdate?.scope===syncScope(l||{})?l?.lingxingUpdate:null;
   const total=field=>snapshot.metrics?(snapshot.metrics[field]??'—'):snapshot.hours.length && snapshot.hours.every(row=>row[field]!=null && row[field]!=='' && Number.isFinite(Number(row[field])))
     ?snapshot.hours.reduce((sum,row)=>sum+Number(row[field]),0).toLocaleString('zh-CN',{maximumFractionDigits:2}):'—';
-  const summary=snapshot?'<span>'+esc(snapshot.from)+' 至 '+esc(snapshot.to)+' · 订单 '+total('orders')+' · 销量 '+total('units')+' · 销售额 '+esc(snapshot.metrics?.currency||snapshot.currency)+total('sales')+' · 更新于 '+esc(new Date(snapshot.syncedAt).toLocaleString('zh-CN'))+'</span>':'';
+  const summary=snapshot?'<span>'+esc(snapshot.from)+' 至 '+esc(snapshot.to)+' · 订单 '+total('orders')+' · 销量 '+total('units')+' · 销售额 '+esc(snapshot.metrics?.currency||snapshot.currency)+total('sales')+' · 最近取数（本地时间） '+esc(new Date(snapshot.syncedAt).toLocaleString('zh-CN'))+'</span>':'';
   return '<div class="controls" aria-live="polite"><button class="btn primary" data-act="sync-link" '+(!state.links.length||batchRunning?'disabled':'')+'>'+(batchRunning?'正在同步…':'更新全部跟踪款')+'</button><span>'+esc(batchStatus)+'</span>'+choose+'<button class="btn" data-act="view" data-v="360" '+(!l?'disabled':'')+'>查看 ASIN 360</button><span>'+esc(l?(l.store||l.sid)+' · '+(l.asin||l.sku):'请先添加产品链接')+'</span>'+summary+(snapshot?.warning?'<span>'+esc(snapshot.warning)+'</span>':'')+(l&&syncErrors.has(l.id)?'<span>'+esc(syncErrors.get(l.id))+'</span>':'')+'</div>';
 }
 const linkRuns=new Map();
@@ -764,7 +772,7 @@ async function syncAllTracked(){
   if(!ids.length)return;
   batchRunning=true;
   let done=0;
-  const failed=[];
+  const failed=[],partial=[];
   try{
     for(const id of ids){
       const l=state.links.find(link=>link.id===id);
@@ -772,23 +780,27 @@ async function syncAllTracked(){
       batchStatus='同步 '+(done+1)+' / '+ids.length+' · '+(l.sku||l.asin||'未填写 SKU');render(true);
       if(l.sid)await syncLink(undefined,true,l);
       if(!l.sid||syncErrors.has(id))failed.push((l.sku||l.asin||id)+'（'+(syncErrors.get(id)||'缺少店铺')+'）');
+      else{
+        const latest=state.links.find(x=>x.id===id);
+        if(latest?.lingxingUpdate?.warning)partial.push((l.sku||l.asin)+'（'+latest.lingxingUpdate.warning+'）');
+      }
       done++;
     }
-    batchStatus='已更新 '+(done-failed.length)+' / '+done+' 款'+(failed.length?' · '+failed.join('、'):'');
+    batchStatus='已更新 '+(done-failed.length-partial.length)+' / '+done+' 款'+(partial.length?' · 部分更新 '+partial.join('、'):'')+(failed.length?' · '+failed.join('、'):'');
   }finally{batchRunning=false;render(true);}
 }
 function syncLink(dates,background=false,l=current(filtered())){
   if(!l?.sid)return;
-  const active=linkRuns.get(l.id),scope=syncScope(l);
+  const active=linkRuns.get(l.id),scope=syncScope(l),request=JSON.stringify([scope,state.range,dates?.from,dates?.to]);
   if(active){
-    if(active.scope===scope)return active.pending;
+    if(active.request===request)return active.pending;
     return active.pending.then(()=>{
       const latest=state.links.find(item=>item.id===l.id);
       if(latest&&syncScope(latest)===scope)return syncLink(dates,background,latest);
     });
   }
   const pending=syncOneLink(l,dates,background).finally(()=>linkRuns.delete(l.id));
-  linkRuns.set(l.id,{scope,pending});return pending;
+  linkRuns.set(l.id,{request,pending});return pending;
 }
 async function syncOneLink(l,dates,background){
   if(!l?.sid||syncPending.has(l.id))return;
@@ -806,7 +818,7 @@ async function syncOneLink(l,dates,background){
       const name=result.candidates[0].owner;
       if(name&&names.size===1)save(id,{owner:name,syncedOwner:name});
     }
-    if(!response.ok||!Array.isArray(result.hours))throw Error(result.error||'领星返回的数据无法读取');
+    if(!response.ok||!Array.isArray(result.hours)||!result.metrics||!Number.isFinite(Date.parse(result.syncedAt)))throw Error(result.error||'领星返回的数据无法读取');
     const currentLink=state.links.find(item=>item.id===id);
     if(currentLink && syncScope(currentLink)===scope){
       asinChoices.delete(scope);
@@ -816,7 +828,10 @@ async function syncOneLink(l,dates,background){
       let ownerPatch={};
       if(name)ownerPatch={owner:name,syncedOwner:name,ownerSelected:false};
       else if(Array.isArray(listing?.rows)&&currentLink.syncedOwner===currentLink.owner)ownerPatch={owner:'',syncedOwner:''};
-      save(id,{...ownerPatch,lingxingUpdate:{...result,scope,range:dates?'custom':range}});
+      const missing=Object.entries(result.modules||{}).filter(([,v])=>v?.error).map(([key])=>key);
+      const labels={daily:'日报',weekly:'周报',listingOwners:'负责人',campaignBudgets:'活动预算',campaigns:'广告活动',keywords:'搜索词',reviews:'评论',shipments:'货件',dispatch:'发货单',stockAge:'库龄',warehouses:'分仓库存',afterSales:'售后',fees:'费用',settlement:'结算',logs:'日志'};
+      const warning=[result.warning,missing.length?'未更新：'+missing.map(k=>labels[k]||k).join('、'):''].filter(Boolean).join(' · ');
+      await save(id,{...ownerPatch,lingxingUpdate:{...result,warning,scope,range:dates?'custom':range}});
     }
   }catch(error){syncErrors.set(id,'同步失败：'+error.message);}
   finally{syncPending.delete(id);render(!background);}
@@ -896,7 +911,7 @@ function overview(L){
   const rows=D.map(({l,s,p})=>`<div class="mx-row">
     <div class="mx-name"><span><span class="sku">${esc(l.sku)}</span> <span class="pn">${esc(l.name)}</span></span><span class="ac">${esc(acct(l))}</span>${l.issue?`<span class="is">${esc(l.issue)}</span>`:''}</div>
     ${[['logistics',s.ship],['logistics',s.port],['content',s.content],['promo',s.promo],['reviews',s.reviews],['perf',p]].map(([v,c])=>`<button class="cell t-${c.tone}" data-act="go" data-v="${v}" data-id="${esc(l.id)}"><span class="l"><span class="dot"></span>${esc(c.label)}</span>${c.sub?`<span class="s">${esc(c.sub)}</span>`:''}</button>`).join('')}
-    <div class="owner"><span>${esc(window.trackerSourceMode?ownerLabel(l):l.owner||'—')}</span><small>${l.updatedAt?short(l.updatedAt.slice(0,10))+' 更新':''}</small></div></div>`).join('');
+    <div class="owner"><span>${esc(window.trackerSourceMode?ownerLabel(l):l.owner||'—')}</span><small>${l.updatedAt?short(l.updatedAt.slice(0,10))+' 记录变更':''}</small></div></div>`).join('');
   const legend=[['done','已完成'],['doing','进行中'],['wait','未开始 / 等待'],['risk','有风险'],['block','阻塞 / 需处理']].map(([t,n])=>`<span class="t-${t}" style="background:none"><span class="dot"></span><span style="color:var(--fg2)">${n}</span></span>`).join('');
   const risks=[];
   D.forEach(({l,s,p})=>{
@@ -1991,7 +2006,14 @@ function localDb(){
     doc:path=>({
       onSnapshot:cb=>watch(()=>cb({exists:!!data[path],data:()=>data[path]})),
       set:o=>{data[path]=clone(o);flush();return Promise.resolve();},
-      update:o=>{if(!data[path])return Promise.reject({code:'invalid_argument'});data[path]=merge(data[path],clone(o));flush();return Promise.resolve();},
+      update:async o=>{
+        if(!data[path])throw Error('记录已移除');
+        const updated=merge(data[path],clone(o));
+        if(o.lingxingUpdate)updated.lingxingUpdate=clone(o.lingxingUpdate);
+        const next={...data,[path]:updated};
+        try{localStorage.setItem(KEY,JSON.stringify(next));}catch{throw Error('浏览器存储失败，请检查可用空间');}
+        data=next;subs.forEach(f=>f());
+      },
       delete:()=>{delete data[path];flush();return Promise.resolve();}
     })
   };

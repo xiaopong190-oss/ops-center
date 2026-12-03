@@ -16,6 +16,10 @@ jobs:
           node-version: 24
       - run: npm ci --prefix ai-data-analysis --ignore-scripts
       - run: node --test modules/new-product-tracker/*.test.mjs ai-data-analysis/*.test.mjs ai-data-analysis/shared/*.test.mjs ai-data-analysis/logistics/*.test.mjs
+      - name: Verify tracker workflows in isolated Chrome
+        run: |
+          npm install --prefix "$RUNNER_TEMP/tracker-browser" --ignore-scripts --no-audit --no-fund playwright@1.56.1
+          PLAYWRIGHT_PATH="$RUNNER_TEMP/tracker-browser/node_modules/playwright" node modules/new-product-tracker/browser-smoke.mjs
   merge:
     needs: regression
     if: github.event.pull_request.draft == false

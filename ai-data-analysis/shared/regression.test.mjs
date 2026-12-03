@@ -207,3 +207,28 @@ test('新品入口按指定商品取数，小时趋势只请求所选单店铺�
   assert.deepEqual(trend.hours,[{hour:'09',orders:1,units:2,sales:'12.00'}]);
   assert.deepEqual(requests[0].args,{sids:'1',date_start:'2026-10-04',date_end:'2026-10-31',summary_field:'asin',summary_field_value:'B00000000B'});
 });
+test('指定商品最新报表：日期边界、币种、营业日和小时，以及部分失败时间',async t=>{
+  const dir=await mkdtemp(join(tmpdir(),'tracker-latest-'));
+  const asin='B012345678',sid='1',calls=[];
+  const start='2026-07-01',end='2026-09-30';
+  const client={trackerRead:async(path,args)=>{
+    calls.push(args);
+    if(path.includes('ByHour'))throw Error('小时报表超时');
+    const row={asins:[{sid:1,asin}],asin,order_items:2,volume:4,sessions_total:10,spend:0,amount:args.currency_code==='CNY'?80:10,
+      currency_icon:args.currency_code==='CNY'?'￥':'£',rdate:end};
+    return {data:{total:1,list:[row]}};
+  }};
+  const server=service({directory:dir,client,loadModel:async()=>({shops:[{sid,currency:'GBP'}],products:[],rows:[],from:start,to:end})});
+  server.listen(0,'127.0.0.1');await once(server,'listening');
+  t.after(async()=>{await new Promise(r=>server.close(r));await rm(dir,{recursive:true,force:true});});
+  const get=(from,to)=>fetch('http://127.0.0.1:'+server.address().port+'/api/tracker/hourly?'+new URLSearchParams({sid,sku:'S',asin,range:'4w',latest:'1',from,to}));
+  for(const [from,to] of [['2026-06-30',end],[end,start],['2026-02-30',end],[start,'2099-01-01']])assert.equal((await get(from,to)).status,400);
+  assert.equal(calls.length,0);
+  const before=Date.now(),response=await get(start,end);
+  assert.equal(response.status,200);const report=await response.json();
+  assert.equal(report.from,start);assert.equal(report.to,end);
+  assert.ok(Date.parse(report.syncedAt)>=before&&Date.parse(report.syncedAt)<=Date.now());
+  assert.equal(report.metrics.sales,10);assert.equal(report.trialMetrics.sales,80);
+  assert.equal(report.modules.daily.rows[0].order_items,2);assert.equal(report.modules.weekly.rows.at(-1).orders,null);
+  assert.equal(report.hours.length,0);assert.match(report.warning,/小时/);
+});

@@ -38,7 +38,7 @@ test('链接指定单品后点击更新，查询只包含选定店铺和 ASIN，
     save:(id,patch)=>Object.assign(state.links.find(item=>item.id===id),patch),
     fetch:async url=>{
       calls.push(new URL(url,'http://localhost'));
-      return {ok:!fail,json:async()=>fail?{error:'断线'}:{hours:[{orders:3,units:4,sales:'12.5'}],currency:'$',syncedAt:'2026-12-02T12:00:00Z'}};
+      return {ok:!fail,json:async()=>fail?{error:'断线'}:{metrics:{orders:3,units:4,sales:12.5},hours:[{orders:3,units:4,sales:'12.5'}],currency:'$',syncedAt:'2026-12-02T12:00:00Z'}};
     }});
   vm.runInContext(script,context);
   assert.equal(context.linkAsin('https://www.amazon.com/dp/B00000000A?ref=test'),link.asin);
@@ -64,7 +64,7 @@ test('批量同步覆盖筛选外的跟踪款，SKU 待选择时保留共同负�
     save:(id,patch)=>Object.assign(links.find(l=>l.id===id),patch),
     fetch:async url=>url.includes('FB100')?{status:409,ok:false,json:async()=>({error:'选择 ASIN',candidates:[
       {asin:'B0GH78L65N',msku:'FB100-HS-US',owner:'张玉堂'},{asin:'B0GWCLDZ2K',msku:'FB100-HS-US-V',owner:'张玉堂'}]})}:
-      {status:200,ok:true,json:async()=>({hours:[],metrics:{},modules:{listingOwners:{rows:[]}}})}});
+      {status:200,ok:true,json:async()=>({syncedAt:'2026-12-03T12:00:00Z',hours:[],metrics:{},modules:{listingOwners:{rows:[]}}})}});
   vm.runInContext(html.slice(html.indexOf('const syncPending='),html.indexOf('function header(){')),scope);
   await scope.syncAllTracked();
   assert.equal(links[0].owner,'张玉堂');assert.equal(links[0].lingxingUpdate,undefined);

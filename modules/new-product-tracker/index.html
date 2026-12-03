@@ -779,9 +779,16 @@ async function syncAllTracked(){
 }
 function syncLink(dates,background=false,l=current(filtered())){
   if(!l?.sid)return;
-  if(linkRuns.has(l.id))return linkRuns.get(l.id);
+  const active=linkRuns.get(l.id),scope=syncScope(l);
+  if(active){
+    if(active.scope===scope)return active.pending;
+    return active.pending.then(()=>{
+      const latest=state.links.find(item=>item.id===l.id);
+      if(latest&&syncScope(latest)===scope)return syncLink(dates,background,latest);
+    });
+  }
   const pending=syncOneLink(l,dates,background).finally(()=>linkRuns.delete(l.id));
-  linkRuns.set(l.id,pending);return pending;
+  linkRuns.set(l.id,{scope,pending});return pending;
 }
 async function syncOneLink(l,dates,background){
   if(!l?.sid||syncPending.has(l.id))return;

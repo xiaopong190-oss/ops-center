@@ -4,6 +4,15 @@
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <title>仓库经营分析大屏 · 跨境电商经营系统</title>
+  <script>
+    {
+      const requested = new URLSearchParams(location.search).get('ui');
+      let preferred;
+      try { preferred = localStorage.getItem('warehouse.ui'); } catch {}
+      document.documentElement.dataset.warehouseUi = ['v1','v2'].includes(requested)
+        ? requested : preferred === 'v1' ? 'v1' : 'v2';
+    }
+  </script>
   <link rel="stylesheet" href="./global-navigation.css" />
   <link rel="stylesheet" href="./warehouse.css" />
 </head>
@@ -37,6 +46,7 @@
         </div>
 
         <div class="wh-toolbar-actions" role="toolbar" aria-label="视图与无障碍控制">
+          <a class="wh-btn wh-btn--ghost wh-version-control" data-warehouse-ui-switch href="?ui=v1">界面版本</a>
           <button type="button" class="wh-btn wh-btn--ghost" id="btnReduceMotion" aria-pressed="false">
             减少动态效果
           </button>
@@ -95,6 +105,30 @@
     </header>
 
     <main id="mainContent" class="wh-main">
+      <section class="wh-section wh-ops-hero wh-v2-only" aria-label="库存与风险总览">
+        <article class="wh-card wh-stock-hero">
+          <div class="wh-stock-hero__main">
+            <div class="wh-stock-hero__copy">
+              <p class="wh-ops-caption"><i aria-hidden="true"></i><span id="whHeroInventoryDate">当前库存</span></p>
+              <h2>可售库存</h2>
+              <p class="wh-stock-hero__total"><strong id="whHeroAvailable">待补</strong><span id="whHeroAvailableUnit" hidden>件</span></p>
+              <p id="whHeroAged" class="wh-stock-hero__aged"></p>
+            </div>
+            <div class="wh-donut-wrap" id="whHeroAgeChart"></div>
+          </div>
+          <div class="wh-stock-hero__footer">
+            <div id="whHeroAgeLegend" class="wh-hero-legend" role="group" aria-label="按库龄段筛选"></div>
+            <a id="whHeroStockLink" class="wh-ops-link" href="?panel=stock" data-panel-shortcut="stock">库存明细 <span aria-hidden="true">→</span></a>
+          </div>
+        </article>
+        <article class="wh-card wh-risk-hero" id="whHeroReview" hidden>
+          <header>
+            <div><h2>风险预警</h2><p id="whHeroReviewMeta" role="status">正在读取全仓复盘…</p></div>
+            <a class="wh-ops-link" data-review-shortcut="review" data-panel-shortcut="review" href="?panel=review">AI 复盘 <span aria-hidden="true">→</span></a>
+          </header>
+          <div class="wh-risk-counts" id="whHeroReviewCounts"></div>
+        </article>
+      </section>
       <section id="warehouseNativeReview" class="wh-section wh-card wh-native-review" aria-labelledby="whReviewTitle" hidden>
         <div class="wh-review-head">
           <div>
@@ -108,8 +142,17 @@
             </select>
           </label>
         </div>
+        <dl class="wh-review-inputs wh-v2-only" id="whReviewInputs" aria-label="复盘取数范围" hidden></dl>
         <p id="whReviewSummary" class="wh-review-summary" hidden></p>
         <div class="wh-review-lanes" id="whReviewPriorities"></div>
+        <details class="wh-review-details wh-v2-only">
+          <summary>分析过程与证据核对</summary>
+          <ol class="wh-review-process">
+            <li><strong>核对来源</strong><span>读取库存、共享订单与结算快照，记录日期、账期和待核项。</span></li>
+            <li><strong>计算并分级</strong><span>独立计算可售天数与仓储费对净销售额的差额，按 P0、P1 展示。</span></li>
+            <li><strong>解释与验证</strong><span>建议逐项关联原始明细。真实模型启用时，继续核验每条建议引用的证据。</span></li>
+          </ol>
+        </details>
         <details class="wh-review-details">
           <summary>复盘周期、告警规则与策略进化</summary>
           <p>洛杉矶时间每天 08:00 出日报、每周一 08:00 出周报、每月 3 日 08:00 复盘上月。库存、订单或费用有新快照时刷新预警。</p>
@@ -125,6 +168,7 @@
       </section>
       <!-- 1. 核心指标：回答“哪项指标异常、影响多大、应查看哪里” -->
       <section class="wh-section wh-section--kpis" aria-label="核心经营指标">
+        <h2 class="wh-ops-section-title wh-v2-only">经营指标</h2>
         <div class="wh-kpi-grid" id="kpiGrid"></div>
         <div class="wh-missing-bar" id="missingFieldsBar" hidden role="status"></div>
       </section>

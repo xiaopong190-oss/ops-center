@@ -246,13 +246,20 @@ function renderTopStatus() {
   badge.className = mInfo.cls;
 
   document.getElementById('periodRangeLabel').textContent = `${s.period.month} · ${s.period.cutoffLabel} (${s.period.timezone})`;
-  document.getElementById('snapshotDateLabel').textContent = `期末快照：${s.kpis.latestSnapshotDate || '待补'} · 数据截至 ${s.dataAsOf}`;
+  const modern = document.documentElement.dataset.warehouseUi === 'v2';
+  const snapshotLabel = document.getElementById('snapshotDateLabel');
+  snapshotLabel.textContent = modern ? '统计数据截至 '+s.dataAsOf
+    : `期末快照：${s.kpis.latestSnapshotDate || '待补'} · 数据截至 ${s.dataAsOf}`;
+  snapshotLabel.title = '所选账期期末快照 '+(s.kpis.latestSnapshotDate || '待补');
 
   const fxText =
     s.currenciesInScope.length > 1
       ? `多币种 (${s.currenciesInScope.join('/')}) → ${s.fx.baseCurrency} · 汇率 ${s.fx.rateDate || '--'} (${s.fx.source || '--'})`
       : `币种：${s.primaryCurrency}`;
-  document.getElementById('currencyFxLabel').textContent = fxText;
+  const currencyLabel = document.getElementById('currencyFxLabel');
+  currencyLabel.title = fxText;
+  currencyLabel.textContent = modern && s.currenciesInScope.length > 1
+    ? '按 '+s.fx.baseCurrency+' 折算 · 汇率 '+(s.fx.rateDate || '待补') : fxText;
 
   const lxBadge = document.getElementById('lingxingStatusBadge');
   if (lxBadge) {
@@ -287,12 +294,74 @@ function renderTopStatus() {
 function overviewQuery(overrides = {}) {
   const s = state.summary;
   return new URLSearchParams({month:s.period.month, sid:s.filters.sid,
-    warehouse:s.filters.warehouseId, age:s.filters.ageBucket, sku:state.filters.skuQuery, ...overrides});
+    warehouse:s.filters.warehouseId, age:s.filters.ageBucket, sku:state.filters.skuQuery,
+    ui:document.documentElement.dataset.warehouseUi, ...overrides});
 }
 
 function metricLink(metric, overrides = {}) {
   const version=window.systemData?.warehouseVersion;
   return './warehouse.html?' + overviewQuery({...overrides,...(version?{snapshot:version}:{}),view:'metric-data',metric});
+}
+
+function updateVersionLinks() {
+  const v2 = document.documentElement.dataset.warehouseUi === 'v2';
+  const target = new URL(location.href);
+  target.searchParams.set('ui', v2 ? 'v1' : 'v2');
+  if (v2 && target.searchParams.get('panel') === 'review') {
+    target.searchParams.delete('panel');
+    target.hash = '';
+  }
+  const snapshot = window.systemData?.warehouseVersion;
+  if (snapshot) target.searchParams.set('snapshot', snapshot);
+  for (const link of document.querySelectorAll('[data-warehouse-ui-switch]')) {
+    link.href = target;
+    link.dataset.targetVersion = v2 ? 'v1' : 'v2';
+    link.textContent = v2 ? 'V2 · 切换经典版' : 'V1 · 切换新版';
+  }
+}
+
+function renderOverviewHero() {
+  if (document.documentElement.dataset.warehouseUi !== 'v2') return;
+  const summary = state.summary;
+  const stock = state.currentInventory;
+  const date = stock ? stock.date : summary.kpis.latestSnapshotDate;
+  const available = stock ? stock.available : date ? summary.kpis.endingUnits : null;
+  const aged = stock ? stock.aged : date ? summary.kpis.agedUnits : null;
+  const bands = stock?.ageDistribution ?? summary.ageDistribution;
+  const known = band => stock ? band.known : Boolean(date);
+  const total = bands.reduce((sum, band) => sum + (known(band) ? band.units : 0), 0);
+  const complete = bands.every(band => known(band) && !band.partial);
+  const highlight = state.filters.ageBucket;
+  const ageValues = bands.filter(band => known(band) && band.units > 0);
+  const value = document.getElementById('whHeroAvailable');
+  value.textContent = (available != null && stock?.availablePartial ? '已知 ' : '') + formatInt(available);
+  document.getElementById('whHeroAvailableUnit').hidden = available == null;
+  document.getElementById('whHeroInventoryDate').textContent = date ? (stock ? '当前快照 · ' : '期末快照 · ')+date : '库存快照待补';
+  document.getElementById('whHeroAged').textContent = '181 天及以上　'+(aged == null ? '待补' : (stock?.agedPartial ? '已知 ' : '')+formatInt(aged)+' 件');
+  const version = window.systemData?.warehouseVersion;
+  const stockLink = document.getElementById('whHeroStockLink');
+  stockLink.href = state.hasDetailTabs
+    ? './warehouse.html?'+overviewQuery({panel:'stock',...(version ? {snapshot:version} : {})})
+    : metricLink('inventory');
+  const chart = document.getElementById('whHeroAgeChart');
+  let offset = 0;
+  const segments = ageValues.map(band => {
+    const length = band.units / total * 100;
+    const circle = '<circle cx="60" cy="60" r="48" pathLength="100" fill="none" stroke="'+band.color+
+      '" stroke-width="10" stroke-dasharray="'+length+' '+(100-length)+'" stroke-dashoffset="'+(-offset)+
+      '" transform="rotate(-90 60 60)" opacity="'+(highlight === 'ALL' || highlight === band.ageBucket ? 1 : 0.32)+'"/>';
+    offset += length;
+    return circle;
+  });
+  const share = complete && total > 0 && aged != null ? (aged / total * 100).toFixed(1)+'%' : null;
+  chart.innerHTML = '<svg viewBox="0 0 120 120" role="img" aria-label="库龄结构图"><circle cx="60" cy="60" r="48" fill="none" stroke="var(--wh-border)" stroke-width="10"/>'+
+    segments.join('')+'</svg><div class="wh-donut-label"><strong>'+escapeHtml(share ?? (total > 0 ? formatInt(total) : '—'))+
+    '</strong><span>'+ (share ? '超龄占库龄件数' : total > 0 ? '已知库龄件数' : '库龄件数') +'</span></div>';
+  document.getElementById('whHeroAgeLegend').innerHTML = bands.map(band=>`
+    <button type="button" data-age-bucket="${escapeHtml(band.ageBucket)}" aria-pressed="${highlight === band.ageBucket}">
+      <i style="background:${band.color}" aria-hidden="true"></i><span>${escapeHtml(band.label)}</span>
+      <strong>${known(band) ? (band.partial ? '已知 ' : '') + formatInt(band.units) : '待补'}</strong>
+    </button>`).join('');
 }
 
 function renderKpis() {
@@ -484,12 +553,17 @@ function renderPrecisionSidebar() {
     const fees=state.settledFees || s.kpis;
     const stockLabel=chosen?chosen.warehouseName+' · '+stock.date:stock.date;
     const top=chosen?.topSkus?.slice(0,3) || [];
+    const tab = chosen?.isAged ? 'aged' : 'stock';
+    const snapshot = window.systemData?.warehouseVersion;
+    const drilldown = overviewQuery({panel:tab,
+      ...(chosen ? {warehouse:chosen.warehouseId,age:chosen.ageBucket} : {}),
+      ...(snapshot ? {snapshot} : {})});
     panel.innerHTML=`<h3 class="wh-precision-title">${chosen?'所选仓库与库龄':'当前库存库龄汇总'}</h3>
       <p class="wh-card__desc">${escapeHtml(stockLabel)}</p>
       <div class="wh-precision-list">${distribution.map(row=>`<div class="wh-bar-row__meta"><span class="wh-age-label">${row.color ? '<i aria-hidden="true" style="background:'+row.color+'"></i>' : ''}${escapeHtml(row.label)}</span>
       <strong class="wh-bar-row__num">${row.known?formatInt(row.units)+' 件':'待补'}</strong></div>`).join('')}</div>
       ${top.length ? '<p class="wh-card__desc">该库龄段库存最多的 SKU</p>'+top.map(row=>`<div class="wh-bar-row__meta"><span>${escapeHtml(row.sku)}</span><strong>${formatInt(row.qty)} 件</strong></div>`).join('') : ''}
-      <a class="wh-ext-link" href="${escapeHtml('./warehouse.html?'+overviewQuery({panel:'stock'}))}">查看当前库存明细 →</a>
+      <a class="wh-ext-link" href="${escapeHtml('./warehouse.html?'+drilldown)}">${tab==='aged'?'查看所选仓库与库龄的超龄明细':'查看当前库存明细'} →</a>
       <hr style="border:0;border-top:1px solid rgba(56,189,248,0.16);width:100%;margin:4px 0">
       <p class="wh-card__desc">${escapeHtml(s.period.month)} · ${state.settledFees?'已结算费用':'MSKU 报表费用'}</p>
       <div class="wh-bar-row__meta"><span>常规仓储费</span><span>${escapeHtml(fees.regularStorageFee.hasData?formatByCurrencySummary(fees.regularStorageFee):'无记录')}</span></div>
@@ -678,6 +752,7 @@ function renderLinkedTrendChart() {
       return `
         <a href="${escapeHtml(metricLink('trend',{...scope,month:t.month}))}" aria-label="查看 ${escapeHtml(t.month)} 费用及销量明细">
         <g>
+          <rect class="wh-trend-hit" x="${cx-stepX/2}" y="${padT}" width="${stepX}" height="${plotH+padB}" fill="transparent" />
           ${
             isActiveMonth
               ? `<rect x="${cx - barW * 0.72}" y="${padT}" width="${barW * 1.44}" height="${plotH}" rx="4" fill="rgba(56,189,248,0.1)" />`
@@ -976,7 +1051,15 @@ function renderAll() {
   recomputeSummary();
   populateFilterOptions();
   renderTopStatus();
+  const reviewScope=document.getElementById('whReviewSelectedScope');
+  if(reviewScope)reviewScope.textContent='手动诊断范围 · '+[
+    state.summary.period.month,
+    ...['filterStore','filterWarehouse','filterAgeBucket'].map(id=>document.getElementById(id).selectedOptions[0]?.label),
+    state.filters.skuQuery
+  ].filter(Boolean).join(' · ');
   renderKpis();
+  renderOverviewHero();
+  updateVersionLinks();
   renderLegend();
   renderWarehouseAgeChart();
   renderPrecisionSidebar();
@@ -1102,14 +1185,17 @@ function bindEvents() {
   });
 
   // Legend click -> filter age bucket
-  document.getElementById('ageLegend').addEventListener('click', (e) => {
-    const btn = e.target.closest('[data-age-bucket]');
-    if (!btn) return;
-    const b = btn.getAttribute('data-age-bucket');
-    state.selectedBlockId = null;
-    state.filters.ageBucket = state.filters.ageBucket === b ? 'ALL' : b;
-    renderAll();
-  });
+  for (const legend of [document.getElementById('ageLegend'),document.getElementById('whHeroAgeLegend')]) {
+    legend.addEventListener('click', event => {
+      const button = event.target.closest('[data-age-bucket]');
+      if (!button) return;
+      const bucket = button.dataset.ageBucket;
+      state.selectedBlockId = null;
+      state.filters.ageBucket = state.filters.ageBucket === bucket ? 'ALL' : bucket;
+      renderAll();
+      legend.querySelector('[data-age-bucket="'+CSS.escape(bucket)+'"]')?.focus({preventScroll:true});
+    });
+  }
 
   // Picking a ranking row highlights its warehouse and updates the trend.
   document.getElementById('ltsfRankingList').addEventListener('click', (e) => {
@@ -1312,6 +1398,13 @@ function bindEvents() {
 
 async function init() {
   readUrlFilters();
+  updateVersionLinks();
+  for (const link of document.querySelectorAll('[data-warehouse-ui-switch]')) {
+    for (const event of ['focus','pointerdown']) link.addEventListener(event,updateVersionLinks);
+    link.addEventListener('click',()=> {
+      try { localStorage.setItem('warehouse.ui', link.dataset.targetVersion); } catch {}
+    });
+  }
   if (new URLSearchParams(location.search).get('view') === 'metric-data') {
     return showWarehouseMetricData(document.querySelector('.wh-shell'),await loadWorkspaceData(),state.filters);
   }

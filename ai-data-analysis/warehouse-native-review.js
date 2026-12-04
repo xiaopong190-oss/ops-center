@@ -5,6 +5,7 @@ const datetime=new Intl.DateTimeFormat('zh-CN',{
   timeZone:'America/Los_Angeles',dateStyle:'short',timeStyle:'short'
 });
 const number=new Intl.NumberFormat('zh-CN',{minimumFractionDigits:2,maximumFractionDigits:2});
+const reportSnapshot=report=>(report?.sourceVersion??report?.evidenceVersion)?.split('|')[2];
 
 function element(tag,text,className){
   const node=document.createElement(tag);
@@ -13,18 +14,21 @@ function element(tag,text,className){
   return node;
 }
 
-function alertLink(alert){
+function alertLink(alert,report){
   const url=new URL('./warehouse.html',location.href);
   const month=new URL(location.href).searchParams.get('month');
   if(month)url.searchParams.set('month',month);
+  url.searchParams.set('ui',document.documentElement.dataset.warehouseUi);
+  const snapshot=reportSnapshot(report);
+  if(snapshot)url.searchParams.set('snapshot',snapshot);
   for(const [name,value] of Object.entries(alert.target))url.searchParams.set(name,value);
   return url;
 }
 
-function alertRow(alert){
+function alertRow(alert,report){
   const item=element('li',null,'wh-review-alert');
   const link=element('a',alert.shop+(alert.product?' · '+alert.product:''));
-  link.href=alertLink(alert);
+  link.href=alertLink(alert,report);
   const statement=element('p',alert.title+' · '+alert.value,'wh-review-signal');
   const scope=element('p',alert.evidence,'wh-card__desc');
   item.append(link,statement,scope,element('p',alert.action,'wh-review-action'));
@@ -49,6 +53,8 @@ function emptyAlertMessage(lane,level,report) {
 function priorityGroup(lane,level,items,report,expanded,onToggle){
   const group=element('section',null,'wh-review-priority wh-review-priority--'+level.toLowerCase());
   group.dataset.reviewCard=lane+'-'+level;
+  group.id='review-card-'+lane+'-'+level;
+  group.tabIndex=-1;
   const heading=element('h4',null,'wh-review-level');
   heading.append(element('span',level,'wh-review-badge'),element('span',levelNames[level]),element('strong',items.length+' 项'));
   group.append(heading);
@@ -57,7 +63,7 @@ function priorityGroup(lane,level,items,report,expanded,onToggle){
     return group;
   }
   const list=element('ul',null,'wh-review-alerts');
-  list.append(...(expanded?items:items.slice(0,3)).map(alertRow));
+  list.append(...(expanded?items:items.slice(0,3)).map(alert=>alertRow(alert,report)));
   group.append(list);
   if(items.length>3){
     const toggle=element('button',expanded?'收起':'查看全部 '+items.length+' 项','wh-btn wh-btn--ghost wh-btn--sm');
@@ -96,7 +102,7 @@ function laneAnalysis(lane,report,modelConfigured) {
     if(!row)continue;
     const item=element('li');
     const link=element('a',row.shop+' · '+row.product);
-    link.href=alertLink(row);
+    link.href=alertLink(row,report);
     item.append(link,element('span',row.value+'。'+point.action));
     list.append(item);
   }
@@ -113,30 +119,85 @@ function openHistory(row){
   return entry;
 }
 
+function renderHomeRisk(status) {
+  const panel=document.getElementById('whHeroReview');
+  if(!panel||document.documentElement.dataset.warehouseUi!=='v2')return;
+  panel.hidden=false;
+  const report=status.live;
+  const pageSnapshot=window.systemData?.warehouseVersion;
+  const matched=Boolean(pageSnapshot && reportSnapshot(report)===pageSnapshot);
+  const meta=document.getElementById('whHeroReviewMeta');
+  if(matched) {
+    meta.textContent='全仓 · '+datetime.format(new Date(report.generatedAt))+'（洛杉矶）';
+  } else {
+    meta.textContent=report?'本页快照与最新复盘批次不同，可查看报告核对范围。':'等待首轮全仓复盘。';
+  }
+  const link=panel.querySelector('[data-review-shortcut]');
+  const url=new URL(location.href);
+  url.searchParams.set('panel','review');
+  url.searchParams.set('ui','v2');
+  if(pageSnapshot)url.searchParams.set('snapshot',pageSnapshot);
+  url.hash='';
+  link.href=url;
+  const groups=groupWarehouseReviewAlerts(matched?report.alerts:[]);
+  const badges=Object.entries(groups).flatMap(([lane,levels])=>Object.entries(levels).map(([level,rows])=>{
+    const target=new URL(url);
+    target.hash='review-card-'+lane+'-'+level;
+    const card=element('a',null,'wh-risk-count wh-risk-count--'+level.toLowerCase());
+    card.href=target;
+    card.dataset.panelShortcut='review';
+    const ready=matched && (lane==='shortage'?report.source.stockRiskFresh:
+      level==='P1'||report.source.pressure?.covered);
+    card.append(element('span',laneNames[lane]),element('small',level,'wh-review-badge'),
+      element('strong',rows.length || (ready?'0':'待核')));
+    return card;
+  }));
+  document.getElementById('whHeroReviewCounts').replaceChildren(...badges);
+}
+
+function renderReviewInputs(host,report) {
+  const source=report?.source;
+  host.hidden=!source;
+  if(!source)return;
+  const pressure=source.pressure;
+  const period=report.feePeriod??pressure?.period??source.agedFees;
+  const readiness=pressure?.covered?(pressure.pending?pressure.pending+' 组待核':'已具备对账数据'):'仓储费或销售额待核';
+  host.replaceChildren(...[
+    ['库存快照',source.inventory??'待补'],['订单截至',source.orders??'待补'],['仓储费用账期',period??'待补'],
+    ['复盘状态',report.provisional?'待来源补齐':readiness]
+  ].map(([label,value])=>{
+    const row=element('div');
+    row.append(element('dt',label),element('dd',value));
+    return row;
+  }));
+}
+
 const root=typeof document==='undefined'?null:document.getElementById('warehouseNativeReview');
-if(root&&window.systemData?.warehouseNativeReview){
+if(root&&window.systemData?.warehouseNativeReview&&!new URLSearchParams(location.search).has('view')){
   const chooser=document.getElementById('whReviewCycle');
   const run=document.getElementById('whReviewRun');
   const summary=document.getElementById('whReviewSummary');
+  const inputs=document.getElementById('whReviewInputs');
   const priorities=document.getElementById('whReviewPriorities');
   const evolution=document.getElementById('whReviewEvolution');
   const audit=document.getElementById('whReviewAudit');
   const history=document.getElementById('whReviewHistory');
   const historyRows=document.getElementById('whReviewHistoryRows');
   const expanded=new Set();
-  let status,signature;
+  let status,signature,focusedLink;
   root.hidden=false;
 
   function render(){
     if(!status)return;
     const report=chooser.value==='live'?status.live:status.reports[chooser.value];
+    renderReviewInputs(inputs,report);
     if(!report){
       run.textContent=status.running?'正在生成复盘报告…':'等待首轮复盘。';
       summary.hidden=true;
       priorities.replaceChildren();
     }else{
       const mode=report.modelState||(status.modelConfigured?'后台规则预警':'后台规则预警 · 模型待接入');
-      const inventory='库存 '+report.source.inventory;
+      const inventory='库存 '+(report.source.inventory??'待补');
       const orders='订单 '+(report.source.orders??'待补');
       const pressure=report.source.pressure;
       const readiness=pressure && (!pressure.covered || pressure.pending)
@@ -162,6 +223,11 @@ if(root&&window.systemData?.warehouseNativeReview){
         section.append(heading,laneAnalysis(lane,report,status.modelConfigured),cards);
         return section;
       }));
+      const hash=location.hash;
+      if(hash!==focusedLink&&hash.startsWith('#review-card-')&&!root.closest('[hidden]')) {
+        document.getElementById(hash.slice(1))?.focus();
+        focusedLink=hash;
+      }
     }
     const ranking=status.ranking;
     evolution.textContent='当前排序 '+ranking.name+' · '+ranking.result+' · 训练 '+(ranking.readyTraining??0)+'/14 日 · 验证 '+(ranking.readyHoldout??0)+'/7 日';
@@ -179,9 +245,14 @@ if(root&&window.systemData?.warehouseNativeReview){
       if(version===signature && status?.running===value.running)return;
       signature=version;
       status=value;
+      renderHomeRisk(status);
       render();
     }catch{
-      if(!status)run.textContent='复盘服务暂不可用。';
+      if(!status) {
+        run.textContent='复盘服务暂不可用。';
+        renderHomeRisk({});
+        document.getElementById('whHeroReviewMeta').textContent=run.textContent;
+      }
     }
   }
   chooser.addEventListener('change',()=>{expanded.clear();render();});

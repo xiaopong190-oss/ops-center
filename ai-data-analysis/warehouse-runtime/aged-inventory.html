@@ -5,6 +5,7 @@
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>超龄库存 · 仓库经营分析</title>
 <link rel="stylesheet" href="./warehouse.css">
+<script>document.documentElement.dataset.warehouseUi = new URLSearchParams(location.search).get('ui') === 'v1' ? 'v1' : 'v2';</script>
 <style>
 .aged-shell{max-width:1500px;width:100%;margin:auto}
 .aged-shell .wh-filter-bar{grid-template-columns:repeat(auto-fit,minmax(145px,1fr))}

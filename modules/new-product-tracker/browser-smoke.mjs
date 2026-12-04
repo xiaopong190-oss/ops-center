@@ -60,6 +60,7 @@ try{
   const doc=()=>page.evaluate(key=>JSON.parse(localStorage.getItem(key))['links/link'],key);
   const url='http://127.0.0.1:4194/board';
   await page.goto(url);
+  await page.getByRole('heading',{name:'新品经营大盘',exact:true}).waitFor();
   await view('360');
   await page.getByRole('button',{name:'打开经营数据'}).waitFor();
   assert.equal(reads.length,0);
@@ -71,6 +72,8 @@ try{
   await view('perf');
   scheduledReport=report();
   scheduledReport.modules.daily.rows.forEach((row,index)=>{row.order_items=index<20?9:2;row.sessions_total=index<20?40:20;});
+  scheduledReport.metrics.orders=scheduledReport.modules.daily.rows.reduce((total,row)=>total+row.order_items,0);
+  scheduledReport.metrics.sessions=scheduledReport.modules.daily.rows.reduce((total,row)=>total+row.sessions_total,0);
   diagnosis={...summarizeTrackerCycle(scheduledReport,null,scheduledReport.syncedAt),model:{status:'unconfigured'}};
   await page.evaluate(()=>document.dispatchEvent(new Event('visibilitychange')));
   await board.getByText('经营数据 · 2026-11-06 至 2026-12-03',{exact:true}).waitFor();
@@ -87,6 +90,32 @@ try{
   assert.equal(await page.getByText('FBA-CANCELLED',{exact:true}).count(),0);
   await view('overview');
   await page.getByText('货件已同步 1 / 1 款 · 有效 1 票').waitFor();
+  await page.getByRole('img',{name:'订单量趋势',exact:true}).waitFor();
+  const order=await page.locator('[data-home-value=orders]').innerText();
+  assert.equal(order,scheduledReport.metrics.orders+' 单');
+  await page.getByRole('button',{name:'查看订单量明细',exact:true}).click();
+  await page.getByRole('img',{name:'订单量趋势',exact:true}).waitFor();
+  await page.getByText('经营数据 · 2026-11-06 至 2026-12-03',{exact:true}).waitFor();
+  await view('overview');
+  await page.locator('.track-alert').filter({hasText:'订单量急跌'}).click();
+  await page.getByRole('heading',{name:'自动周期总结'}).waitFor();
+  await page.getByRole('button',{name:'指标证据',exact:true}).click();
+  await page.getByRole('table',{name:'诊断引用指标',exact:true}).waitFor();
+  await page.getByRole('button',{name:'复盘与进化',exact:true}).click();
+  await page.getByRole('table',{name:'周期记录',exact:true}).waitFor();
+  await view('overview');
+  const version=page.getByLabel('界面版本',{exact:true});
+  await version.selectOption('v1');
+  await page.getByRole('heading',{name:'新品跟踪大屏',exact:true}).waitFor();
+  await page.reload();
+  await page.getByRole('heading',{name:'新品跟踪大屏',exact:true}).waitFor();
+  assert.equal((await doc()).lingxingUpdate.syncedAt,scheduledReport.syncedAt);
+  await version.selectOption('v2');
+  await page.getByRole('heading',{name:'新品经营大盘',exact:true}).waitFor();
+  await page.setViewportSize({width:400,height:840});
+  assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth<=window.innerWidth),true);
+  await page.setViewportSize({width:1280,height:840});
+  assert.equal(reads.length,0);
   await view('perf');
   const custom=page.locator('[data-report-dates]');
   await custom.locator('[name=from]').fill('2026-11-09');
@@ -98,6 +127,7 @@ try{
   await page.getByText('已更新 1 / 1 款',{exact:true}).waitFor();
   assert.equal((await doc()).owner,'运营甲');
   for(const v of ['overview','content','reviews','logistics','perf','promo','360'])await view(v);
+  await page.locator('[data-act=orbit-section][data-v=overview]').click();
   await page.locator('[data-act=orbit-budget]').click();
   const budget=page.locator('form[data-form=hour-budget]');
   await budget.locator('[name=h8]').fill('201');
@@ -107,6 +137,7 @@ try{
   const trend=page.getByRole('button',{name:'AI 趋势分析',exact:true});
   assert.equal(await trend.evaluate(button=>button.previousElementSibling.textContent),'商品与日志');
   await trend.click();
+  await page.getByRole('button',{name:'结论与预警',exact:true}).click();
   await page.getByRole('heading',{name:'AI 经营诊断'}).waitFor();
   const ranking=page.getByRole('heading',{name:'BSR 排名',exact:true,level:3});
   await ranking.waitFor();
@@ -133,5 +164,5 @@ try{
   assert.match(reads[1],/from=2026-11-09/);
   assert.match(reads[1],/refresh=1/);
   assert.deepEqual(errors,[]);
-  console.log('Chrome 已验证共享快照、定时状态、运营流程、BSR 类目切换及 AI 证据回读。');
+  console.log('Chrome 已验证首页和明细共享快照、图表与预警下钻、AI 证据与复盘、经典版回退以及移动布局。');
 }finally{await browser.close();}

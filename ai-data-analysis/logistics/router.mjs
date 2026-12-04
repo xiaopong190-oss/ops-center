@@ -79,7 +79,7 @@ export function createLogisticsRouter({ directory, client = null, providers = nu
 
   function resolveClient(requestedMode) {
     if (!demo && requestedMode === 'demo') {
-      const err = new Error('真实服务模式禁止写入演示数据，请切换到演示实例或配置真实领星凭据');
+      const err = new Error('真实服务模式禁止写入演示数据，请使用真实领星同步');
       err.statusCode = 403;
       throw err;
     }
@@ -179,7 +179,7 @@ export function createLogisticsRouter({ directory, client = null, providers = nu
         const { effectiveClient, dataMode } = resolveClient(mode);
         if (!effectiveClient) {
           send(503, {
-            error: '领星真实凭据尚未配置，请在「API 与模型接入」配置后重试，或使用演示模式同步',
+            error: '领星真实凭据尚未配置，请在「API 与模型接入」配置后重试',
             liveConfigured: false
           });
           return true;

@@ -226,16 +226,11 @@ function renderOverview() {
   const o = state.overview;
   const badge = document.getElementById('mode-badge');
   const meta = document.getElementById('logistics-meta');
-  const isLive = o.dataMode === 'live' || (!o.dataMode && o.liveConfigured && !o.demo);
-  badge.className = `mode-badge ${isLive ? 'is-live' : 'is-demo'}`;
-  badge.textContent = o.dataMode === 'live'
-    ? '真实领星同步'
-    : o.dataMode === 'demo'
-      ? '脱敏演示模式'
-      : o.liveConfigured ? '待同步(已配置真实领星)' : '脱敏演示可用(未配置真实凭据)';
-
-  const demoBtn = document.getElementById('btn-sync-demo');
-  if (demoBtn) demoBtn.hidden = !o.demo;
+  const isLive = o.dataMode === 'live';
+  badge.className = isLive ? 'mode-badge is-live' : 'mode-badge';
+  badge.textContent = isLive ? '真实领星同步'
+    : o.dataMode === 'demo' ? '测试数据'
+    : o.liveConfigured ? '领星待同步' : '领星未配置';
 
   const syncText = o.lastSuccessfulSyncAt
     ? '货件最近同步成功 '+new Date(o.lastSuccessfulSyncAt).toLocaleString('zh-CN',{timeZone:'Asia/Shanghai',hour12:false})+'（北京时间）'
@@ -1860,17 +1855,6 @@ function bindEvents() {
       showBanner('正在同步真实领星 FBA 货件与发货单详情…');
       const res = await api('/api/logistics/sync', { method: 'POST', body: JSON.stringify({ mode: 'live' }) });
       showBanner(`真实领星同步完成：共 ${res.shopCount} 个店铺`);
-      await refreshAll();
-    } catch (err) {
-      showBanner(err.message, true);
-    }
-  });
-
-  document.getElementById('btn-sync-demo').addEventListener('click', async () => {
-    try {
-      showBanner('正在加载脱敏演示数据…');
-      const res = await api('/api/logistics/sync', { method: 'POST', body: JSON.stringify({ mode: 'demo' }) });
-      showBanner(`脱敏演示数据已加载（${res.shopCount} 个演示店铺），请注意与真实领星数据区分`);
       await refreshAll();
     } catch (err) {
       showBanner(err.message, true);

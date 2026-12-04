@@ -2,6 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {addDays, warehouseStoragePressure} from './warehouse-model.mjs';
 import {createWarehouseNativeReview, evolveWarehouseRanking, reviewCycles} from './warehouse-native-review.mjs';
+import {groupWarehouseReviewAlerts} from './warehouse-native-review.js';
 
 test('日、周、月报按洛杉矶时间八点切换，同一天开账前保留上个周期', () => {
   assert.deepEqual(reviewCycles(Date.parse('2026-12-03T15:59:00Z')),{
@@ -11,6 +12,17 @@ test('日、周、月报按洛杉矶时间八点切换，同一天开账前保�
     daily:'2026-12-03',weekly:'2026-11-30',monthly:'2026-11'
   });
   assert.equal(reviewCycles(Date.parse('2026-07-06T15:00:00Z')).weekly,'2026-07-06');
+});
+
+test('大屏固定两类四张卡，仓储压力和缺货等级分别计数',()=>{
+  const shortage={kind:'shortage',priority:'P0'};
+  const pressure={kind:'pressure',priority:'P0'};
+  const aged={kind:'aged',priority:'P1'};
+  const fees={kind:'fee',priority:'P1'};
+  assert.deepEqual(groupWarehouseReviewAlerts([shortage,pressure,aged,fees]),{
+    shortage:{P0:[shortage],P1:[]},storage:{P0:[pressure],P1:[aged,fees]}
+  });
+  assert.deepEqual(groupWarehouseReviewAlerts([]),{shortage:{P0:[],P1:[]},storage:{P0:[],P1:[]}});
 });
 
 function makeWorkspace(date) {

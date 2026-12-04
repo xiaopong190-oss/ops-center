@@ -899,6 +899,8 @@ body {
   color: var(--wh-text);
   font-weight: 550;
 }
+.wh-review-lanes { display: grid; gap: 16px; }
+.wh-review-lane__title { margin: 0 0 7px; font-size: 15px; color: var(--wh-text); }
 .wh-review-priorities {
   display: grid;
   grid-template-columns: repeat(2, minmax(0, 1fr));

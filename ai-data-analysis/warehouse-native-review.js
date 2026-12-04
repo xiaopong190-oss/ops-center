@@ -1,5 +1,6 @@
 const labels={live:'最新预警',daily:'日报',weekly:'周报',monthly:'月报'};
 const levelNames={P0:'立即处理',P1:'优先跟进'};
+const laneNames={shortage:'断货预警',storage:'仓容与清货'};
 const datetime=new Intl.DateTimeFormat('zh-CN',{
   timeZone:'America/Los_Angeles',dateStyle:'short',timeStyle:'short'
 });
@@ -30,30 +31,39 @@ function alertRow(alert){
   return item;
 }
 
-function priorityGroup(level,report,expanded,onToggle){
-  const items=report.alerts.filter(alert=>alert.priority===level);
+export function groupWarehouseReviewAlerts(alerts) {
+  const groups={shortage:{P0:[],P1:[]},storage:{P0:[],P1:[]}};
+  for(const alert of alerts){
+    if(Object.hasOwn(levelNames,alert.priority))groups[alert.kind==='shortage'?'shortage':'storage'][alert.priority].push(alert);
+  }
+  return groups;
+}
+
+function emptyAlertMessage(lane,level,report) {
+  if(lane==='shortage' && report.type==='monthly')return '断货预警见最新预警、日报或周报。';
+  if(lane==='shortage' && !report.source.stockRiskFresh)return '订单或库存待更新。';
+  if(lane==='storage' && level==='P0' && report.source.pressure && !report.source.pressure.covered)return '仓储费或净销售额待核。';
+  return '本期无此级别提醒。';
+}
+
+function priorityGroup(lane,level,items,report,expanded,onToggle){
   const group=element('section',null,'wh-review-priority wh-review-priority--'+level.toLowerCase());
-  const heading=element('h3',null,'wh-review-level');
+  group.dataset.reviewCard=lane+'-'+level;
+  const heading=element('h4',null,'wh-review-level');
   heading.append(element('span',level,'wh-review-badge'),element('span',levelNames[level]),element('strong',items.length+' 项'));
   group.append(heading);
-  const pressure=items.filter(alert=>alert.kind==='pressure');
-  if (level==='P0' && pressure.length) {
-    group.append(element('p','仓储压力 '+pressure.length+' 项 · 缺货 '+(items.length-pressure.length)+' 项','wh-review-signal'));
-  }
   if(!items.length){
-    const empty=level==='P0'&&!report.source.stockRiskFresh&&report.type!=='monthly'?'订单或库存未达到取数条件，等待快照。':'本期无此级别提醒。';
-    group.append(element('p',empty,'wh-review-empty'));
+    group.append(element('p',emptyAlertMessage(lane,level,report),'wh-review-empty'));
     return group;
   }
   const list=element('ul',null,'wh-review-alerts');
-  const preview=items.slice(0,3);
-  if (pressure.length && !preview.some(row=>row.kind==='pressure')) preview[2]=pressure[0];
-  list.append(...(expanded?items:preview).map(alertRow));
+  list.append(...(expanded?items:items.slice(0,3)).map(alertRow));
   group.append(list);
   if(items.length>3){
     const toggle=element('button',expanded?'收起':'查看全部 '+items.length+' 项','wh-btn wh-btn--ghost wh-btn--sm');
     toggle.type='button';
     toggle.setAttribute('aria-expanded',String(expanded));
+    toggle.setAttribute('aria-label',laneNames[lane]+' '+level+' '+toggle.textContent);
     toggle.addEventListener('click',onToggle);
     group.append(toggle);
   }
@@ -82,7 +92,7 @@ function openHistory(row){
   return entry;
 }
 
-const root=document.getElementById('warehouseNativeReview');
+const root=typeof document==='undefined'?null:document.getElementById('warehouseNativeReview');
 if(root&&window.systemData?.warehouseNativeReview){
   const chooser=document.getElementById('whReviewCycle');
   const run=document.getElementById('whReviewRun');
@@ -113,11 +123,24 @@ if(root&&window.systemData?.warehouseNativeReview){
       run.textContent=['全仓','生成 '+datetime.format(new Date(report.generatedAt))+'（洛杉矶）',inventory,orders,readiness,mode].filter(Boolean).join(' · ');
       summary.textContent=activeSummary(report);
       summary.hidden=false;
-      priorities.replaceChildren(...Object.keys(levelNames).map(level=>priorityGroup(level,report,expanded.has(level),()=>{
-        if(expanded.has(level))expanded.delete(level);else expanded.add(level);
-        render();
-        priorities.querySelector('.wh-review-priority--'+level.toLowerCase()+' button')?.focus();
-      })));
+      const groups=groupWarehouseReviewAlerts(report.alerts);
+      priorities.replaceChildren(...Object.entries(groups).map(([lane,levels])=>{
+        const section=element('section',null,'wh-review-lane');
+        const heading=element('h3',laneNames[lane],'wh-review-lane__title');
+        heading.id='whReviewLane-'+lane;
+        section.setAttribute('aria-labelledby',heading.id);
+        const cards=element('div',null,'wh-review-priorities');
+        cards.append(...Object.entries(levels).map(([level,items])=>{
+          const key=lane+'-'+level;
+          return priorityGroup(lane,level,items,report,expanded.has(key),()=>{
+            if(expanded.has(key))expanded.delete(key);else expanded.add(key);
+            render();
+            priorities.querySelector('[data-review-card="'+key+'"] button')?.focus();
+          });
+        }));
+        section.append(heading,cards);
+        return section;
+      }));
     }
     const ranking=status.ranking;
     evolution.textContent='当前排序 '+ranking.name+' · '+ranking.result+' · 训练 '+(ranking.readyTraining??0)+'/14 日 · 验证 '+(ranking.readyHoldout??0)+'/7 日';

@@ -14,9 +14,10 @@ test('趋势比较使用等长窗口和分子分母合计，保留零值、缺�
   assert.deepEqual([fact('cvr').baseline,fact('cvr').value],[10,14]);
   assert.equal(fact('adOrders').value,0);
   assert.match(trendSignals(data).find(item=>item.topic==='ads').insight,/广告订单没有同步增长/);
-  const gap=trackerTrendFacts(snapshot([row(1),row(2),row(3)]));
+  const gap=trackerTrendFacts(snapshot([row(1),row(2),row(3,{nature_order_items:-2})]));
   assert.equal(gap.facts.find(f=>f.id==='orders').value,null);
   assert.equal(gap.series.orders.rows.at(-1).value,null);
+  assert.equal(gap.series.organicOrders.rows[2].value,null);
 });
 
 test('BSR 只在同级同类目比较，缺失日期不补点，单点与名次前进分别显示',()=>{

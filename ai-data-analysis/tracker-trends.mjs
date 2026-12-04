@@ -21,7 +21,12 @@ const metrics={
   sessions:{label:'访客（Sessions）',field:'sessions_total'},
   cvr:{label:'链接转化率',inputs:['order_items','sessions_total']}
 };
-const fieldValue=(row,key)=>key==='spend'&&Number.isFinite(row?.[key])?Math.abs(row[key]):number(row?.[key]);
+const nonnegativeCounts=new Set(['order_items','nature_order_items','ad_order_quantity','sessions_total','clicks','impressions']);
+function fieldValue(row,key){
+  const value=number(row?.[key]);
+  if(value==null||value<0&&nonnegativeCounts.has(key))return null;
+  return key==='spend'?Math.abs(value):value;
+}
 const iso=t=>new Date(t).toISOString().slice(0,10);
 const sum=(rows,key)=>rows.length&&rows.every(row=>fieldValue(row,key)!=null)?round(rows.reduce((n,row)=>n+fieldValue(row,key),0)):null;
 const measure=(rows,metric)=>metric.inputs?ratio(...metric.inputs.map(key=>sum(rows,key))):sum(rows,metric.field);

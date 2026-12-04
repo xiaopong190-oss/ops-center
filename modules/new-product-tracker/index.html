@@ -764,15 +764,17 @@ function syncControl(){
   const total=field=>snapshot.metrics?(snapshot.metrics[field]??'—'):snapshot.hours.length && snapshot.hours.every(row=>row[field]!=null && row[field]!=='' && Number.isFinite(Number(row[field])))
     ?snapshot.hours.reduce((sum,row)=>sum+Number(row[field]),0).toLocaleString('zh-CN',{maximumFractionDigits:2}):'—';
   const summary=snapshot?'<span>'+esc(snapshot.from)+' 至 '+esc(snapshot.to)+' · 订单 '+total('orders')+' · 销量 '+total('units')+' · 销售额 '+esc(snapshot.metrics?.currency||snapshot.currency)+total('sales')+' · 最近取数（本地时间） '+esc(new Date(snapshot.syncedAt).toLocaleString('zh-CN'))+'</span>':'';
-  return '<div class="controls" aria-live="polite"><button class="btn primary" data-act="sync-link" '+(!state.links.length||batchRunning?'disabled':'')+'>'+(batchRunning?'正在同步…':'更新全部跟踪款')+'</button><span>'+esc(batchStatus)+'</span>'+choose+'<button class="btn" data-act="view" data-v="360" '+(!l?'disabled':'')+'>查看 ASIN 360</button><span>'+esc(l?(l.store||l.sid)+' · '+(l.asin||l.sku):'请先添加产品链接')+'</span>'+summary+(snapshot?.warning?'<span>'+esc(snapshot.warning)+'</span>':'')+(l&&syncErrors.has(l.id)?'<span>'+esc(syncErrors.get(l.id))+'</span>':'')+'</div>';
+  return '<div class="controls" aria-live="polite"><button class="btn primary" data-act="sync-link" '+(!state.links.length||batchRunning?'disabled':'')+'>'+(batchRunning?'正在同步…':'更新全部跟踪款')+'</button><span>'+esc(batchStatus)+'</span>'+choose+'<button class="btn" data-act="view" data-v="360" '+(!l?'disabled':'')+'>查看 ASIN 360</button><span>'+esc(l?(l.store||l.sid)+' · '+(l.asin||l.sku):'请先添加产品链接')+'</span>'+summary+'<span>'+esc(scheduleHint(l))+'</span>'+(snapshot?.warning?'<span>'+esc(snapshot.warning)+'</span>':'')+(l&&syncErrors.has(l.id)?'<span>'+esc(syncErrors.get(l.id))+'</span>':'')+'</div>';
 }
 const linkRuns=new Map();
 const reportSelections=new Map();
-const stageSyncAttempts=new Map();
-function reportSelection(l){
+const scheduleStatus=new Map();
+let scheduleBoard,scheduleBusy=false,scheduleQueued=false,scheduledBody,scheduleError='';
+function savedReportSelection(l){
   const snap=syncedReport(l);
-  return reportSelections.get(syncScope(l))||(snap?.range==='custom'?{range:'custom',from:snap.from,to:snap.to}:{range:snap?.range||'4w'});
+  return (snap?.range==='custom'?{range:'custom',from:snap.from,to:snap.to}:{range:snap?.range||'4w'});
 }
+function reportSelection(l){return reportSelections.get(syncScope(l))||savedReportSelection(l);}
 function reportKey(l,selection){
   return JSON.stringify([syncScope(l),selection.range||'4w',...(selection.range==='custom'?[selection.from,selection.to]:[])]);
 }
@@ -828,7 +830,6 @@ function syncLink(selection,background=false,l=current(filtered()),refresh=false
     if(reportSelections.get(scope)===selection)reportSelections.delete(scope);
     syncErrors.delete(l.id);render(!background);return Promise.resolve(snap);
   }
-  stageSyncAttempts.set(request,Date.now());
   const pending=syncOneLink(l,selection,background,refresh).finally(()=>linkRuns.delete(l.id));
   linkRuns.set(l.id,{request,pending});return pending;
 }
@@ -849,25 +850,76 @@ async function syncOneLink(l,selection,background,refresh){
       if(name&&names.size===1)save(id,{owner:name,syncedOwner:name});
     }
     if(!response.ok||!Array.isArray(result.hours)||!result.metrics||!Number.isFinite(Date.parse(result.syncedAt)))throw Error(result.error||'领星返回的数据无法读取');
-    const currentLink=state.links.find(item=>item.id===id);
-    if(currentLink && syncScope(currentLink)===scope){
-      asinChoices.delete(scope);
-      const listing=result.modules?.listingOwners,reported=result.metrics?.report?.principal_names;
-      const fallback=(Array.isArray(reported)?reported:[reported]).filter(n=>typeof n==='string'&&n.trim()).map(n=>n.trim());
-      const name=[...new Set(listing?.rows?.length?listing.rows:fallback)].join('、');
-      let ownerPatch={};
-      if(name)ownerPatch={owner:name,syncedOwner:name,ownerSelected:false};
-      else if(Array.isArray(listing?.rows)&&currentLink.syncedOwner===currentLink.owner)ownerPatch={owner:'',syncedOwner:''};
-      const missing=Object.entries(result.modules||{}).filter(([,v])=>v?.error).map(([key])=>key);
-      const labels={daily:'日报',weekly:'周报',listingOwners:'负责人',campaignBudgets:'活动预算',campaigns:'广告活动',keywords:'搜索词',reviews:'评论',shipments:'货件',dispatch:'发货单',stockAge:'库龄',warehouses:'分仓库存',afterSales:'售后',fees:'费用',settlement:'结算',logs:'日志'};
-      const warning=[result.warning,missing.length?'未更新：'+missing.map(k=>labels[k]||k).join('、'):''].filter(Boolean).join(' · ');
-      const snapshot={...result,warning,scope,range};
-      await save(id,{...ownerPatch,lingxingUpdate:snapshot});
-      if(reportSelections.get(scope)===selection)reportSelections.delete(scope);
-      return snapshot;
-    }
+    const snapshot=await saveTrackerResult(id,scope,range,result);
+    if(snapshot&&reportSelections.get(scope)===selection)reportSelections.delete(scope);
+    return snapshot;
   }catch(error){syncErrors.set(id,'同步失败：'+error.message);}
   finally{syncPending.delete(id);render(!background);}
+}
+async function saveTrackerResult(id,scope,range,result){
+  const currentLink=state.links.find(item=>item.id===id);
+  if(currentLink && syncScope(currentLink)===scope){
+    asinChoices.delete(scope);
+    const listing=result.modules?.listingOwners,reported=result.metrics?.report?.principal_names;
+    const fallback=(Array.isArray(reported)?reported:[reported]).filter(n=>typeof n==='string'&&n.trim()).map(n=>n.trim());
+    const name=[...new Set(listing?.rows?.length?listing.rows:fallback)].join('、');
+    let ownerPatch={};
+    if(name)ownerPatch={owner:name,syncedOwner:name,ownerSelected:false};
+    else if(Array.isArray(listing?.rows)&&currentLink.syncedOwner===currentLink.owner)ownerPatch={owner:'',syncedOwner:''};
+    const missing=Object.entries(result.modules||{}).filter(([,v])=>v?.error).map(([key])=>key);
+    const labels={daily:'日报',weekly:'周报',listingOwners:'负责人',campaignBudgets:'活动预算',campaigns:'广告活动',keywords:'搜索词',reviews:'评论',shipments:'货件',dispatch:'发货单',stockAge:'库龄',warehouses:'分仓库存',afterSales:'售后',fees:'费用',settlement:'结算',logs:'日志'};
+    const warning=[result.warning,missing.length?'未更新：'+missing.map(k=>labels[k]||k).join('、'):''].filter(Boolean).join(' · ');
+    const snapshot={...result,warning,scope,range};
+    await save(id,{...ownerPatch,lingxingUpdate:snapshot});
+    return snapshot;
+  }
+}
+const beijingTime=v=>new Intl.DateTimeFormat('zh-CN',{timeZone:'Asia/Shanghai',month:'numeric',day:'numeric',hour:'2-digit',minute:'2-digit',hourCycle:'h23'}).format(new Date(v));
+function scheduleHint(l){
+  if(window.trackerSourceMode!=='live'||!l)return '';
+  const status=scheduleStatus.get(l.id);
+  const note=status?.running?'自动取数中':status?.next?(status.error?'下次重试 ':'下次自动取数 ')+beijingTime(status.next)+'（北京时间）':
+    status?'固定历史周期 · 可手动更新':'自动取数 05:30 / 16:30（北京时间）';
+  return [note,status?.error,scheduleError].filter(Boolean).join(' · ');
+}
+async function refreshTrackerSchedule(force=false){
+  if(window.trackerSourceMode!=='live'||!state.loaded||!state.live)return;
+  if(scheduleBusy){if(!force)scheduleQueued=true;return;}
+  if(!scheduleBoard){
+    const key='xp-schedule-board-'+(window.systemData?.dataset||'live');
+    try{
+      scheduleBoard=localStorage.getItem(key);
+      if(!scheduleBoard&&!state.links.length)return;
+      if(!scheduleBoard){scheduleBoard=crypto.randomUUID();localStorage.setItem(key,scheduleBoard);}
+    }catch{scheduleBoard=null;scheduleError='无法保存定时更新配置';render();return;}
+  }
+  const links=state.links.filter(l=>l.sid&&l.sku).map(l=>({id:l.id,sid:String(l.sid),sku:l.sku,asin:l.asin||'',
+    ...savedReportSelection(l),since:syncedReport(l)?.syncedAt||''}));
+  const body=JSON.stringify({board:scheduleBoard,links});
+  if(!force&&body===scheduledBody)return;
+  scheduleBusy=true;scheduledBody=body;
+  try{
+    const reply=await fetch('/api/tracker/schedule',{method:'POST',headers:{'Content-Type':'application/json'},body});
+    const data=await reply.json();
+    if(!reply.ok||!Array.isArray(data.links))throw Error(data.error||'无法读取定时状态');
+    scheduleError='';
+    scheduleStatus.clear();
+    for(const {id,report,candidates,...status} of data.links){
+      const sent=links.find(x=>x.id===id),l=state.links.find(x=>x.id===id);
+      if(!l||!sent||syncScope(l)!==syncScope(sent)||reportKey(l,sent)!==reportKey(l,savedReportSelection(l)))continue;
+      scheduleStatus.set(id,status);
+      if(candidates?.length)asinChoices.set(syncScope(l),candidates);
+      const previous=syncedReport(l);
+      if(report&&!syncPending.has(id)&&Date.parse(report.syncedAt)>(Date.parse(previous?.syncedAt)||0)){
+        await saveTrackerResult(id,syncScope(l),sent.range,report);
+        syncErrors.delete(id);
+      }
+    }
+  }catch(error){scheduleError='自动更新状态：'+error.message;}
+  finally{
+    scheduleBusy=false;render();
+    if(scheduleQueued){scheduleQueued=false;queueMicrotask(refreshTrackerSchedule);}
+  }
 }
 function sharedOperatorNames(){
   const master=window.systemData;
@@ -1193,23 +1245,13 @@ function dashboard360(l,links){
   }
   return '<article class="o360">'+hero+periodInfo+cards+'<header class="sectionbar">'+buttons('orbit-section',orbitTabs,orbitSection)+'</header>'+detail+'</article>';
 }
-const reportTabs=['logistics','content','promo','reviews','perf'];
-function refreshStage360(){
-  if(!window.trackerSourceMode||document.hidden||!state.loaded||!reportTabs.includes(state.view))return;
-  const l=current(filtered());
-  if(!l?.sid||syncPending.has(l.id))return;
-  const selection=reportSelection(l),key=reportKey(l,selection),snap=syncedReport(l);
-  if(reportIsCurrent(l,snap,selection)||Date.now()-(stageSyncAttempts.get(key)||0)<300000)return;
-  syncLink(selection,true,l);
-}
-document.addEventListener('visibilitychange',refreshStage360);
-setInterval(refreshStage360,60000);
+document.addEventListener('visibilitychange',()=>{if(!document.hidden)refreshTrackerSchedule(true);});
+setInterval(()=>{if(!document.hidden)refreshTrackerSchedule(true);},60000);
 function stageView(L){
   if(!state.loaded)return emptyBox('正在读取共享数据…','稍等片刻。');
   if(!L.length)return state.links.length?emptyBox('没有符合筛选的链接','换一个运营或站点试试。'):emptyBox('还没有新品链接','运营选定店铺并录入 SKU 后，该产品才会加入跟踪。',true);
   const l=current(L);const s=derive(l);const v=state.view;
   if(v==='360')return dashboard360(l,L);
-  if(reportTabs.includes(v))queueMicrotask(refreshStage360);
   const list=L.map(x=>{const xs=derive(x);const c=v==='perf'||v==='360'?perfHealth(x):stageOf(v,xs);
     return `<button class="li${x.id===l.id?' on':''}" data-act="sel" data-id="${esc(x.id)}"><span class="r1"><span class="sku">${esc(x.sku)}</span>${chip(c.tone,c.label)}</span><span class="ac">${esc(acct(x))}</span>${c.sub?`<span class="br">${esc(c.sub)}</span>`:''}</button>`;}).join('');
   const body=v==='360'?'':v==='logistics'?(window.trackerSourceMode?liveFreightView(l,s):logisticsView(l,s)):v==='content'?content(l,s):v==='promo'?promo(l,s):v==='perf'?perfView(l):reviews(l,s);
@@ -2053,7 +2095,7 @@ render(true);
       for(const field of ['rows','performance','products'])master[field]=values.flatMap(entry=>entry[field]||[]);
     }
     state.links=latestLinks.map(d=>norm(d.id,d.data()));
-    state.loaded=true;state.live=true;render();
+    state.loaded=true;state.live=true;render();queueMicrotask(refreshTrackerSchedule);
   }
   function refreshProducts(){
     const wanted=new Set(latestLinks.map(d=>trackerQuery(d.data())).filter(Boolean));

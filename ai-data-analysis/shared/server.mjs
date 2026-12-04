@@ -1,4 +1,5 @@
 import {loadTrackerModules,loadTrackerShipments} from './tracker-modules.mjs';
+import {createTrackerSchedule} from './tracker-schedule.mjs';
 import {hourlyPath,loadTrackerPerformance,loadTrackerDays,loadTrackerWeeks,readTrackerReport,trackerReads,trackerWeeks} from './tracker-reports.mjs';
 import http from 'node:http';
 import {warehouseProjection} from './warehouse-projection.mjs';
@@ -16,9 +17,10 @@ import {demoPerformance} from '../demo-catalog.mjs';
 import {nativeGateway} from './native-gateway.mjs';
 import {createLogisticsRouter} from '../logistics/router.mjs';
 
+const trackerModuleNames={daily:'日报',weekly:'周报',listingOwners:'负责人',campaignBudgets:'活动预算',campaigns:'广告活动',keywords:'搜索词',reviews:'评论',shipments:'货件',dispatch:'发货单',stockAge:'库龄',warehouses:'分仓库存',afterSales:'售后',fees:'费用',settlement:'结算',logs:'日志'};
 const trackerPage = new URL('../../modules/new-product-tracker/index.html',import.meta.url);
 const systemFiles = new Set(['home.html','home.css','home.js','Main.dc.html','advertising.html','tracker.html','logistics.html','logistics.css','logistics.js','logistics-home.js','connections.html','connections.js','global-navigation.css','global-navigation.js','support.js','vendor/react.js','vendor/react-dom.js','warehouse.html','warehouse.css','warehouse.js','warehouse-model.mjs','warehouse-ai.mjs','finance-ledger.mjs']);
-export function service({directory,providers=connections(),client=providers.source,demo=false,loadModel}) {
+export function service({directory,providers=connections(),client=providers.source,demo=false,loadModel,trackerClock}) {
   const logistics=createLogisticsRouter({directory,client,providers,demo});
   const readTrackerOnce=trackerReads();
 
@@ -107,6 +109,73 @@ export function service({directory,providers=connections(),client=providers.sour
     }
     return {scope,lines,orderCount:new Set(lines.map(r=>r.orderId)).size,orderFees,mode:master.mode,syncedAt:master.syncedAt,error:master.error};
   }
+  async function trackerReport({sid,sku,asin,range,fresh,from,end,cutoff,refresh,scheduled=false}){
+    const start=from||(fresh?(range==='all'?published.from:cutoff):range==='all'||cutoff<published.from?published.from:cutoff);
+    const currency=published.shops.find(shop=>String(shop.sid)===sid)?.currency;
+    const key=JSON.stringify([sid,sku,asin||'',start,end,currency,fresh]);
+    return readTrackerOnce(key,refresh,async()=>{
+      const args={sids:sid,date_start:start,date_end:end,summary_field:asin?'asin':'msku',summary_field_value:asin||sku};
+      const reader=(client.trackerRead||client.read).bind(client);
+      const read=scheduled?reader:(path,params)=>readTrackerReport(reader,path,params);
+      let modules=null,metrics=null,trialMetrics=null,warning='';
+      if(fresh){
+        try{metrics=await loadTrackerPerformance(read,{sid,sku,asin,start,end,currency,includeReport:true});}
+        catch(error){
+          if(asin||!client.trackerTool||!/唯一匹配|多个 MSKU|候选不完整/.test(error.message))throw error;
+          const reply=await client.trackerTool('erp_listing',{sids:sid,search_field:'local_sku',search_value:[sku],exact_search:'1',offset:0,length:200,pvi_ids:''});
+          const data=reply.data?.list?reply.data:reply;
+          if(!Array.isArray(data.list)||Number(data.total)>data.list.length||data.list.length===200&&data.total==null)throw error;
+          const candidates=data.list.filter(r=>String(r.store_id)===sid&&r.local_sku===sku&&Number(r.is_delete)!==1&&/^[A-Z0-9]{10}$/.test(r.asin))
+            .map(r=>({asin:r.asin,msku:r.msku,owner:typeof r.principal_realname==='string'?r.principal_realname.trim():''}));
+          if(!candidates.length)throw error;
+          return {status:409,body:{error:'请为本地 SKU 选择要跟踪的 ASIN',candidates}};
+        }
+        const scope={sid,asin:metrics.asin,msku:metrics.resolvedSku,byAsin:!!asin,start,end,currency};
+        const days=loadTrackerDays(read,{...scope,requireCny:currency==='CNY'});
+        const weeks=currency==='CNY'?days.then(rows=>trackerWeeks(rows,scope)):loadTrackerWeeks(read,scope);
+        const [details,weekly,daily]=await Promise.all([loadTrackerModules(client.trackerTool,scope),
+          weeks.then(rows=>({rows})).catch(e=>({error:e.message})),
+          days.then(rows=>({rows})).catch(e=>({error:e.message}))]);
+        modules={...details,daily,weekly};
+        if(!asin)args.summary_field_value=metrics.resolvedSku;
+        if(currency==='CNY')trialMetrics=metrics;
+        else try{
+          const converted=await loadTrackerPerformance(read,{sid,sku:metrics.resolvedSku,asin,start,end,currency:'CNY'});
+          if(!['CNY','RMB','¥','￥','CN¥'].includes(converted.currency))throw Error('未确认人民币币种');
+          trialMetrics=converted;
+        }catch{warning='人民币试算报表未更新';}
+      }
+      let detail;
+      try{
+        detail=(await read(hourlyPath,args))?.data;
+        if(!Array.isArray(detail?.list))throw Error('领星未返回小时趋势');
+      }catch(error){
+        if(!metrics)throw error;
+        warning=[warning,'小时趋势未更新：'+error.message].filter(Boolean).join(' · ');
+      }
+      return {status:200,body:{from:start,to:end,syncedAt:new Date().toISOString(),modules,metrics,trialMetrics,warning,currency:detail?.currency_icon||'',
+        hours:(detail?.list||[]).map(({r_date,order_items,volume,amount})=>({hour:r_date,orders:order_items,units:volume,sales:amount}))}};
+  });
+  }
+  const schedule=createTrackerSchedule({
+    now:trackerClock,
+    load:async()=>{try{return await readJson('tracker-schedule.json');}catch(e){if(e.code!=='ENOENT')throw e;}},
+    save:data=>persist('tracker-schedule.json',data),
+    collect:async query=>{
+      await initialize();
+      if(!published.syncedAt)throw Error('等待全局领星数据同步');
+      if(!published.shops.some(shop=>String(shop.sid)===query.sid))throw Error('该店铺已不在领星连接中');
+      const end=query.to||new Date().toISOString().slice(0,10),range=query.range==='custom'?'4w':query.range;
+      const days=range==='4w'?28:84,cutoff=new Date(Date.parse(end)-(days-1)*86400000).toISOString().slice(0,10);
+      const from=query.from||(range==='all'?published.from:null);
+      if(from&&(Date.parse(end)-Date.parse(from)>91*86400000||from>end))throw Error('领星查询范围超过 92 天，请改用近 4 周或近 12 周');
+      const {status,body}=await trackerReport({...query,range,from,end,cutoff,fresh:true,refresh:true,scheduled:true});
+      if(status!==200)throw Object.assign(Error(body.error),{candidates:body.candidates});
+      const failures=Object.keys(body.modules||{}).filter(key=>body.modules[key]?.error);
+      if(body.warning||failures.length)throw Error([body.warning,failures.length?'模块未更新：'+failures.map(key=>trackerModuleNames[key]||key).join('、'):''].filter(Boolean).join(' · '));
+      return body;
+    }
+  });
   const server=http.createServer(async (req,res)=>{
     const origin = 'http://127.0.0.1:'+req.socket.localPort;
     function send(status,value,type='application/json; charset=utf-8') {
@@ -140,6 +209,30 @@ export function service({directory,providers=connections(),client=providers.sour
         return send(lastError?502:200,{syncedAt:published.syncedAt,error:lastError});
       }
       if(path.startsWith('/api/tracker/') && req.headers['sec-fetch-site']==='cross-site')return send(403,{error:'请从新品跟踪页查询'});
+      if(path==='/api/tracker/schedule' && req.method==='POST'){
+        if(demo||req.headers['content-type']!=='application/json')return send(400,{error:'定时同步需要真实数据源与 JSON 请求'});
+        let size=0;
+        const chunks=[];
+        for await(const chunk of req){
+          size+=chunk.length;
+          if(size>1024*1024)return send(413,{error:'跟踪名单过长'});
+          chunks.push(chunk);
+        }
+        let data;
+        try{data=JSON.parse(Buffer.concat(chunks).toString());}catch{return send(400,{error:'跟踪名单格式错误'});}
+        const {board,links}=data||{},today=new Date().toISOString().slice(0,10);
+        const validDay=v=>/^\d{4}-\d{2}-\d{2}$/.test(v||'')&&Number.isFinite(Date.parse(v))&&new Date(v).toISOString().slice(0,10)===v;
+        if(!/^[a-f0-9-]{36}$/.test(board||'')||!Array.isArray(links)||links.some(l=>!l||
+          !/^[a-z0-9_-]{1,128}$/i.test(l.id||'')||!/^\d+$/.test(l.sid||'')||
+          typeof l.sku!=='string'||!l.sku.trim()||l.sku.length>200||(l.asin&&!/^[A-Z0-9]{10}$/.test(l.asin))||
+          !['4w','12w','all','custom'].includes(l.range)||(l.range==='custom'&&(!validDay(l.from)||!validDay(l.to)||l.to>today||l.from>l.to||Date.parse(l.to)-Date.parse(l.from)>91*86400000))))
+          return send(400,{error:'名单含无效店铺、商品或日期'});
+        const scoped=links.map(({id,sid,sku,asin,range,from,to,since})=>({id,sid,sku,asin:asin||'',range,
+          ...(range==='custom'?{from,to}:{}),since:typeof since==='string'&&since.length<40?since:''}));
+        const result=await schedule.configure(board,scoped);
+        tickTracker();
+        return send(200,{links:result});
+      }
       if(path==='/api/tracker/shipments' && req.method==='GET'){
         const {sid,sku,asin,msku}=Object.fromEntries(url.searchParams);
         if(!/^\d+$/.test(sid||'') || !published.shops.some(s=>String(s.sid)===sid) || !sku?.trim() || sku.length>200 || (asin&&!/^[A-Z0-9]{10}$/.test(asin)) || (msku&&msku.length>200))return send(400,{error:'请选择有效店铺和商品'});
@@ -164,52 +257,7 @@ export function service({directory,providers=connections(),client=providers.sour
         const end=to||(fresh?today:published.to),days=range==='4w'?28:84;
         const cutoff=new Date(Date.parse(end)-(days-1)*86400000).toISOString().slice(0,10);
         if(fresh && !from && range==='all' && Date.parse(end)-Date.parse(published.from)>91*86400000)return send(400,{error:'领星产品表现单次最多查询 92 天，请选择近 4 周或近 12 周'});
-        const start=from||(fresh?(range==='all'?published.from:cutoff):range==='all'||cutoff<published.from?published.from:cutoff);
-        const currency=published.shops.find(shop=>String(shop.sid)===sid)?.currency;
-        const key=JSON.stringify([sid,sku,asin||'',start,end,currency,fresh]);
-        const result=await readTrackerOnce(key,url.searchParams.get('refresh')==='1',async()=>{
-          const args={sids:sid,date_start:start,date_end:end,summary_field:asin?'asin':'msku',summary_field_value:asin||sku};
-          const reader=client.trackerRead||client.read;
-          const read=(path,params)=>readTrackerReport(reader.bind(client),path,params);
-          let modules=null,metrics=null,trialMetrics=null,warning='';
-          if(fresh){
-            try{metrics=await loadTrackerPerformance(read,{sid,sku,asin,start,end,currency,includeReport:true});}
-            catch(error){
-              if(asin||!client.trackerTool||!/唯一匹配|多个 MSKU|候选不完整/.test(error.message))throw error;
-              const reply=await client.trackerTool('erp_listing',{sids:sid,search_field:'local_sku',search_value:[sku],exact_search:'1',offset:0,length:200,pvi_ids:''});
-              const data=reply.data?.list?reply.data:reply;
-              if(!Array.isArray(data.list)||Number(data.total)>data.list.length||data.list.length===200&&data.total==null)throw error;
-              const candidates=data.list.filter(r=>String(r.store_id)===sid&&r.local_sku===sku&&Number(r.is_delete)!==1&&/^[A-Z0-9]{10}$/.test(r.asin))
-                .map(r=>({asin:r.asin,msku:r.msku,owner:typeof r.principal_realname==='string'?r.principal_realname.trim():''}));
-              if(!candidates.length)throw error;
-              return {status:409,body:{error:'请为本地 SKU 选择要跟踪的 ASIN',candidates}};
-            }
-            const scope={sid,asin:metrics.asin,msku:metrics.resolvedSku,byAsin:!!asin,start,end,currency};
-            const days=loadTrackerDays(read,{...scope,requireCny:currency==='CNY'});
-            const weeks=currency==='CNY'?days.then(rows=>trackerWeeks(rows,scope)):loadTrackerWeeks(read,scope);
-            const [details,weekly,daily]=await Promise.all([loadTrackerModules(client.trackerTool,scope),
-              weeks.then(rows=>({rows})).catch(e=>({error:e.message})),
-              days.then(rows=>({rows})).catch(e=>({error:e.message}))]);
-            modules={...details,daily,weekly};
-            if(!asin)args.summary_field_value=metrics.resolvedSku;
-            if(currency==='CNY')trialMetrics=metrics;
-            else try{
-              const converted=await loadTrackerPerformance(read,{sid,sku:metrics.resolvedSku,asin,start,end,currency:'CNY'});
-              if(!['CNY','RMB','¥','￥','CN¥'].includes(converted.currency))throw Error('未确认人民币币种');
-              trialMetrics=converted;
-            }catch{warning='人民币试算报表未更新';}
-          }
-          let detail;
-          try{
-            detail=(await read(hourlyPath,args))?.data;
-            if(!Array.isArray(detail?.list))throw Error('领星未返回小时趋势');
-          }catch(error){
-            if(!metrics)throw error;
-            warning=[warning,'小时趋势未更新：'+error.message].filter(Boolean).join(' · ');
-          }
-          return {status:200,body:{from:start,to:end,syncedAt:new Date().toISOString(),modules,metrics,trialMetrics,warning,currency:detail?.currency_icon||'',
-            hours:(detail?.list||[]).map(({r_date,order_items,volume,amount})=>({hour:r_date,orders:order_items,units:volume,sales:amount}))}};
-        });
+        const result=await trackerReport({sid,sku,asin,range,fresh,from,end,cutoff,refresh:url.searchParams.get('refresh')==='1'});
         return send(result.status,result.body);
       }
       if(path==='/api/tracker/product' && req.method==='GET'){
@@ -294,6 +342,15 @@ export function service({directory,providers=connections(),client=providers.sour
   });
   server.once('listening',()=>initialize().catch(error=>console.error('共享数据初始化失败',error.message)));
   server.once('close',()=>logistics.close());
+  function tickTracker(){
+    if(!demo)schedule.tick().catch(error=>console.error('新品定时同步：'+error.message));
+  }
+  if(!demo)server.once('listening',()=>{
+    const timer=setInterval(tickTracker,15_000);
+    timer.unref();
+    const startup=setTimeout(tickTracker,0);
+    server.once('close',()=>{clearInterval(timer);clearTimeout(startup);});
+  });
   return server;
 }
 if (process.argv[1] && resolve(process.argv[1])===fileURLToPath(import.meta.url)) {

@@ -266,3 +266,34 @@ test('相同店铺、商品和实际日期只取一份报表，人民币日报�
   await get({sku:'different'});
   assert.equal(calls.length,12);
 });
+
+test('跟踪定时入口只登记指定商品，到时在服务端取数并公开下次重试',async t=>{
+  const dir=await mkdtemp(join(tmpdir(),'tracker-scheduled-http-'));
+  const first=Date.parse('2026-12-03T08:30:00Z');
+  let now=first-1,calls=0;
+  const client={trackerRead:async()=>{calls++;throw Error('领星网络请求失败');}};
+  const server=service({directory:dir,client,providers:{source:client},trackerClock:()=>now,
+    loadModel:async()=>({shops:[{sid:'1',currency:'GBP'}],from:'2026-11-06',to:'2026-12-03'})});
+  server.listen(0,'127.0.0.1');await once(server,'listening');
+  t.after(async()=>{await new Promise(r=>server.close(r));await rm(dir,{recursive:true,force:true});});
+  const url='http://127.0.0.1:'+server.address().port+'/api/tracker/schedule';
+  const links=[{id:'tracked',sid:'1',sku:'S',asin:'B012345678',range:'4w'}];
+  const post=async()=>{
+    const r=await fetch(url,{method:'POST',headers:{'Content-Type':'application/json'},
+      body:JSON.stringify({board:'10000000-0000-4000-a000-000000000001',links})});
+    assert.equal(r.status,200);
+    return (await r.json()).links[0];
+  };
+  const registered=await post();
+  assert.equal(registered.next,'2026-12-03T08:30:00.000Z');assert.equal(calls,0);
+  now=first;
+  let status;
+  for(let i=0;i<30;i++){
+    status=await post();
+    if(status.error)break;
+    await new Promise(resolve=>setTimeout(resolve,10));
+  }
+  assert.equal(calls,1);assert.equal(status.report,null);
+  assert.equal(status.next,'2026-12-03T08:40:00.000Z');assert.match(status.error,/网络请求失败/);
+  now=first+599999;await post();assert.equal(calls,1);
+});

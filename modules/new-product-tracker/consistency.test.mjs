@@ -103,21 +103,3 @@ test('日转周再到经营分析：多件订单的链接 CVR、加权合计、�
   assert.equal(calc([{...weeks[0],orders:null}]).cvr,null);
   const incomplete=calc([weeks[0],{...weeks[1],adSpend:null}]);assert.equal(incomplete.tacos,null);assert.equal(incomplete.net,null);
 });
-
-test('前台自动更新的五分钟边界、后台标签页和同款在途请求',()=>{
-  const now=Date.parse(stamp),l={id:'a',sid:'1',sku:'sku'},state={loaded:true,view:'perf',range:'4w'};
-  let updated=now-299999,calls=0;
-  const ctx=vm.createContext({window:{trackerSourceMode:'live'},document:{hidden:false},state,current:()=>l,filtered:()=>[l],
-    Date:class extends Date{static now(){return now;}},syncScope:()=>l.id,syncPending:new Set(),syncErrors:new Map(),
-    reportSelection:()=>({range:'4w'}),reportKey:()=>l.id,
-    reportIsCurrent:(_link,snap)=>now-Date.parse(snap.syncedAt)<300000,
-    syncedReport:()=>({scope:l.id,syncedAt:new Date(updated).toISOString(),modules:{weekly:{rows:[]}}})});
-  vm.runInContext("const stageSyncAttempts=new Map();"+block('const reportTabs=','document.addEventListener(\'visibilitychange\''),ctx);
-  ctx.syncLink=()=>{calls++;vm.runInContext("stageSyncAttempts.set('a',Date.now())",ctx);};
-  ctx.refreshStage360();assert.equal(calls,0);
-  updated--;ctx.document.hidden=true;ctx.refreshStage360();assert.equal(calls,0);
-  ctx.document.hidden=false;ctx.syncPending.add('a');ctx.refreshStage360();assert.equal(calls,0);
-  ctx.syncPending.clear();ctx.refreshStage360();ctx.refreshStage360();assert.equal(calls,1);
-  ctx.state.view='overview';vm.runInContext('stageSyncAttempts.clear()',ctx);ctx.refreshStage360();
-  ctx.state.view='360';ctx.refreshStage360();assert.equal(calls,1);
-});

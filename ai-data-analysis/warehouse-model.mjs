@@ -1329,6 +1329,46 @@ export function warehouseMetricInputs(facts, filters) {
   return summarizeSingleMonthMetrics(facts, filters, filters.month);
 }
 
+export function warehouseStoragePressure(facts, month) {
+  const start=month+'-01';
+  const end=addDays(shiftMonth(month,1)+'-01',-1);
+  const covered=facts.orderCoverage?.from<=start && facts.orderCoverage?.to>=end && Array.isArray(facts.orders);
+  const feeTypes=['regular_storage','long_term_storage'];
+  if (!covered || !facts.feeEntries?.some(row=>row.period===month&&feeTypes.includes(row.feeType))) {
+    return {covered:false,comparisons:[],pending:0};
+  }
+
+  const {periodOrders,periodFees}=warehouseMetricInputs(facts,{month,sid:'ALL',warehouseId:'ALL',sku:'ALL',ageBucket:'ALL'});
+  const productKey=row=>JSON.stringify([String(row.sid),row.sku]);
+  const byProduct=Map.groupBy(periodOrders,productKey);
+  const feeGroups=Map.groupBy(periodFees.filter(row=>row.sku && feeTypes.includes(row.feeType)),
+    row=>JSON.stringify([String(row.sid),row.sku,row.currency]));
+  const comparisons=[];
+  let pending=0;
+  for (const fees of feeGroups.values()) {
+    const {sid,sku,currency}=fees[0];
+    const orders=byProduct.get(productKey(fees[0]))??[];
+    const sameCurrency=orders.filter(row=>row.currency===currency);
+    const amountsKnown=rows=>rows.every(amount=>amount!=null&&String(amount).trim()!==''&&Number.isFinite(Number(amount)));
+    const regular=fees.filter(row=>row.feeType==='regular_storage').map(row=>row.amount);
+    const aged=fees.filter(row=>row.feeType==='long_term_storage').map(row=>row.amount);
+    if (!/^[A-Z]{3}$/.test(currency) || !regular.length || !aged.length || !amountsKnown([...regular,...aged]) ||
+        (orders.length&&!sameCurrency.length) || orders.some(row=>!/^[A-Z]{3}$/.test(row.currency)) ||
+        !amountsKnown(sameCurrency.map(row=>row.netSales))) {
+      pending++;
+      continue;
+    }
+    const minor=10**new Intl.NumberFormat('en',{style:'currency',currency}).resolvedOptions().maximumFractionDigits;
+    const sum=items=>items.reduce((total,amount)=>total+Math.round(Number(amount)*minor),0);
+    const regularMinor=sum(regular), agedMinor=sum(aged), netMinor=sum(sameCurrency.map(row=>row.netSales));
+    const totalMinor=regularMinor+agedMinor;
+    comparisons.push({sid:String(sid),sku,currency,month,regular:regularMinor/minor,aged:agedMinor/minor,
+      total:totalMinor/minor,netSales:netMinor/minor,excess:(totalMinor-netMinor)/minor,
+      triggered:totalMinor>0 && totalMinor>netMinor,orders:sameCurrency.length});
+  }
+  return {covered:true,comparisons,pending};
+}
+
 /**
  * Computes complete warehouse operational metrics, 3D warehouse blocks, trends, metricIndex & homepage highlight.
  */

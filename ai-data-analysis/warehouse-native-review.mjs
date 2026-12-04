@@ -1,4 +1,4 @@
-import {addDays, fastSellerCoverage, recentWarehouseMonths, shiftMonth} from './warehouse-model.mjs';
+import {addDays, fastSellerCoverage, recentWarehouseMonths, shiftMonth, warehouseStoragePressure} from './warehouse-model.mjs';
 import {inventoryQuantity} from './warehouse-shared-tabs.mjs';
 
 const businessDate = new Intl.DateTimeFormat('sv-SE', {timeZone:'America/Los_Angeles'});
@@ -12,6 +12,7 @@ const fixed = value => Number(value).toLocaleString('zh-CN', {maximumFractionDig
 const feeTypes = {FBAStorageFee:'常规仓储费', FBALongTermStorageFee:'长期库存费'};
 const strategyNames = {coverage:'可售天数优先', demand:'兼顾日销量'};
 const modelRetry = 10*60_000;
+const ruleVersion = 2;
 
 export const reviewSchedule = {
   timezone:'America/Los_Angeles',
@@ -30,9 +31,9 @@ export function reviewCycles(now) {
   return {daily, weekly:monday, monthly:reportMonth};
 }
 
-function shortfalls(facts, today) {
+function shortfalls(facts, today, inventoryDate) {
   const report = fastSellerCoverage(facts);
-  const fresh = report.end >= addDays(today,-1) && report.inventoryAsOf === today;
+  const fresh = inventoryDate===today && report.end >= addDays(today,-1) && report.inventoryAsOf === today;
   if (!fresh || (!report.has7 && !report.has14)) return {alerts:[], fresh:false, end:report.end};
   const alerts = report.rows.filter(row => row.priority==='P0' || row.priority==='P1').map(row => ({
     id:'stock:'+skuKey(row.sid,row.sku), key:skuKey(row.sid,row.sku), kind:'shortage', priority:row.priority,
@@ -93,11 +94,26 @@ function feeReview(tabs, month) {
   return {month,alerts,totals:[...totals.values()]};
 }
 
+function pressureAlerts(pressure, shops, version) {
+  const names=new Map(shops.map(row=>[String(row.sid),row.name]));
+  return pressure.comparisons.filter(row=>row.triggered).map(row=>({
+    id:'pressure:'+JSON.stringify([row.sid,row.sku,row.currency,row.month]),kind:'pressure',priority:'P0',
+    sid:row.sid,shop:names.get(row.sid)??row.sid,product:row.sku,title:'仓储费已超过商品净销售额',
+    value:row.currency+' '+fixed(row.total)+' 仓储费 · 净销售额 '+fixed(row.netSales),
+    evidence:row.month+' · 常规 '+fixed(row.regular)+' + 长期 '+fixed(row.aged)+' · 超出 '+row.currency+' '+fixed(row.excess),
+    action:'核对补货与积压库存，评估暂停补货、促销、调拨或移除。',
+    noRevenue:row.netSales<=0,magnitude:row.netSales>0?row.total/row.netSales:0,
+    target:{view:'metric-data',metric:'pressure',month:row.month,sid:row.sid,sku:row.sku,
+      currency:row.currency,...(version?{snapshot:version}:{})}
+  }));
+}
+
 export function rankWarehouseAlerts(alerts, strategy='coverage') {
-  const kindOrder={shortage:0,aged:1,fee:2};
+  const kindOrder={shortage:0,pressure:1,aged:2,fee:3};
   return alerts.slice().sort((a,b) => {
     const category = priorityOrder[a.priority]-priorityOrder[b.priority] || kindOrder[a.kind]-kindOrder[b.kind];
     if (category) return category;
+    if (a.kind==='pressure') return Number(b.noRevenue)-Number(a.noRevenue) || b.magnitude-a.magnitude || a.id.localeCompare(b.id);
     if (a.kind!=='shortage') return b.magnitude-a.magnitude || a.id.localeCompare(b.id);
     const zero = Number(b.riskDays===0)-Number(a.riskDays===0);
     const score = item => strategy==='demand'
@@ -216,12 +232,13 @@ export function createWarehouseNativeReview({load,read,save,generate,modelAvaila
         const store=await loadState();
         const time=now(), today=day(time), cycles=reviewCycles(time);
         const enabled=modelAvailable();
-        const newCycles=Object.keys(cycles).filter(type => store.reports[type]?.cycle!==cycles[type]);
+        const newCycles=Object.keys(cycles).filter(type => store.reports[type]?.cycle!==cycles[type] ||
+          store.reports[type]?.ruleVersion!==ruleVersion);
         const {workspace,aged,sourceVersion}=await load();
-        const version=today+'|'+sourceVersion+'|'+(aged?.period??'pending');
-        if (!workspace.warehouse || !workspace.warehouseTabs?.inventory.length) throw Error('warehouse input unavailable');
+        const version=[ruleVersion,today,sourceVersion,aged?.period??'pending'].join('|');
+        if (!workspace.warehouse || !Array.isArray(workspace.warehouseTabs?.inventory)) throw Error('warehouse input unavailable');
         const tabs=workspace.warehouseTabs;
-        const stock=shortfalls(workspace.warehouse,today);
+        const stock=shortfalls(workspace.warehouse,today,tabs.cut);
         const fees=feeReview(tabs,cycles.monthly);
         const ledgerThrough=tabs.counts.find(row=>row.period===cycles.monthly)?.end;
         const monthlyCovered=ledgerThrough===addDays(shiftMonth(cycles.monthly,1)+'-01',-1);
@@ -245,7 +262,11 @@ export function createWarehouseNativeReview({load,read,save,generate,modelAvaila
           ? [...store.audit.slice(-23),{on:today,from:strategyNames[store.ranking.active],to:strategyNames[nextRanking.active],result:nextRanking.result}]
           : store.audit;
         const agedSignals=tabs.cut===today?agedAlerts(aged):[];
-        const alerts=rankWarehouseAlerts([...stock.alerts,...agedSignals,...fees.alerts],nextRanking.active);
+        const pressure=warehouseStoragePressure(workspace.warehouse,cycles.monthly);
+        const pressureSignals=pressureAlerts(pressure,tabs.shops,sourceVersion);
+        const alerts=rankWarehouseAlerts([...stock.alerts,...pressureSignals,...agedSignals,...fees.alerts],nextRanking.active);
+        const source={inventory:tabs.cut,orders:stock.end,agedFees:aged?.period??null,stockRiskFresh:stock.fresh,
+          pressure:{period:cycles.monthly,covered:pressure.covered,pending:pressure.pending}};
         const reports={...store.reports}, history={...store.history};
         async function modelSummary(scoped,provisional) {
           const mode=provisional?{mode:'rules',state:'等待数据覆盖',indexes:[]}:await modelFocus(scoped,generate,enabled);
@@ -254,7 +275,7 @@ export function createWarehouseNativeReview({load,read,save,generate,modelAvaila
         }
         for (const type of publishTypes) {
           const scoped=type==='monthly'
-            ? alerts.filter(row=>row.kind==='fee'||(row.kind==='aged'&&aged.period===fees.month))
+            ? alerts.filter(row=>row.kind==='pressure'||row.kind==='fee'||(row.kind==='aged'&&aged.period===fees.month))
             : alerts;
           const counts=countByPriority(scoped);
           const completedAt=new Date(now()).toISOString();
@@ -264,9 +285,9 @@ export function createWarehouseNativeReview({load,read,save,generate,modelAvaila
             ? {previous:previous.cycle,P0:counts.P0-previous.counts.P0}
             : null;
           const provisional=!coverage[type];
-          const report={type,cycle:cycles[type],generatedAt:completedAt,counts,alerts:scoped,
+          const report={type,cycle:cycles[type],ruleVersion,generatedAt:completedAt,counts,alerts:scoped,
             feePeriod:fees.month,totals:fees.totals,provisional,
-            source:{inventory:tabs.cut,orders:stock.end,agedFees:aged?.period??null,stockRiskFresh:stock.fresh},
+            source,
             compare,previous:previous?{cycle:previous.cycle,source:previous.source,counts:previous.counts}:null,
             ...await modelSummary(scoped,provisional)};
           reports[type]=report;
@@ -280,7 +301,7 @@ export function createWarehouseNativeReview({load,read,save,generate,modelAvaila
         const trimmed=Object.fromEntries(Object.entries(history).filter(([,report])=>report.cycle.slice(0,7)>=cutoff));
         const live={type:'live',cycle:today,sourceVersion:version,generatedAt:new Date(now()).toISOString(),counts:countByPriority(alerts),
           alerts,feePeriod:fees.month,totals:fees.totals,focus:alerts.slice(0,3).map(row=>row.id),
-          source:{inventory:tabs.cut,orders:stock.end,agedFees:aged?.period??null,stockRiskFresh:stock.fresh}};
+          source};
         const next={live,reports,history:trimmed,observations,ranking:nextRanking,audit};
         await save(next);
         current=next;

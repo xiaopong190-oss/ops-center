@@ -1,10 +1,11 @@
-import { fastSellerCoverage, recentWarehouseMonths, summarizeWarehouse, warehouseMetricInputs, warehouseProductMatch } from './warehouse-model.mjs';
+import { fastSellerCoverage, recentWarehouseMonths, summarizeWarehouse, warehouseMetricInputs, warehouseProductMatch, warehouseStoragePressure } from './warehouse-model.mjs';
 import { drawSortHeaders, sortWarehouseTableRows } from './warehouse-table.mjs';
 import { overviewSettledFees } from './warehouse-shared-tabs.mjs';
 
 const metrics = {
   fees: ['长期库存费', 'long-term-fees', '查看 ASIN 处理方案'],
   margin: ['仓储费占净销售额', 'storage-margin', '查看 SKU 利润和旺季情景'],
+  pressure: ['仓储压力与商品净销售额'],
   inventory: ['期末可售库存与库龄', 'inventory-age', '查看分仓库存与库龄分布'],
   orders: ['有效月销量与退货', 'return-orders', '查看退款单号与损益'],
   fast: ['畅销 SKU 可售天数', 'fast-sellers', '查看补货优先级和排序'],
@@ -221,6 +222,26 @@ export function showWarehouseMetricData(shell, workspace, filters) {
   const facts = warehouseScopeFacts(workspace.warehouse, filters.skuQuery);
   const months = facts.reportingMonths ?? recentWarehouseMonths(facts.dataAsOf);
   const selectedMonth = months.includes(filters.month) ? filters.month : months[1];
+  if (id==='pressure') {
+    const currency=query.searchParams.get('currency');
+    const result=warehouseStoragePressure(workspace.warehouse,selectedMonth);
+    const row=result.comparisons.find(item=>item.sid===filters.sid&&item.sku===filters.skuQuery&&item.currency===currency);
+    const name=workspace.warehouse.stores.find(store=>String(store.sid)===filters.sid)?.name??filters.sid;
+    text(page,'p',[selectedMonth,name,filters.skuQuery,currency].filter(Boolean).join(' · '));
+    text(page,'p','常规仓储费 + 长期库存费 > 商品净销售额时触发 P0。净销售额按有效订单销售额扣除分摊退款。');
+    if (!row) {
+      text(page,'p','当前快照的订单或仓储费覆盖不足，金额待核。');
+    } else {
+      const state=text(page,'p',row.triggered?'P0 仓储压力 · 费用超过净销售额':'仓储费用未超过净销售额');
+      if(row.triggered)state.className='wh-review-badge wh-review-badge--p0';
+      table(page,'对账明细',['常规仓储费','长期库存费','仓储费合计','净销售额','仓储费减净销售额'],
+        [[row.regular,row.aged,row.total,row.netSales,row.excess].map(value=>row.currency+' '+fixed(value))]);
+    }
+    const detail=new URL(location.href);
+    detail.searchParams.set('metric','margin');
+    link(text(page,'p',''),'查看订单和费用来源 →',detail);
+    return;
+  }
   const summary = summarizeWarehouse(facts, {...filters,month:selectedMonth});
   query.searchParams.set('month', selectedMonth);
   const inputs = warehouseMetricInputs(facts, summary.filters);

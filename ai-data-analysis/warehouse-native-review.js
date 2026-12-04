@@ -36,13 +36,19 @@ function priorityGroup(level,report,expanded,onToggle){
   const heading=element('h3',null,'wh-review-level');
   heading.append(element('span',level,'wh-review-badge'),element('span',levelNames[level]),element('strong',items.length+' 项'));
   group.append(heading);
+  const pressure=items.filter(alert=>alert.kind==='pressure');
+  if (level==='P0' && pressure.length) {
+    group.append(element('p','仓储压力 '+pressure.length+' 项 · 缺货 '+(items.length-pressure.length)+' 项','wh-review-signal'));
+  }
   if(!items.length){
     const empty=level==='P0'&&!report.source.stockRiskFresh&&report.type!=='monthly'?'订单或库存未达到取数条件，等待快照。':'本期无此级别提醒。';
     group.append(element('p',empty,'wh-review-empty'));
     return group;
   }
   const list=element('ul',null,'wh-review-alerts');
-  list.append(...(expanded?items:items.slice(0,3)).map(alertRow));
+  const preview=items.slice(0,3);
+  if (pressure.length && !preview.some(row=>row.kind==='pressure')) preview[2]=pressure[0];
+  list.append(...(expanded?items:preview).map(alertRow));
   group.append(list);
   if(items.length>3){
     const toggle=element('button',expanded?'收起':'查看全部 '+items.length+' 项','wh-btn wh-btn--ghost wh-btn--sm');
@@ -101,7 +107,10 @@ if(root&&window.systemData?.warehouseNativeReview){
       const mode=report.modelState||(status.modelConfigured?'后台规则预警':'后台规则预警 · 模型待接入');
       const inventory='库存 '+report.source.inventory;
       const orders='订单 '+(report.source.orders??'待补');
-      run.textContent=['全仓','生成 '+datetime.format(new Date(report.generatedAt))+'（洛杉矶）',inventory,orders,mode].join(' · ');
+      const pressure=report.source.pressure;
+      const readiness=pressure && (!pressure.covered || pressure.pending)
+        ? '仓储压力 '+pressure.period+' '+(pressure.covered?pressure.pending+' 组待核':'数据待核') : '';
+      run.textContent=['全仓','生成 '+datetime.format(new Date(report.generatedAt))+'（洛杉矶）',inventory,orders,readiness,mode].filter(Boolean).join(' · ');
       summary.textContent=activeSummary(report);
       summary.hidden=false;
       priorities.replaceChildren(...Object.keys(levelNames).map(level=>priorityGroup(level,report,expanded.has(level),()=>{

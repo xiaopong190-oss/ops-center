@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {addDays} from './warehouse-model.mjs';
+import {addDays, warehouseStoragePressure} from './warehouse-model.mjs';
 import {createWarehouseNativeReview, evolveWarehouseRanking, reviewCycles} from './warehouse-native-review.mjs';
 
 test('日、周、月报按洛杉矶时间八点切换，同一天开账前保留上个周期', () => {
@@ -35,6 +35,56 @@ function makeWorkspace(date) {
     }
   };
 }
+
+function pressureFacts() {
+  const parts=(sid,sku,regular,aged,currency='USD')=>[
+    {sid,sku,currency,feeType:'regular_storage',period:'2026-11',amount:regular},
+    {sid,sku,currency,feeType:'long_term_storage',period:'2026-11',amount:aged}
+  ];
+  const sales=(sid,sku,netSales,currency='USD',status='shipped')=>({
+    sid,sku,currency,netSales,status,orderId:sid+'-'+sku,lineId:'1',orderDate:'2026-11-15',quantity:1
+  });
+  const near=sales('12','pressure',8);
+  return {dataAsOf:'2026-12-03',orderCoverage:{from:'2026-11-01',to:'2026-11-30'},
+    stores:[{sid:'12',name:'S'},{sid:'13',name:'T'}],products:[],warehouses:[],inventorySnapshots:[],
+    fxRates:{baseCurrency:'USD',rates:{USD:1}},
+    orders:[near,near,sales('12','pressure',100,'USD','cancelled'),sales('13','pressure',100),
+      sales('12','tie',10),sales('12','missing-income',null),sales('12','other-currency',1,'GBP')],
+    feeEntries:[...parts('12','pressure',7,2),...parts('13','pressure',2,2),...parts('12','tie',7,3),
+      ...parts('12','zero-sales',1,0),...parts('12','missing-income',7,2),...parts('12','other-currency',7,2),
+      ...parts('12','missing-fee',null,2),...parts('12','refund-only',-5,1)]};
+}
+
+test('仓储压力严格按同店铺、同 MSKU、同月同币种比较，缺失与真实零分开',()=>{
+  const facts=pressureFacts();
+  const result=warehouseStoragePressure(facts,'2026-11');
+  const alerts=result.comparisons.filter(row=>row.triggered);
+  assert.deepEqual(alerts.map(row=>[row.sid,row.sku,row.excess]),[['12','pressure',1],['12','zero-sales',1]]);
+  assert.equal(result.pending,3);
+  assert.equal(result.comparisons.find(row=>row.sku==='tie').triggered,false);
+  assert.equal(result.comparisons.find(row=>row.sku==='pressure'&&row.sid==='12').orders,1);
+  facts.orderCoverage.to='2026-11-29';
+  assert.deepEqual(warehouseStoragePressure(facts,'2026-11'),{covered:false,comparisons:[],pending:0});
+});
+
+test('仓储压力 P0 在月报和实时可见，库存未更新时仍可查看费用证据',async()=>{
+  const workspace=makeWorkspace('2026-12-02');
+  workspace.warehouse=pressureFacts();
+  workspace.warehouseTabs.inventory=[];
+  const review=createWarehouseNativeReview({
+    now:()=>Date.parse('2026-12-03T17:00:00Z'),
+    load:async()=>({workspace,sourceVersion:'same-release'}),
+    read:async()=>null,save:async()=>{}
+  });
+  await review.runDue();
+  const state=await review.status();
+  assert.equal(state.live.source.stockRiskFresh,false);
+  assert.equal(state.live.source.pressure.pending,3);
+  assert.equal(state.live.counts.P0,2);
+  assert.equal(state.reports.monthly.counts.P0,2);
+  const tied=state.live.alerts.find(row=>row.kind==='pressure'&&row.product==='pressure');
+  assert.deepEqual(tied.target,{view:'metric-data',metric:'pressure',month:'2026-11',sid:'12',sku:'pressure',currency:'USD',snapshot:'same-release'});
+});
 
 test('后台生成日报、周报和月报一次，实时预警在新快照后更新，失败时模型按十分钟重试', async () => {
   const day='2026-12-03', workspace=makeWorkspace(day);

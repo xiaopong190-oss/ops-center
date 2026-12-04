@@ -1,3 +1,4 @@
+import {orderIntegration,orderFee} from './order-monitor-integration.mjs';
 import http from 'node:http';
 import {warehouseProjection} from './warehouse-projection.mjs';
 import {financeProjection} from './finance-projection.mjs';
@@ -16,7 +17,7 @@ import {createLogisticsRouter} from '../logistics/router.mjs';
 
 const trackerPage = new URL('../../modules/new-product-tracker/index.html',import.meta.url);
 const systemFiles = new Set(['home.html','home.css','home.js','Main.dc.html','advertising.html','tracker.html','logistics.html','logistics.css','logistics.js','logistics-home.js','connections.html','connections.js','global-navigation.css','global-navigation.js','support.js','vendor/react.js','vendor/react-dom.js','warehouse.html','warehouse.css','warehouse.js','warehouse-model.mjs','warehouse-ai.mjs','finance-ledger.mjs']);
-export function service({directory,providers=connections(),client=providers.source,demo=false,loadModel}) {
+export function service({directory,providers=connections(),client=providers.source,demo=false,loadModel,orderClock,orderPause}) {
   const logistics=createLogisticsRouter({directory,client,providers,demo});
 
   let writingFees = false;
@@ -68,11 +69,12 @@ export function service({directory,providers=connections(),client=providers.sour
       if(!published || (demo && published.demoCatalogVersion!==(loadModel?5:3)))await synchronize();
     })();
   }
+  const orders=orderIntegration({directory,client,demo,getFees:fees,getMaster:async()=>{await initialize();return published;},now:orderClock,pause:orderPause});
   async function workspace(){
     await initialize();
     const {nativeAds,...publicData}=published;
     publicData.logistics=logistics.store.getStats();
-    return {...publicData,...(lastError?{syncError:lastError,...(!published.syncedAt?{error:lastError}:{})}:{}),fees:await fees()};
+    return orders.project({...publicData,...(lastError?{syncError:lastError,...(!published.syncedAt?{error:lastError}:{})}:{})},await fees());
   }
   async function bootstrap(){
     const master=await workspace();
@@ -123,6 +125,7 @@ export function service({directory,providers=connections(),client=providers.sour
         catch(e){return send(502,{error:provider.label+' 请求失败，请检查连接、权限和服务配置'+(/^OpenAI HTTP \d{3}$/.test(e.message)?' · '+e.message:'')});}
       }
       await initialize();
+      if(await orders.handle(req,path,send))return;
       if(await logistics.handle(req,res,url,send))return;
       if(await nativeGateway(req,res,url,published,synchronize))return;
       if(path==='/api/workspace/sync' && req.method==='POST'){
@@ -169,7 +172,7 @@ export function service({directory,providers=connections(),client=providers.sour
       }
       if (!['/api/sync','/api/order-fee'].includes(path) || req.method!=='POST') return send(404,{error:'未找到接口'});
       if (!req.headers['content-type']?.startsWith('application/json')) return send(415,{error:'需要 JSON'});
-      let body='';
+      let body=req.orderFeeBody||'';
       for await(const chunk of req){body+=chunk;if(body.length>2048)return send(413,{error:'请求过大'});}
       if(path==='/api/order-fee'){
         let p;try{p=JSON.parse(body);}catch{return send(400,{error:'请求格式错误'});}
@@ -183,6 +186,8 @@ export function service({directory,providers=connections(),client=providers.sour
           if(!(await enriched(snapshot)).lines.some(r=>r.orderId===p.orderId))return send(404,{error:'快照中无此订单'});
           sid=snapshot.scope.sid;
           }else if(!(await workspace()).rows.some(r=>r.sid===sid&&r.orderId===p.orderId))return send(404,{error:'订单不存在'});
+          const registered=(await orders.monitor.list()).find(r=>r.sid===String(sid)&&r.orderId===p.orderId);
+          if(registered){try{return send(200,orderFee(await orders.monitor.update({sid,orderId:p.orderId,amount:p.amount,currency:p.currency,version:p.version})));}catch(e){return send(e.status||400,{error:e.message});}}
           const key=sid+':'+p.orderId,book=await fees();
           if((book[key]?.version??0)!==p.version)return send(409,{error:'费用已更新，请重新读取后保存'});
           book[key]={amount:Number(p.amount).toFixed(2),currency:p.currency,version:p.version+1};
@@ -197,8 +202,8 @@ export function service({directory,providers=connections(),client=providers.sour
       return send(200,{id,snapshot});
     } catch(error) {return send(502,{error:error.code?'共享快照读写失败':error.message});}
   });
-  server.once('listening',()=>initialize().catch(error=>console.error('共享数据初始化失败',error.message)));
-  server.once('close',()=>logistics.close());
+  server.once('listening',()=>initialize().then(()=>orders.start()).catch(error=>console.error('共享数据初始化失败',error.message)));
+  server.once('close',()=>{orders.close();logistics.close();});
   return server;
 }
 if (process.argv[1] && resolve(process.argv[1])===fileURLToPath(import.meta.url)) {

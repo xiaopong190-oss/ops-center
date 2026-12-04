@@ -54,3 +54,7 @@ sync-browser (1).mjs
 # 可选：FBA 大文件若未复制到仓库，取消下行注释
 # fba-profit-calculator.html
 # fba-warehouse-tool.html
+
+# Local order monitor state; never ship credentials or real order data
+order-monitor-runtime/
+order-monitor-live/

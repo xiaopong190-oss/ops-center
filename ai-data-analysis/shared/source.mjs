@@ -14,6 +14,7 @@ export function globalSource(env){
     '/erp/sc/data/mws/orderDetail':env.LINGXING_MCP_DETAILS_TOOL
   };
   if(Object.values(names).some(n=>!n))throw Error('请配置领星 MCP 的三个只读工具名');
+  if(env.LINGXING_MCP_AFTER_SALES_TOOL)names['/erp/sc/routing/amzod/order/afterSaleList']=env.LINGXING_MCP_AFTER_SALES_TOOL;
   if(env.LINGXING_MCP_FBA_SHIPMENTS_TOOL)names['/erp/sc/data/fba_report/shipmentList']=env.LINGXING_MCP_FBA_SHIPMENTS_TOOL;
   if(env.LINGXING_MCP_FBA_DISPATCH_LIST_TOOL)names['/erp/sc/routing/storage/shipment/getInboundShipmentList']=env.LINGXING_MCP_FBA_DISPATCH_LIST_TOOL;
   if(env.LINGXING_MCP_FBA_DETAILS_TOOL)names['/erp/sc/routing/storage/shipment/getInboundShipmentListMwsDetail']=env.LINGXING_MCP_FBA_DETAILS_TOOL;

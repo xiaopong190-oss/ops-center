@@ -1,0 +1,27 @@
+name: AI data analysis regression
+on:
+  pull_request:
+    branches: [main, feature/ai-data-analysis-system]
+    paths:
+      - 'ai-data-analysis/**'
+      - '.github/workflows/test-ai-data-analysis.yml'
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: ai-data-analysis-${{ github.ref }}
+  cancel-in-progress: true
+jobs:
+  regression:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+          cache: npm
+          cache-dependency-path: ai-data-analysis/package-lock.json
+      - run: npm ci --prefix ai-data-analysis --ignore-scripts --no-audit --no-fund
+      - name: Test shared data, order monitor, UI projections and module boundaries
+        run: node --test ai-data-analysis/*.test.mjs ai-data-analysis/shared/*.test.mjs ai-data-analysis/logistics/*.test.mjs

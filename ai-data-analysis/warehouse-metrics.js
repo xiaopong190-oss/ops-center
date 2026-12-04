@@ -97,13 +97,15 @@ function table(host, title, headers, rows) {
   render();
 }
 
-function fastSellerTable(page, report, filters) {
+function fastSellerTable(page, facts, filters) {
   const columns = [
     ['store','店铺'], ['sku','SKU'], ['asin','ASIN'], ['units','当前可售',count],
     ['orders7','7 天单数',count], ['units7','7 天销量',count], ['days7','7 天可售天数',fixed],
     ['orders14','14 天单数',count], ['units14','14 天销量',count], ['days14','14 天可售天数',fixed],
     ['riskDays','保守可售天数',fixed], ['priority','补货等级']
   ];
+  const filtersForWarehouse = warehouseId => fastSellerCoverage(facts,{warehouseId});
+  let report = filtersForWarehouse(filters.warehouseId);
   const formula = text(page,'p','');
   text(page,'p','按截至 ' + report.end + ' 的近 7/14 天订单计算。任一完整窗口日均订单数大于 3 单即入选。取两个有效窗口中较短的可售天数。');
   text(page,'h2','畅销 SKU 计算输入');
@@ -120,11 +122,19 @@ function fastSellerTable(page, report, filters) {
     return input;
   }
   const store = field('店铺','select','wh-select');
-  const stores = new Map(report.rows.map(row=>[String(row.sid),row.store]));
+  const stores = new Map(facts.stores.map(row=>[String(row.sid),row.name]));
   store.add(new Option('全部店铺',''));
   for (const [sid,name] of stores) store.add(new Option(name,sid));
   if (filters.sid !== 'ALL' && !stores.has(filters.sid)) store.add(new Option('店铺 ' + filters.sid,filters.sid));
   store.value = filters.sid === 'ALL' ? '' : filters.sid;
+  const warehouse = field('仓库','select','wh-select');
+  const warehouses = new Map(facts.warehouses.map(row=>[row.warehouseId,row.name]));
+  warehouse.add(new Option('全部仓库','ALL'));
+  for (const [id,name] of warehouses) warehouse.add(new Option(name,id));
+  if (filters.warehouseId !== 'ALL' && !warehouses.has(filters.warehouseId)) {
+    warehouse.add(new Option(filters.warehouseId,filters.warehouseId));
+  }
+  warehouse.value = filters.warehouseId;
   const priority = field('补货等级','select','wh-select');
   priority.add(new Option('全部等级',''));
   for (const grade of ['P0','P1','P2','待核']) priority.add(new Option(grade,grade));
@@ -174,10 +184,15 @@ function fastSellerTable(page, report, filters) {
       text(body.insertRow(),'td','当前筛选下无符合条件的 SKU。').colSpan = columns.length;
     }
   }
-  form.addEventListener('input',render);
+  form.addEventListener('input',event=>{
+    if (event.target === warehouse) report = filtersForWarehouse(warehouse.value);
+    render();
+  });
   reset.onclick = () => {
-    store.value = filters.sid === 'ALL' ? '' : filters.sid;
-    product.value = filters.skuQuery;
+    store.value = '';
+    warehouse.value = 'ALL';
+    report = filtersForWarehouse(warehouse.value);
+    product.value = '';
     priority.value = '';
     levels.splice(0,levels.length,defaultSort());
     render();
@@ -308,7 +323,7 @@ export function showWarehouseMetricData(shell, workspace, filters) {
     return url;
   };
   const warehouseScope = filters.warehouseId === 'ALL' ? '全部仓库' : warehouse(filters.warehouseId);
-  text(page,'p',id === 'fast' ? warehouseScope + ' · 近 7/14 天订单覆盖' :
+  text(page,'p',id === 'fast' ? '近 7/14 天订单覆盖' :
     [month,'统计至 ' + summary.period.cutoffDate,filters.sid === 'ALL' ? '全部店铺' : store(filters.sid),
       warehouseScope,filters.ageBucket === 'ALL' ? '全部库龄' : filters.ageBucket,filters.skuQuery].filter(Boolean).join(' · '));
   if (destination) {
@@ -389,7 +404,7 @@ export function showWarehouseMetricData(shell, workspace, filters) {
   }
 
   if (includes('fast')) {
-    fastSellerTable(page,fastSellerCoverage(workspace.warehouse,{warehouseId:filters.warehouseId}),filters);
+    fastSellerTable(page,workspace.warehouse,filters);
   }
   if (id === 'trend') {
     const monthLinks = months.map(month => {

@@ -29,3 +29,13 @@ jobs:
           ai-data-analysis/warehouse-runtime/regression.test.mjs
           ai-data-analysis/shared/warehouse-projection.test.mjs
           ai-data-analysis/shared/regression.test.mjs
+      - name: Install Chromium for warehouse browser regression
+        if: runner.os == 'Linux'
+        run: |
+          npm install --prefix "$RUNNER_TEMP/warehouse-browser" --no-save --no-audit --no-fund playwright@1.57.0
+          node "$RUNNER_TEMP/warehouse-browser/node_modules/playwright/cli.js" install --with-deps chromium
+      - name: Verify the warehouse dashboard and detail tabs in Chromium
+        if: runner.os == 'Linux'
+        run: |
+          PLAYWRIGHT_PATH="$RUNNER_TEMP/warehouse-browser/node_modules/playwright" \
+            node ai-data-analysis/warehouse-runtime/browser-regression.mjs

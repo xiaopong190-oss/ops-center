@@ -98,8 +98,47 @@ test('仓储压力 P0 在月报和实时可见，库存未更新时仍可查看�
   assert.deepEqual(tied.target,{view:'metric-data',metric:'pressure',month:'2026-11',sid:'12',sku:'pressure',currency:'USD',snapshot:'same-release'});
 });
 
+test('月报等待商品费用及整月订单，迟到数据补齐同一周期',async()=>{
+  const workspace=makeWorkspace('2026-12-03');
+  workspace.warehouse=pressureFacts();
+  const fees=workspace.warehouse.feeEntries;
+  workspace.warehouse.feeEntries=[];
+  workspace.warehouse.orderCoverage.to='2026-11-29';
+  let moment=Date.parse('2026-12-03T17:00:00Z'), version='only-ledger';
+  const review=createWarehouseNativeReview({
+    now:()=>moment,load:async()=>({workspace,sourceVersion:version}),
+    read:async()=>null,save:async()=>{}
+  });
+  await review.runDue();
+  const monthly=async()=>(await review.status()).reports.monthly;
+  assert.equal((await monthly()).provisional,true);
+  assert.equal((await monthly()).counts.P0,0);
+
+  moment+=60_000;
+  version='ledger-with-fees';
+  workspace.warehouse.feeEntries=fees;
+  await review.runDue();
+  assert.equal((await monthly()).provisional,true);
+
+  moment+=60_000;
+  version='ready';
+  workspace.warehouse.orderCoverage.to='2026-11-30';
+  await review.runDue();
+  const repaired=await monthly();
+  assert.equal(repaired.cycle,'2026-11');
+  assert.equal(repaired.provisional,false);
+  assert.equal(repaired.counts.P0,2);
+  assert.equal((await review.status()).history.filter(row=>row.type==='monthly').length,1);
+});
+
 test('后台生成日报、周报和月报一次，实时预警在新快照后更新，失败时模型按十分钟重试', async () => {
   const day='2026-12-03', workspace=makeWorkspace(day);
+  workspace.warehouse.orderCoverage.from='2026-11-01';
+  workspace.warehouse.warehouses=[];
+  workspace.warehouse.fxRates={baseCurrency:'USD',rates:{USD:1}};
+  workspace.warehouse.feeEntries=['regular_storage','long_term_storage'].map(feeType=>({
+    sid:'12',sku:'critical',currency:'USD',period:'2026-11',feeType,amount:0
+  }));
   let now=Date.parse(day+'T16:00:00Z'),version=1,stored,modelCalls=0,writes=0,ready=false;
   const init=()=>createWarehouseNativeReview({
     now:()=>now,

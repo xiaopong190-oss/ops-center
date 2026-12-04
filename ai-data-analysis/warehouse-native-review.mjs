@@ -1,4 +1,4 @@
-import {addDays, fastSellerCoverage, recentWarehouseMonths, shiftMonth, warehouseStoragePressure} from './warehouse-model.mjs';
+import {addDays, fastSellerCoverage, recentWarehouseMonths, shiftMonth, warehousePressureHasInputs, warehouseStoragePressure} from './warehouse-model.mjs';
 import {inventoryQuantity} from './warehouse-shared-tabs.mjs';
 
 const businessDate = new Intl.DateTimeFormat('sv-SE', {timeZone:'America/Los_Angeles'});
@@ -12,7 +12,7 @@ const fixed = value => Number(value).toLocaleString('zh-CN', {maximumFractionDig
 const feeTypes = {FBAStorageFee:'常规仓储费', FBALongTermStorageFee:'长期库存费'};
 const strategyNames = {coverage:'可售天数优先', demand:'兼顾日销量'};
 const modelRetry = 10*60_000;
-const ruleVersion = 3;
+const ruleVersion = 4;
 
 export const reviewSchedule = {
   timezone:'America/Los_Angeles',
@@ -297,7 +297,8 @@ export function createWarehouseNativeReview({load,read,save,generate,modelAvaila
         const fees=feeReview(tabs,cycles.monthly);
         const ledgerThrough=tabs.counts.find(row=>row.period===cycles.monthly)?.end;
         const monthlyCovered=ledgerThrough===addDays(shiftMonth(cycles.monthly,1)+'-01',-1);
-        const coverage={daily:stock.fresh,weekly:stock.fresh,monthly:monthlyCovered};
+        const coverage={daily:stock.fresh,weekly:stock.fresh,
+          monthly:monthlyCovered&&warehousePressureHasInputs(workspace.warehouse,cycles.monthly)};
         const repair=Object.keys(cycles).filter(type=>store.reports[type]?.provisional && coverage[type]);
         const publishTypes=[...new Set([...newCycles,...repair])];
         const retryTypes=Object.keys(cycles).filter(type=>{

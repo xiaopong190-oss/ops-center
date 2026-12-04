@@ -1329,19 +1329,24 @@ export function warehouseMetricInputs(facts, filters) {
   return summarizeSingleMonthMetrics(facts, filters, filters.month);
 }
 
-export function warehouseStoragePressure(facts, month) {
+const storagePressureFeeTypes=['regular_storage','long_term_storage'];
+
+export function warehousePressureHasInputs(facts, month) {
   const start=month+'-01';
   const end=addDays(shiftMonth(month,1)+'-01',-1);
   const covered=facts.orderCoverage?.from<=start && facts.orderCoverage?.to>=end && Array.isArray(facts.orders);
-  const feeTypes=['regular_storage','long_term_storage'];
-  if (!covered || !facts.feeEntries?.some(row=>row.period===month&&feeTypes.includes(row.feeType))) {
+  return covered && Boolean(facts.feeEntries?.some(row=>row.period===month&&storagePressureFeeTypes.includes(row.feeType)));
+}
+
+export function warehouseStoragePressure(facts, month) {
+  if (!warehousePressureHasInputs(facts,month)) {
     return {covered:false,comparisons:[],pending:0};
   }
 
   const {periodOrders,periodFees}=warehouseMetricInputs(facts,{month,sid:'ALL',warehouseId:'ALL',sku:'ALL',ageBucket:'ALL'});
   const productKey=row=>JSON.stringify([String(row.sid),row.sku]);
   const byProduct=Map.groupBy(periodOrders,productKey);
-  const feeGroups=Map.groupBy(periodFees.filter(row=>row.sku && feeTypes.includes(row.feeType)),
+  const feeGroups=Map.groupBy(periodFees.filter(row=>row.sku && storagePressureFeeTypes.includes(row.feeType)),
     row=>JSON.stringify([String(row.sid),row.sku,row.currency]));
   const comparisons=[];
   let pending=0;
@@ -2332,6 +2337,7 @@ export function fastSellerCoverage(facts, {sid='ALL', skuQuery='', warehouseId='
     seen.add(line);
     if (!sales.has(key)) sales.set(key,{sid:o.sid,sku:o.sku,seven:new Set(),fourteen:new Set(),units7:0,units14:0});
     const s=sales.get(key), qty=o.quantity==null||o.quantity===''?NaN:Number(o.quantity);
+    s.asin ||= o.asin;
     s.fourteen.add(o.orderId);s.units14+=qty;
     if (date>=start7) {s.seven.add(o.orderId);s.units7+=qty;}
   }
@@ -2340,6 +2346,7 @@ export function fastSellerCoverage(facts, {sid='ALL', skuQuery='', warehouseId='
     if (warehouseId!=='ALL' && s.warehouseId!==warehouseId) continue;
     const key=id(s.sid,s.sku);
     if (!sales.has(key)||!s.date||s.date>inventoryAsOf) continue;
+    sales.get(key).asin ||= s.asin;
     if (!stock.has(key)) stock.set(key,new Map());
     const warehouses=stock.get(key), prev=warehouses.get(s.warehouseId);
     const units=s.availableQty==null||s.availableQty===''?NaN:Number(s.availableQty);
@@ -2349,7 +2356,8 @@ export function fastSellerCoverage(facts, {sid='ALL', skuQuery='', warehouseId='
   const rows=[];
   for (const [key,s] of sales) {
     const p=products.get(key)||{};
-    if (![s.sku,p.asin,p.title].some(v=>String(v||'').toLowerCase().includes(skuQuery.trim().toLowerCase()))) continue;
+    const asin=p.asin||s.asin;
+    if (![s.sku,asin,p.title].some(v=>String(v||'').toLowerCase().includes(skuQuery.trim().toLowerCase()))) continue;
     const orders7=has7?s.seven.size:null, orders14=has14?s.fourteen.size:null;
     if (!(orders7>21||orders14>42)) continue;
     const snapshots=[...(stock.get(key)?.values()||[])];
@@ -2361,7 +2369,7 @@ export function fastSellerCoverage(facts, {sid='ALL', skuQuery='', warehouseId='
     const valid=[days7,days14].filter(d=>d!=null);
     const riskDays=valid.length?Math.min(...valid):null;
     const priority=riskDays==null?'待核':riskDays<30?'P0':riskDays<60?'P1':'P2';
-    rows.push({sid:s.sid,store:stores.get(String(s.sid))?.name||s.sid,sku:s.sku,asin:p.asin,title:p.title,
+    rows.push({sid:s.sid,store:stores.get(String(s.sid))?.name||s.sid,sku:s.sku,asin,title:p.title,
       orders7,orders14,units7:has7?s.units7:null,units14:has14?s.units14:null,units,days7,days14,riskDays,priority});
   }
   rows.sort((a,b)=>(a.riskDays??Infinity)-(b.riskDays??Infinity)||String(a.sku).localeCompare(String(b.sku)));

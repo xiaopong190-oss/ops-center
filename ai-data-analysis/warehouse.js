@@ -326,6 +326,8 @@ function renderKpis() {
 
   const fast=fastSellerCoverage(state.facts,{...state.filters,warehouseId:s.filters.warehouseId});
   const shortest=fast.rows[0]?.riskDays;
+  const version=window.systemData?.warehouseVersion;
+  const panelLink=panel=>'./warehouse.html?' + overviewQuery({...version && {snapshot:version},panel});
   const context=new URLSearchParams({month:s.period.month,sid:s.filters.sid,warehouse:s.filters.warehouseId,
     age:s.filters.ageBucket,sku:state.filters.skuQuery});
   const current=new URL(location.href);
@@ -351,7 +353,7 @@ function renderKpis() {
     },
     {
       alert: state.hasDetailTabs ? Boolean(currentStock?.pending) : k.agedRatioPct >= 35,
-      href:state.hasDetailTabs ? './warehouse.html?' + overviewQuery({panel:'aged'}) : metricLink('inventory'),
+      href:state.hasDetailTabs ? panelLink('aged') : metricLink('inventory'),
       panelShortcut: state.hasDetailTabs ? 'aged' : null,
       detail: state.hasDetailTabs ? '查看当前超龄库存与费用 →' : '查看库龄分布与 SKU 明细 →',
       label: state.hasDetailTabs ? '当前可售库存 / 高库龄' : '期末可售库存 / 高库龄',
@@ -371,7 +373,7 @@ function renderKpis() {
       }`,
     },
     {
-      href:state.hasDetailTabs ? './warehouse.html?' + overviewQuery({panel:'fast'}) : metricLink('fast'),
+      href:state.hasDetailTabs ? panelLink('fast') : metricLink('fast'),
       panelShortcut: state.hasDetailTabs ? 'fast' : null,
       detail:'查看畅销 SKU 补货优先级 →',
       alert:fast.rows.some(r=>r.priority==='P0'),

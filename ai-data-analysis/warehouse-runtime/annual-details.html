@@ -23,6 +23,7 @@
   <p class="wh-card__desc" id="stamp" role="status">正在读取领星数据…</p>
   <div class="wh-filter-bar" id="filters" role="group" aria-label="数据筛选">
     <label class="wh-field"><span class="wh-field__label">店铺</span><select class="wh-select" id="shop"><option value="">全部店铺</option></select></label>
+    <label class="wh-field"><span class="wh-field__label">仓库</span><select class="wh-select" id="warehouse"><option value="">全部仓库</option></select></label>
     <label class="wh-field" data-for="stock"><span class="wh-field__label">库存范围</span><select class="wh-select" id="scope"><option value="on">有在库数量</option><option value="avail">可售大于零</option><option value="all">全部记录（含在途及零库存）</option></select></label>
     <label class="wh-field" data-for="stock"><span class="wh-field__label">SKU / ASIN 搜索</span><input class="wh-input" id="find" type="search" placeholder="SKU、ASIN、FNSKU 或品名" autocomplete="off"></label>
     <label class="wh-field" data-for="monthly vouchers"><span class="wh-field__label">入账月份</span><select class="wh-select" id="month"><option value="">最近六个月</option></select></label>
@@ -125,7 +126,10 @@ async function start() {
   if (!response.ok) throw Error('数据不可用');
   const data = await response.json();
   const names = new Map(data.shops.map(shop=>[String(shop.sid),shop.name]));
-  for (const [sid,name] of names) $('shop').add(new Option(name,sid));
+  for (const [sid,name] of names) {
+    $('shop').add(new Option(name,sid));
+    $('warehouse').add(new Option(name+' · FBA','FBA-'+sid));
+  }
   const months=data.reportingMonths ?? data.counts.map(row=>row.period).reverse();
   for (const month of months) $('month').add(new Option(month,month));
   for (const currency of [...new Set(data.bills.map(b=>b.currencyCode))].sort()) $('currency').add(new Option(currency,currency));
@@ -136,8 +140,14 @@ async function start() {
   $('stamp').textContent = scope.join(' · ');
 
   const warehouse=params.get('warehouse');
-  const sid = params.get('sid')??(warehouse?.startsWith('FBA-')?warehouse.slice(4):null), month = params.get('month');
+  const sid = params.get('sid'), month = params.get('month');
   if (sid && names.has(sid)) $('shop').value = sid;
+  if (warehouse && warehouse!=='ALL') {
+    if (![...$('warehouse').options].some(option=>option.value===warehouse)) {
+      $('warehouse').add(new Option(warehouse+'（无对应记录）',warehouse));
+    }
+    $('warehouse').value = warehouse;
+  }
   $('find').value = params.get('sku') || '';
   if (months.includes(month)) $('month').value = month;
   else if (section === 'vouchers') $('month').value = data.counts.filter(x=>x.count>0).at(-1)?.period || '';
@@ -149,7 +159,7 @@ async function start() {
   const monthlyTable = show('monthly') && createTable('monthly',monthlyColumns,'period',['regular','aged','settled','unsettled']);
   const voucherTable = show('vouchers') && createTable('vouchers',voucherColumns,'date',['amount']);
   const matchesShop = row=>(!$('shop').value || String(row.sid)===$('shop').value) &&
-    (!warehouse || warehouse==='FBA-'+row.sid);
+    (!$('warehouse').value || $('warehouse').value==='FBA-'+row.sid);
   const matchesPeriod = date=>date.startsWith($('month').value);
   const matchesCurrency = currency=>!$('currency').value || currency===$('currency').value;
 

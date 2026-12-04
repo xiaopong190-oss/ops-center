@@ -20,6 +20,7 @@ import {createLogisticsRouter} from '../logistics/router.mjs';
 const trackerModuleNames={daily:'日报',weekly:'周报',listingOwners:'负责人',campaignBudgets:'活动预算',campaigns:'广告活动',keywords:'搜索词',reviews:'评论',shipments:'货件',dispatch:'发货单',stockAge:'库龄',warehouses:'分仓库存',afterSales:'售后',fees:'费用',settlement:'结算',logs:'日志'};
 const trackerPage = new URL('../../modules/new-product-tracker/index.html',import.meta.url);
 const systemFiles = new Set(['home.html','home.css','home.js','Main.dc.html','advertising.html','tracker.html','logistics.html','logistics.css','logistics.js','logistics-home.js','connections.html','connections.js','global-navigation.css','global-navigation.js','support.js','vendor/react.js','vendor/react-dom.js','warehouse.html','warehouse.css','warehouse.js','warehouse-model.mjs','warehouse-ai.mjs','finance-ledger.mjs']);
+systemFiles.add('tracker-trends.mjs');
 export function service({directory,providers=connections(),client=providers.source,demo=false,loadModel,trackerClock}) {
   const logistics=createLogisticsRouter({directory,client,providers,demo});
   const readTrackerOnce=trackerReads();

@@ -4,12 +4,14 @@ import {hourlyPath,performancePath,reportRequest,loadTrackerPerformance,loadTrac
 
 test('每日趋势隔离店铺和商品，保留真实零，拒绝重复日期或截断页',async()=>{
   const scope={sid:'1',asin:'A',byAsin:true,start:'2026-12-01',end:'2026-12-02'};
-  const row={asins:[{sid:1,asin:'A'}],rdate:scope.start,volume:0,spend:null};
+  const row={asins:[{sid:1,asin:'A'}],rdate:scope.start,volume:0,spend:null,rank_category:'Home',cate_rank:350,
+    small_cate_rank:[{category:'Kettles',rank:'17'},{category:'Invalid',rank:0}]};
   const read=data=>async(path,args)=>{
     assert.equal(path,performancePath);assert.deepEqual(args.search_value,['A']);assert.equal(args.date_view_type,'day');return {data};
   };
   const [day]=await loadTrackerDays(read({list:[row],total:1}),scope);
   assert.equal(day.volume,0);assert.equal(day.spend,null);
+  assert.deepEqual(day.bsr,[{level:'major',category:'Home',rank:350},{level:'minor',category:'Kettles',rank:17}]);
   for(const data of [{list:[row,row]},{list:[{...row,asins:[{sid:2,asin:'A'}]}]},{total:2,list:[row]}])
     await assert.rejects(loadTrackerDays(read(data),scope));
 });

@@ -8,7 +8,7 @@ const browser=await chromium.launch({channel:'chrome',headless:true});
 try{
   const context=await browser.newContext(),page=await context.newPage();
   page.setDefaultTimeout(8000);
-  const errors=[],reads=[];
+  const errors=[],reads=[],modelReads=[];
   let scheduledReport;
   page.on('pageerror',error=>errors.push(error.message));
   const master={mode:'live',trackerScoped:true,dataset:'qa',shops:[{sid:'1',name:'QA',site:'US'}],operatorNames:['运营甲']};
@@ -18,12 +18,25 @@ try{
     if(!localStorage.getItem(key))localStorage.setItem(key,JSON.stringify({'links/link':{id:'link',sid:'1',sku:'QA',asin:'B012345678',store:'QA'}}));
     if(!localStorage.getItem('xp-view'))localStorage.setItem('xp-view','overview');
   },{key,master});
+  const dailyRows=(from,to)=>Array.from({length:1+(Date.parse(to)-Date.parse(from))/86400000},(_,i)=>({
+    date:new Date(Date.parse(from)+i*86400000).toISOString().slice(0,10),order_items:2,sessions_total:10,spend:2+i,
+    amount:20,nature_order_items:1,ad_order_quantity:1,ad_sales_amount:10,clicks:5,impressions:100,
+    bsr:[{level:'major',category:'Home',rank:1000-i},{level:'minor',category:'Kettles',rank:50-i}]}));
   const report=(from='2026-11-06',to='2026-12-03')=>({from,to,syncedAt:new Date().toISOString(),hours:[{hour:'08',orders:2,units:3,sales:20}],
     metrics:{report:{},asin:'B012345678',orders:2,units:3,sessions:10,sales:20,currency:'$',resolvedSku:'QA'},modules:{
-      listingOwners:{rows:['运营甲']},campaignBudgets:{rows:[{key:'1/2',name:'QA 广告',base:10}]},daily:{rows:[]},weekly:{rows:[]},
+      listingOwners:{rows:['运营甲']},campaignBudgets:{rows:[{key:'1/2',name:'QA 广告',base:10}]},daily:{rows:dailyRows(from,to)},weekly:{rows:[]},
       shipments:{rows:[['FBA-QA','SHIPPED','LAX','QA',3,0],['FBA-CANCELLED','CANCELLED','LAX','QA',1,0]]}}});
   await context.route('**/*',async route=>{
     const url=new URL(route.request().url());
+    if(url.pathname.endsWith('/tracker-trends.mjs'))return route.fulfill({contentType:'text/javascript',body:readFileSync(new URL('../../ai-data-analysis/tracker-trends.mjs',import.meta.url),'utf8')});
+    if(url.pathname==='/api/llm/responses'){
+      assert.equal(route.request().method(),'POST');
+      modelReads.push(route.request().postDataJSON().input);
+      return route.fulfill({json:{model:'qa',text:JSON.stringify({findings:[
+        {topic:'ads',insight:'广告花费增加，核对流量与转化',action:'查看广告活动',evidence:['spend','cvr']},
+        {topic:'bsr',insight:'同类目排名前进',action:'核查排名靠前日期的订单',evidence:['rank1']}
+      ]})}});
+    }
     if(url.pathname.endsWith('/schedule')){
       assert.equal(route.request().method(),'POST');
       const {links}=route.request().postDataJSON();
@@ -81,6 +94,24 @@ try{
   assert.equal(await budget.evaluate(f=>f.checkValidity()),false);
   await budget.locator('[name=h8]').fill('150');await budget.locator('button').click();
   assert.equal((await doc()).campaignBudgetDrafts['1/2'].percentages[8],150);
+  const trend=page.locator('[data-act=orbit-section][data-v=trend]');
+  assert.equal(await trend.evaluate(button=>button.previousElementSibling.textContent),'商品与日志');
+  await trend.click();
+  await page.getByRole('heading',{name:'AI 经营诊断'}).waitFor();
+  const ranking=page.getByRole('heading',{name:'BSR 排名',exact:true,level:3});
+  await ranking.waitFor();
+  await page.getByRole('button',{name:'小类 · Kettles'}).click();
+  await page.getByRole('img',{name:'小类 · Kettles趋势'}).waitFor();
+  assert.equal(modelReads.length,0);
+  await page.getByRole('button',{name:'生成分析',exact:true}).click();
+  await page.getByText('广告花费增加，核对流量与转化',{exact:true}).waitFor();
+  await page.getByText('同类目排名前进',{exact:true}).waitFor();
+  assert.match(modelReads[0],/2026-11-15/);
+  assert.equal(modelReads.length,1);
+  await page.locator('[data-act=orbit-section][data-v=content]').click();
+  await trend.click();
+  await page.getByText('同类目排名前进',{exact:true}).waitFor();
+  assert.equal(modelReads.length,1);
   await view('promo');
   let form=page.locator('form[data-list="promo.actions"]');
   await form.locator('[name=text]').fill('测试阶段动作');await form.locator('button').click();
@@ -92,5 +123,5 @@ try{
   assert.match(reads[1],/from=2026-11-09/);
   assert.match(reads[1],/refresh=1/);
   assert.deepEqual(errors,[]);
-  console.log('Chrome 已验证七个入口只复用共享数据、大屏跨页面同步日期与货件、手动再取、运营回写、预算及推广流程。');
+  console.log('Chrome 已验证共享快照、定时状态、运营流程、BSR 类目切换及 AI 证据回读。');
 }finally{await browser.close();}

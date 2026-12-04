@@ -91,7 +91,15 @@ export async function loadTrackerDays(read,{sid,asin,msku,byAsin,start,end,curre
       ||!/^\d{4}-\d{2}-\d{2}$/.test(row.rdate)||row.rdate<start||row.rdate>end||seen.has(row.rdate))throw Error('每日报表日期或商品范围不匹配');
     if(requireCny && !['CNY','RMB','¥','￥','CN¥'].includes(row.currency_code||row.currency_icon))throw Error('每日产品表现未确认人民币币种');
     seen.add(row.rdate);
-    return {date:row.rdate,...Object.fromEntries(keys.map(k=>[k,row[k]==null||String(row[k]).trim()===''||!Number.isFinite(Number(row[k]))?null:Number(row[k])]))};
+    const values=Object.fromEntries(keys.map(k=>[k,row[k]==null||String(row[k]).trim()===''||!Number.isFinite(Number(row[k]))?null:Number(row[k])]));
+    const rank=(level,category,value)=>{
+      const rank=typeof value==='string'&&/^\d+$/.test(value.trim())?Number(value):value;
+      if(typeof category!=='string'||!category.trim()||!Number.isSafeInteger(rank)||rank<1)return [];
+      return [{level,category:category.trim().slice(0,120),rank}];
+    };
+    const small=Array.isArray(row.small_cate_rank)?row.small_cate_rank:[];
+    const bsr=[...rank('major',row.rank_category,row.cate_rank),...small.flatMap(x=>rank('minor',x?.category,x?.rank))];
+    return {date:row.rdate,...values,bsr};
   }).sort((a,b)=>a.date.localeCompare(b.date));
 }
 

@@ -324,6 +324,14 @@ body.orbit{margin:0;padding:18px clamp(12px,2.2vw,40px) 48px}
 .o360 .fact{min-width:0;overflow-wrap:anywhere}
 .o360 .sectionbar h2{font-size:18px}
 .o360 .sectionbar{margin-bottom:12px}
+.trend360-grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:14px}
+.trend360-grid section,.trend360-findings article{min-width:0}
+.trend360-meta{display:grid;gap:4px;margin-top:12px}
+.trend360-findings{display:grid;gap:12px;margin-top:12px}
+.trend360-findings article{padding:12px 14px;border:1px solid var(--line);border-radius:10px;background:var(--panel2)}
+.trend360-findings h4,.trend360-findings p{margin:0 0 7px}
+.trend360-findings ul{margin:7px 0 0;padding-left:1.3rem}
+@media(max-width:850px){.trend360-grid{grid-template-columns:minmax(0,1fr)}}
 @media(max-width:640px){.orbit .tabs{flex-wrap:nowrap;overflow-x:auto;align-self:stretch}.orbit .tab{flex:none}.o360 .hero360{gap:10px;padding:16px}.hero360 img{width:60px;height:60px}.o360 .metrics360{grid-template-columns:repeat(2,minmax(0,1fr))}.o360 .card360,.o360 .panel{min-width:0}.o360{grid-template-columns:minmax(0,1fr)}}
 .freight-events{list-style:none;margin:0;padding:0}
 .freight-events li{display:grid;grid-template-columns:minmax(116px,auto) 16px 1fr;gap:12px;align-items:center;min-height:48px}
@@ -1113,7 +1121,7 @@ function sourcePanel(l,view){
   return h+'</section>';
 }
 let orbitMetric='units',orbitSection='overview',orbitPeriod='day',orbitField='volume',orbitReview='all',orbitCompare=false;
-const orbitTabs={overview:'概览',orders:'订单',promo:'广告',logistics:'库存与物流',profit:'利润',returns:'售后',reviews:'评论',content:'商品与日志'};
+const orbitTabs={overview:'概览',orders:'订单',promo:'广告',logistics:'库存与物流',profit:'利润',returns:'售后',reviews:'评论',content:'商品与日志',trend:'AI 趋势分析'};
 const orbitFields={
   overview:{volume:'销量',amount:'销售额',order_items:'订单量',net_amount:'净销售额',ads_sales_volume_quantity:'广告销量'},
   orders:{order_items:'订单量',nature_order_items:'自然订单',ad_order_quantity:'广告订单',b2b_order_items:'B2B 订单',b2b_volume:'B2B 销量',b2b_amount:'B2B 销售额',promotion_volume:'促销销量',promotion_amount:'促销销售额',promotion_discount:'促销折扣'},
@@ -1132,17 +1140,18 @@ function orbitBuckets(rows,period){
   }
   return Array.from(groups,([date,items])=>{
     const totals={date};
-    for(const k of Object.keys(items[0]).filter(k=>k!=='date'))totals[k]=items.every(x=>typeof x[k]==='number')?items.reduce((n,x)=>n+x[k],0):null;
+    for(const k of Object.keys(items[0]).filter(k=>k!=='date'&&k!=='bsr'))totals[k]=items.every(x=>typeof x[k]==='number')?items.reduce((n,x)=>n+x[k],0):null;
     if(totals.spend!=null)totals.spend=Math.abs(totals.spend);
     const ratio=(a,b,scale)=>a!=null&&b>0?a/b*scale:null;
     totals.acos=ratio(totals.spend,totals.ad_sales_amount,100);totals.roas=ratio(totals.ad_sales_amount,totals.spend,1);totals.ctr=ratio(totals.clicks,totals.impressions,100);
     return totals;
   });
 }
-function trend360(rows,field,label){
+function trend360(rows,field,label,ranking=false){
   const vals=rows.map(x=>x[field]).filter(Number.isFinite);
   if(!vals.length)return '<p class="hint">领星未返回该指标</p>';
-  const lo=Math.min(0,...vals),hi=Math.max(1,...vals),x=i=>56+816*i/Math.max(1,rows.length-1),y=v=>150-125*(v-lo)/(hi-lo);
+  const lo=ranking?Math.min(...vals):Math.min(0,...vals),hi=Math.max(lo+1,...vals);
+  const x=i=>56+816*i/Math.max(1,rows.length-1),y=v=>ranking?25+125*(v-lo)/(hi-lo):150-125*(v-lo)/(hi-lo);
   let path='',dots='',ticks='';
   rows.forEach((r,i)=>{
     if(Number.isFinite(r[field])){
@@ -1191,6 +1200,77 @@ function hourlyBudgetForm(l,snap){
     Array.from({length:24},(_,h)=>'<label>'+String(h).padStart(2,'0')+':00 <small>'+esc(byHour.get(h)??'—')+' 单</small><input type="number" min="1" max="200" step="any" placeholder="1–200%" class="in" name="h'+h+'" value="'+esc(saved[h]??'')+'" aria-label="'+h+' 点预算百分比"></label>').join('')+
     '</div><button class="btn primary">保存本地草稿</button></form>';
 }
+let trackerTrendModule,trackerTrendLoading=false,trackerTrendError='';
+const trendMetricSelection={},trendReports=new Map();
+const trendRunKey=(l,snap)=>JSON.stringify([l.id,snap.scope,snap.from,snap.to,snap.syncedAt]);
+async function loadTrendModule(){
+  if(trackerTrendModule||trackerTrendLoading)return;
+  trackerTrendLoading=true;trackerTrendError='';render(true);
+  try{trackerTrendModule=await import('./tracker-trends.mjs');}
+  catch{trackerTrendError='趋势组件加载失败';}
+  finally{trackerTrendLoading=false;render();}
+}
+function trendFactValue(f,value){
+  if(value==null)return '—';
+  const shown=value.toLocaleString('zh-CN',{maximumFractionDigits:2});
+  if(f.topic==='bsr')return '#'+shown;
+  return f.unit==='%'?shown+'%':(f.unit||'')+shown;
+}
+function trendFactText(f){
+  const current=trendFactValue(f,f.value),baseline=trendFactValue(f,f.baseline);
+  if(f.topic==='bsr'){
+    const change=f.change==null?'仅一条排名记录':f.change===0?'排名持平':(f.change>0?'前进 ':'后退 ')+Math.abs(f.change).toLocaleString('zh-CN')+' 名';
+    return (f.baseline==null?current:baseline+' → '+current)+' · '+change+' · '+(f.dates||[]).join(' 至 ');
+  }
+  if(f.value==null)return '最近周期数据不足（'+f.coverage+' / '+f.expected+' 天）'+(f.baseline==null?'':' · 前段 '+baseline);
+  const diff=f.change==null?'':(f.change>0?'+':'')+(f.unit==='%'?f.change+' 个百分点':trendFactValue(f,f.change));
+  return f.baseline==null?current+' · 前段数据不足':baseline+' → '+current+'（'+diff+'）';
+}
+async function generateTrendReport(){
+  const l=current(filtered()),snap=syncedReport(l);
+  if(!snap||!trackerTrendModule)return;
+  const key=trendRunKey(l,snap);
+  if(trendReports.get(key)?.pending)return;
+  const prompt=trackerTrendModule.trendPrompt(trackerTrendModule.trackerTrendFacts(snap));
+  if(!prompt)return;
+  if(trendReports.size>=12)trendReports.delete(trendReports.keys().next().value);
+  trendReports.set(key,{pending:true});render(true);
+  try{
+    const response=await fetch('/api/llm/responses',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({input:prompt.input})});
+    const result=await response.json();
+    if(!response.ok)throw Error(result.error||'模型服务暂不可用');
+    trendReports.set(key,{findings:trackerTrendModule.parseTrendFindings(result.text,prompt.facts)});
+  }catch(error){trendReports.set(key,{error:error.message||'AI 分析失败'});}
+  finally{render();}
+}
+function orbitTrendView(l,snap){
+  if(!trackerTrendModule)return '<section class="card360"><h3>AI 趋势分析</h3><p role="status">'+esc(trackerTrendError||'正在读取趋势组件…')+'</p>'+
+    (trackerTrendError?'<button class="btn" data-act="orbit-trend-load">重新加载</button>':'')+'</section>';
+  const {trackerTrendFacts,trendGroups,trendSignals}=trackerTrendModule;
+  const data=trackerTrendFacts(snap),factById=new Map(data.facts.map(f=>[f.id,f]));
+  const periodText=p=>p?p.join(' 至 '):'无可比日期';
+  const available=data.facts.some(f=>f.value!=null||f.baseline!=null),report=trendReports.get(trendRunKey(l,snap));
+  const items=report?.findings||trendSignals(data);
+  const findings=items.length?'<p class="hint">'+(report?.findings?'AI 诊断 · 依据当前快照':'规则解读 · 依据当前快照')+'</p><div class="trend360-findings">'+items.map(item=>'<article><h4>'+esc(trendGroups[item.topic].label)+'</h4><p>'+esc(item.insight)+'</p><p><strong>建议核查</strong> '+esc(item.action)+'</p><ul class="hint">'+
+    item.evidence.map(f=>'<li>'+esc(f.label+' · '+trendFactText(f))+'</li>').join('')+'</ul></article>').join('')+'</div>':'';
+  const dates=data.comparison?'<p class="hint">前段 '+esc(periodText(data.comparison.previous))+'　·　最近 '+esc(periodText(data.comparison.recent))+'</p>':'';
+  const ai='<section class="card360"><header><div><h3>AI 经营诊断</h3>'+dates+'</div><button class="btn primary" data-act="orbit-ai-trend" '+(!available||report?.pending?'disabled':'')+'>'+
+    (report?.pending?'正在分析…':report?.findings?'重新生成分析':'生成分析')+'</button></header>'+
+    (report?.error?'<p role="status">'+esc(report.error)+'</p>':report?.pending?'<p role="status">正在核对广告、订单、访客和类目排名。</p>':
+      !available?'<p class="hint">'+esc(snap.modules?.daily?.error||'所选周期没有可分析的日报数据。')+'</p>':'')+findings+'</section>';
+  const cards=Object.entries(trendGroups).map(([topic,group])=>{
+    const ranking=topic==='bsr';
+    const choices=ranking?data.rankSeries:group.metrics.map(id=>({id,...data.series?.[id]}));
+    if(!choices.length)return '<section class="card360"><h3>'+esc(group.label)+'</h3><p class="hint">这份快照没有可用的按日 BSR。领星日报带回排名后会在这里显示。</p></section>';
+    const selected=choices.find(x=>x.id===trendMetricSelection[topic])||choices[0],fact=factById.get(selected.id);
+    const controls='<div class="pills" aria-label="'+esc(group.label)+'指标">'+choices.map(x=>'<button data-act="orbit-trend-metric" data-topic="'+topic+'" data-v="'+esc(x.id)+'" aria-pressed="'+(x.id===selected.id)+'">'+esc(x.label||x.id)+'</button>').join('')+'</div>';
+    return '<section class="card360"><h3>'+esc(group.label)+'</h3>'+controls+
+      (fact?'<div class="trend360-meta"><strong>'+esc(trendFactText(fact))+'</strong>'+
+        (ranking?'<span class="hint">'+fact.coverage+' 条同类目样本 · 数字越小越靠前</span>':'')+'</div>':'')+
+      trend360(selected.rows||[],'value',selected.label||group.label,ranking)+'</section>';
+  }).join('');
+  return ai+'<div class="trend360-grid">'+cards+'</div>';
+}
 function dashboard360(l,links){
   const snap=syncedReport(l);
   if(!snap?.metrics?.report)return sourcePanel(l,'360');
@@ -1238,6 +1318,7 @@ function dashboard360(l,links){
   if(orbitSection==='promo')detail+=orbitDetail('广告活动 · 花费前 50',['活动','花费','广告销售额','点击','曝光'],modules.campaigns);
   if(orbitSection==='promo')detail+=orbitDetail('关联广告组搜索词 · 花费前 200',['搜索词','花费','广告销售额','点击','曝光'],modules.keywords);
   if(orbitSection==='returns')detail+=orbitDetail('售后订单',['订单号','MSKU','类型','数量','原因','更新时间'],modules.afterSales);
+  if(orbitSection==='trend')detail+=orbitTrendView(l,snap);
   if(orbitSection==='reviews'){
     const data=modules.reviews,groups={all:'全部',good:'好评 4–5 星',neutral:'中评 3 星',bad:'差评 1–2 星'};
     const match=(row,k)=>k==='all'||(k==='good'?Number(row[1])>=4&&Number(row[1])<=5:k==='neutral'?Number(row[1])===3:Number(row[1])>=1&&Number(row[1])<=2);
@@ -1863,7 +1944,10 @@ app.addEventListener('click',async e=>{
   if(a==='orbit-field'){orbitField=t.dataset.v;render(true);return;}
   if(a==='orbit-review'){orbitReview=t.dataset.v;render(true);return;}
   if(a==='orbit-compare'){orbitCompare=t.dataset.v==='show';render(true);return;}
-  if(a==='orbit-section'){orbitSection=t.dataset.v;render(true);return;}
+  if(a==='orbit-section'){orbitSection=t.dataset.v;render(true);if(orbitSection==='trend')loadTrendModule();return;}
+  if(a==='orbit-trend-load'){loadTrendModule();return;}
+  if(a==='orbit-trend-metric'){trendMetricSelection[t.dataset.topic]=t.dataset.v;render(true);return;}
+  if(a==='orbit-ai-trend'){generateTrendReport();return;}
   if(a==='manual-freight'){showManualFreight=!showManualFreight;render(true);return;}
   if(a==='freight-filter'){freightFilter=t.dataset.v;render(true);return;}
   if(a==='sync-link'){syncAllTracked();return;}

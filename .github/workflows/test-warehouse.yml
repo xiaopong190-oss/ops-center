@@ -1,0 +1,31 @@
+name: Warehouse regression
+on:
+  pull_request:
+    paths:
+      - 'ai-data-analysis/warehouse*'
+      - 'ai-data-analysis/warehouse-runtime/**'
+      - 'ai-data-analysis/shared/**'
+      - '.github/workflows/test-warehouse.yml'
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  warehouse-regression:
+    strategy:
+      matrix:
+        os: [ubuntu-latest, windows-latest]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+      - run: >-
+          node --test --test-timeout=30000
+          ai-data-analysis/warehouse.test.mjs
+          ai-data-analysis/warehouse-refresh.test.mjs
+          ai-data-analysis/warehouse-native-review.test.mjs
+          ai-data-analysis/warehouse-runtime/regression.test.mjs
+          ai-data-analysis/shared/warehouse-projection.test.mjs
+          ai-data-analysis/shared/regression.test.mjs

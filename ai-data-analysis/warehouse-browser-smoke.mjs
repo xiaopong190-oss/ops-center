@@ -34,10 +34,17 @@ try {
   const expected=facts.feeEntries.filter(b=>b.sid===bill.sid&&b.warehouseId===bill.warehouseId&&b.sku===bill.sku&&b.feeType===bill.feeType&&b.period===period&&b.ageBucket===bill.ageBucket).reduce((n,b)=>n+b.amount,0);
   const params={sid:bill.sid,warehouse:bill.warehouseId,age:bill.ageBucket,sku:product.asin.toLowerCase(),month:period};
   await page.reload();
-  for(const view of ['long-term-fees','storage-margin','inventory-age','return-orders','fast-sellers']){
-    const link=page.locator('a.wh-kpi-card[href*="'+view+'"]');
+  const metricViews={'long-term-fees':'fees','storage-margin':'margin','inventory-age':'inventory','return-orders':'orders','fast-sellers':'fast'};
+  const openCard=async view=>{
+    await page.locator('a.wh-kpi-card[href$="metric='+metricViews[view]+'"]').click();
+    assert.equal(new URL(page.url()).searchParams.get('view'),'metric-data');
+    await page.getByText(/代入/).first().waitFor();
+    await page.locator('main a[href$="view='+view+'"]').click();
+  };
+  for(const view of Object.keys(metricViews)){
+    const link=page.locator('a.wh-kpi-card[href$="metric='+metricViews[view]+'"]');
     if(view==='long-term-fees')assert.ok((await link.innerText()).includes(expected.toFixed(2)));
-    await link.click();
+    await openCard(view);
     for(const [key,value] of Object.entries(params))assert.equal(new URL(page.url()).searchParams.get(key),value);
     if(view==='long-term-fees'){
       const table=page.locator('main table').first();
@@ -69,7 +76,7 @@ try {
   }
   await page.locator('#btnResetFilters').click();
   assert.equal(await page.locator('#filterSku').inputValue(),'');
-  await page.locator('a.wh-kpi-card[href*="fast-sellers"]').click();
+  await openCard('fast-sellers');
   const head=page.locator('[data-key="dailyOrders7"]');
   await head.click();await head.click();
   const values=(await page.locator('tbody td:nth-child(7)').allTextContents()).map(Number);
@@ -77,7 +84,7 @@ try {
   await page.locator('[data-key="days7"]').click({modifiers:['Shift']});
   assert.equal(await page.locator('.age-levels > div').count(),2);
   await page.getByRole('link',{name:/← 仓库经营分析/}).click();
-  await page.locator('a.wh-kpi-card[href*="return-orders"]').click();
+  await openCard('return-orders');
   await page.locator('.months').selectOption('ALL');
   const table=page.locator('.order-groups table').first();
   await table.locator('thead button[data-key="profit"]').click();
@@ -87,7 +94,7 @@ try {
   await page.locator('a.wh-kpi-card').first().waitFor();
   await page.locator('#filterSku').fill('__NO_MATCH__');
   assert.match(await page.locator('#warehouseTableBody').textContent(),/暂无/);
-  await page.locator('a.wh-kpi-card[href*="inventory-age"]').click();
+  await openCard('inventory-age');
   assert.match(await page.locator('.age-totals').innerText(),/0 条/);
   assert.deepEqual(errors,[]);
   console.log('五个仓库入口、组合筛选、刷新与返回、费用与库存对账、操作绑定、重置及数字多列排序全部通过。');

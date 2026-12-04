@@ -37,9 +37,6 @@
         </div>
 
         <div class="wh-toolbar-actions" role="toolbar" aria-label="视图与无障碍控制">
-          <button type="button" class="wh-btn wh-btn--ghost" id="btnPauseAnim" aria-pressed="false" title="快捷键 Space">
-            暂停动画
-          </button>
           <button type="button" class="wh-btn wh-btn--ghost" id="btnReduceMotion" aria-pressed="false">
             减少动态效果
           </button>
@@ -98,45 +95,67 @@
     </header>
 
     <main id="mainContent" class="wh-main">
+      <section id="warehouseNativeReview" class="wh-section wh-card wh-native-review" aria-labelledby="whReviewTitle" hidden>
+        <div class="wh-review-head">
+          <div>
+            <h2 class="wh-card__title" id="whReviewTitle">AI 仓库复盘与预警</h2>
+            <p class="wh-card__desc" id="whReviewRun" role="status">正在读取后台复盘结果…</p>
+          </div>
+          <label class="wh-field"><span class="wh-field__label">报告</span>
+            <select id="whReviewCycle" class="wh-select wh-select--sm">
+              <option value="live">最新预警</option><option value="daily">日报</option>
+              <option value="weekly">周报</option><option value="monthly">月报</option>
+            </select>
+          </label>
+        </div>
+        <p id="whReviewSummary" class="wh-review-summary" hidden></p>
+        <div class="wh-review-priorities" id="whReviewPriorities"></div>
+        <details class="wh-review-details">
+          <summary>复盘周期、告警规则与策略进化</summary>
+          <p>洛杉矶时间每天 08:00 出日报、每周一 08:00 出周报、每月 3 日 08:00 复盘上月。库存、订单或费用有新快照时刷新预警。</p>
+          <p>P0 为畅销 SKU 可售少于 30 天。P1 为可售 30 至不足 60 天、仍在库且产生长期库存费的超龄品，或同店铺同币种同费用类型实扣环比上涨至少 30%。库存与订单过期时暂停对应的缺货判断。</p>
+          <p>每周用连续库存快照标记未来 7 天缺货。按时间分开训练和验证，至少 14 个训练日及 7 个验证日。同级排序须提升前 5 项命中率至少 5 个百分点且召回率持平或提升，才会自动切换。上线后连续两次独立验证变差时回退。</p>
+          <p id="whReviewEvolution"></p>
+          <div id="whReviewAudit"></div>
+        </details>
+        <details class="wh-review-details" id="whReviewHistory" hidden>
+          <summary>近期自动报告</summary>
+          <div id="whReviewHistoryRows"></div>
+        </details>
+      </section>
       <!-- 1. 核心指标：回答“哪项指标异常、影响多大、应查看哪里” -->
       <section class="wh-section wh-section--kpis" aria-label="核心经营指标">
         <div class="wh-kpi-grid" id="kpiGrid"></div>
         <div class="wh-missing-bar" id="missingFieldsBar" hidden role="status"></div>
       </section>
 
-      <!-- 2 & 3. 主图（3D 仓区柱阵 + 2D 精确标注）与右侧异常列表/联动趋势图 -->
-      <section class="wh-section wh-section--workspace" id="dashboardView" aria-label="仓库空间分布与费用异常分析">
+      <section class="wh-section wh-section--workspace" id="dashboardView" aria-label="仓库库龄与费用异常分析">
         <div class="wh-grid-main">
-          <!-- 中央 3D 仓区柱阵 + 旁侧 2D 精确标注 -->
           <article class="wh-card wh-stage-card">
             <header class="wh-card__header">
               <div>
-                <h2 class="wh-card__title">3D 仓区库龄柱阵与精确结构</h2>
-                <p class="wh-card__desc">柱高 = 期末可售件数 · 颜色 = 库龄段 · 拖拽旋转、滚轮缩放、点击柱体联动右侧明细</p>
+                <h2 class="wh-card__title wh-age-title">仓库库龄分布</h2>
+                <p class="wh-card__desc" id="warehouseStageDescription">横条长度表示库龄件数，点击色段查看明细。</p>
               </div>
               <div class="wh-stage-controls">
-                <button type="button" class="wh-btn wh-btn--sm wh-btn--ghost" id="btnRotateLeft" title="快捷键 ←">↺ 左旋</button>
-                <button type="button" class="wh-btn wh-btn--sm wh-btn--ghost" id="btnRotateRight" title="快捷键 →">↻ 右旋</button>
-                <button type="button" class="wh-btn wh-btn--sm wh-btn--ghost" id="btnResetCamera">重置视角</button>
+                <label class="wh-field"><span class="wh-field__label">仓库排序</span>
+                  <select class="wh-select wh-select--sm" id="warehouseAgeSort">
+                    <option value="aged">181 天以上从多到少</option>
+                    <option value="total">库龄件数从多到少</option>
+                    <option value="name">按仓库名称</option>
+                  </select>
+                </label>
               </div>
             </header>
 
             <div class="wh-stage-layout">
-              <div class="wh-canvas-wrap">
-                <canvas
-                  id="warehouse3dCanvas"
-                  class="wh-3d-canvas"
-                  tabindex="0"
-                  role="img"
-                  aria-label="可旋转 3D 仓区柱阵图，按仓库和库龄段展示期末可售件数，可用方向键旋转，回车选中柱体"
-                ></canvas>
-                <div class="wh-tooltip" id="canvasTooltip" hidden role="tooltip"></div>
-                <div class="wh-legend" id="ageLegend" aria-label="库龄图例"></div>
-                <div class="sr-only" id="canvasA11yStatus" aria-live="polite"></div>
+              <div class="wh-age-plot">
+                <div class="wh-legend" id="ageLegend" role="group" aria-label="库龄筛选"></div>
+                <div id="warehouseAgeChart" aria-label="各仓库库龄件数"></div>
+                <button type="button" class="wh-btn wh-btn--sm wh-btn--ghost wh-age-more" id="warehouseAgeMore" hidden></button>
               </div>
 
-              <!-- 2D 精确标注面板（金额、百分比、单位） -->
-              <aside class="wh-precision-panel" id="precisionSidebar" aria-label="二维精确指标标注"></aside>
+              <aside class="wh-precision-panel" id="precisionSidebar" aria-label="库龄汇总或选中明细" aria-live="polite"></aside>
             </div>
           </article>
 
@@ -146,6 +165,7 @@
               <header class="wh-card__header">
                 <div>
                   <h2 class="wh-card__title">长期库存费异常排行</h2>
+                  <a class="wh-ext-link" data-metric-link="fees">查看费用来源与公式 →</a>
                   <p class="wh-card__desc">按本期实收长期库存费降序，点击定位仓区与趋势</p>
                 </div>
                 <span class="wh-count-badge" id="rankingCountBadge">0 项</span>
@@ -157,6 +177,7 @@
               <header class="wh-card__header">
                 <div>
                   <h2 class="wh-card__title">月销量与仓储费结构联动趋势</h2>
+                  <a class="wh-ext-link" data-metric-link="trend">查看趋势数据 →</a>
                   <p class="wh-card__desc">柱图：常规仓储费 + 长期库存费 · 折线：有效月销量</p>
                 </div>
                 <span class="wh-badge wh-badge--scope" id="linkedTrendScopeBadge">当前筛选全量</span>
@@ -168,10 +189,11 @@
       </section>
 
       <!-- 表格视图（键盘与精细数据核对模式） -->
-      <section class="wh-section wh-card" id="tableView" hidden aria-label="仓库明细表格视图">
+      <section class="wh-section wh-card age-detail" id="tableView" hidden aria-label="仓库明细表格视图">
         <header class="wh-card__header">
           <div>
             <h2 class="wh-card__title">SKU × 仓库明细表</h2>
+            <a class="wh-ext-link" data-metric-link="all">查看当前范围的计算明细 →</a>
             <p class="wh-card__desc">展示完整精确数值、原币金额、下期预估及缺项状态</p>
           </div>
           <label class="wh-inline-sort">
@@ -182,24 +204,18 @@
               <option value="aged_desc">181天+库存（高→低）</option>
               <option value="dos_desc">可售天数（高→低）</option>
               <option value="sales_desc">月销量（高→低）</option>
+              <option value="custom" disabled>表头排序</option>
             </select>
           </label>
         </header>
+        <div class="age-tools">
+          <span class="wh-card__desc">点击表头切换升降序，Shift + 点击可追加排序。金额按原币分组比较。</span>
+          <button id="resetOverviewSort" class="wh-btn wh-btn--ghost" type="button">重置排序</button>
+        </div>
         <div class="wh-table-wrap">
           <table class="wh-table">
             <thead>
-              <tr>
-                <th>店铺 / 仓库</th>
-                <th>SKU / ASIN</th>
-                <th class="num">期末可售</th>
-                <th class="num">181天+高库龄</th>
-                <th class="num">月销量 / 退货</th>
-                <th class="num">可售天数</th>
-                <th class="num">常规仓储费</th>
-                <th class="num">长期库存费 (环比)</th>
-                <th class="num">仓储费占比</th>
-                <th class="num">下期长期费预估</th>
-              </tr>
+              <tr></tr>
             </thead>
             <tbody id="warehouseTableBody"></tbody>
           </table>
@@ -211,6 +227,7 @@
         <header class="wh-card__header wh-card__header--wrap">
           <div>
             <h2 class="wh-card__title">AI 优先复核诊断与复盘闭环</h2>
+            <a class="wh-ext-link" data-metric-link="all">查看诊断所用计算数据 →</a>
             <p class="wh-card__desc">
               先确定性计算快照，再调用 <code>POST /api/llm/responses</code>（≤8000字符）解释并逐条核验指标引用
             </p>
@@ -251,12 +268,13 @@
     </main>
 
     <footer class="wh-footer">
-      <span>快捷键：<kbd>/</kbd> 搜索 SKU · <kbd>←</kbd><kbd>→</kbd> 旋转 3D · <kbd>Space</kbd> 暂停动画 · <kbd>T</kbd> 切换表格 · <kbd>Esc</kbd> 清除聚焦/退出全屏</span>
+      <span>快捷键：<kbd>/</kbd> 搜索 SKU · <kbd>T</kbd> 切换表格 · <kbd>Esc</kbd> 清除聚焦或退出全屏</span>
       <span id="formulaVersionFooter">公式版本：warehouse.v1.0.0</span>
     </footer>
   </div>
 
   <script src="./global-navigation.js" defer></script>
   <script type="module" src="./warehouse.js"></script>
+  <script type="module" src="./warehouse-native-review.js"></script>
 </body>
 </html>

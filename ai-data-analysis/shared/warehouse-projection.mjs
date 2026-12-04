@@ -22,12 +22,14 @@ function warehouseOrders(rows) {
   });
 }
 
-export function warehouseProjection(master) {
+export function projectWarehouseOrders(rows) {
+  return warehouseOrders(rows).map(row=>({...row,warehouseId:row.channel==='AFN'?'FBA-'+row.sid:null}));
+}
+
+export function warehouseProjection(master, {includeHighlights=true}={}) {
   let facts = master.warehouse?.schemaVersion === SCHEMA_VERSION ? master.warehouse : null;
   if (facts && master.mode === 'live' && Array.isArray(master.rows)) {
-    const orders = warehouseOrders(master.rows).map(row => ({
-      ...row, warehouseId: row.channel === 'AFN' ? 'FBA-' + row.sid : null
-    }));
+    const orders = projectWarehouseOrders(master.rows);
     facts = {...facts, orders};
   }
   if (!facts && master.mode === 'demo' && master.shops?.length && master.products?.length && master.to) {
@@ -38,7 +40,7 @@ export function warehouseProjection(master) {
     facts.sourceVersion = master.syncedAt;
   }
   const highlights = {};
-  if (facts) {
+  if (facts && includeHighlights) {
     for (const sid of ['ALL', ...master.shops.map(shop => String(shop.sid))]) {
       const {homeHighlight} = summarizeWarehouse(facts, {sid});
       highlights[sid] = homeHighlight;

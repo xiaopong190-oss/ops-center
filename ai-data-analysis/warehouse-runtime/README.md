@@ -1,0 +1,18 @@
+# 仓库运行与验收
+
+主系统的 `shared/server.mjs` 在设置 `WAREHOUSE_DATA_DIR` 后启用仓库明细、同步和原生复盘。目录位于本机，用于保存已校验快照、失败重试状态和复盘观察。已有 `annual-details.json` 可直接复用。需要同步时安装 `ai-data-analysis` 的依赖，使用全局领星 MCP 连接配置 `LINGXING_MCP_URL` 及按需设置的 `LINGXING_MCP_TOKEN`。运行目录、连接值和经营快照在部署时单独提供。
+
+模型使用全局 `OPENAI_API_KEY`、`OPENAI_MODEL` 配置。未配置时，后台发布可追溯的规则报告。已配置时，模型仅收到当前报告范围内的匿名信号，返回的编号必须能够回查到本次输入。定时报告在仓库服务运行期间产出。
+
+## 合并验收
+
+- **业务口径**。总览、图表和明细按快照代次统一读取。库龄与可售库存区分实际零、缺失和部分已知。仓储费按店铺、原币、费用类型由结算流水汇总。跨币种趋势按同一基币折算。验证自然月跨年、站点月底无时区时间、同单多 SKU 退款、半年范围、退货未知与刷新后的订单覆盖。
+- **数据同步**。覆盖站点和夏令时、领星计划点后半小时、真正成功的完成时间、十分钟失败重试、重启恢复、重复与缺失分页、坏字段、空响应、撤销流水以及不同来源并行更新。结算分钟和 MSKU 完成时间使用页面所列计划基准。生产验收需要账号端的真实更新时间，才能核实从实际完成到本系统拉取的差值。
+- **交互**。验证六个月筛选、图例、色段与明细、仓库和 SKU 切换后 Tab 继承、币种筛选、表头与多列排序、红色 P0 / 橙色 P1、预警跳转筛选、历史链接过期后的重新载入。
+- **复盘**。验证日周月边界和时区、来源迟到后同周期补齐、模型失败重试只更新同周期摘要、月报模型引用范围、无模型情况下的规则结果、过期数据避免误发 P0、训练验证隔离以及两次独立退化后的排序回退。真实模型响应和覆盖多个周期的真实策略观察在配置完成后验收。
+
+本地执行与 GitHub 检查使用相同的 Node 24 命令。
+
+```text
+node --test --test-timeout=30000 ai-data-analysis/warehouse.test.mjs ai-data-analysis/warehouse-refresh.test.mjs ai-data-analysis/warehouse-native-review.test.mjs ai-data-analysis/warehouse-runtime/regression.test.mjs ai-data-analysis/shared/warehouse-projection.test.mjs ai-data-analysis/shared/regression.test.mjs
+```

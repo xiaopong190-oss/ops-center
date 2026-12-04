@@ -1,0 +1,291 @@
+import {addDays, fastSellerCoverage, recentWarehouseMonths, shiftMonth} from './warehouse-model.mjs';
+import {inventoryQuantity} from './warehouse-shared-tabs.mjs';
+
+const businessDate = new Intl.DateTimeFormat('sv-SE', {timeZone:'America/Los_Angeles'});
+const businessHour = new Intl.DateTimeFormat('en-GB', {
+  timeZone:'America/Los_Angeles', hour:'2-digit', hourCycle:'h23'
+});
+const day = instant => businessDate.format(instant);
+const skuKey = (sid, sku) => JSON.stringify([String(sid), sku]);
+const priorityOrder = {P0:0, P1:1};
+const fixed = value => Number(value).toLocaleString('zh-CN', {maximumFractionDigits:2});
+const feeTypes = {FBAStorageFee:'常规仓储费', FBALongTermStorageFee:'长期库存费'};
+const strategyNames = {coverage:'可售天数优先', demand:'兼顾日销量'};
+const modelRetry = 10*60_000;
+
+export const reviewSchedule = {
+  timezone:'America/Los_Angeles',
+  daily:'每天 08:00',
+  weekly:'每周一 08:00',
+  monthly:'每月 3 日 08:00'
+};
+
+export function reviewCycles(now) {
+  const local = day(now);
+  const daily = Number(businessHour.format(now)) >= 8 ? local : addDays(local,-1);
+  const weekday = new Date(daily+'T00:00:00Z').getUTCDay();
+  const monday = addDays(daily, -(weekday+6)%7);
+  const month = daily.slice(0,7);
+  const reportMonth = shiftMonth(month, daily.slice(8) >= '03' ? -1 : -2);
+  return {daily, weekly:monday, monthly:reportMonth};
+}
+
+function shortfalls(facts, today) {
+  const report = fastSellerCoverage(facts);
+  const fresh = report.end >= addDays(today,-1) && report.inventoryAsOf === today;
+  if (!fresh || (!report.has7 && !report.has14)) return {alerts:[], fresh:false, end:report.end};
+  const alerts = report.rows.filter(row => row.priority==='P0' || row.priority==='P1').map(row => ({
+    id:'stock:'+skuKey(row.sid,row.sku), key:skuKey(row.sid,row.sku), kind:'shortage', priority:row.priority,
+    sid:row.sid, shop:row.store, product:row.sku,
+    title:row.riskDays===0?'畅销 SKU 已无可售库存':'畅销 SKU 可售天数偏低',
+    value:fixed(row.riskDays)+' 天 · 可售 '+fixed(row.units)+' 件',
+    evidence:'订单截至 '+report.end+' · 库存 '+report.inventoryAsOf,
+    action:row.priority==='P0'?'当天核对在途和预计入仓日，安排补货或跨仓调拨。':'确认补货批次和预计入仓日。',
+    riskDays:row.riskDays,
+    demand:Math.max((row.units7??0)/7,(row.units14??0)/14),
+    target:{panel:'fast',sid:row.sid,sku:row.sku}
+  }));
+  return {alerts,fresh:true,end:report.end};
+}
+
+function agedAlerts(aged) {
+  if (!aged) return [];
+  return aged.rows.flatMap(row => {
+    const billed = row.feeTotals.filter(fee => fee.aged > 0);
+    if (!billed.length || !row.items.some(item => !item.zeroOnHand)) return [];
+    return [{
+      id:'aged:'+skuKey(row.sid,row.asin), kind:'aged', priority:'P1',
+      sid:row.sid, shop:row.shop, product:row.asin, title:'超龄库存仍在库并产生长期库存费',
+      value:fixed(row.agedQty)+' 件 · '+billed.map(fee => fee.currency+' '+fixed(fee.aged/100)).join(' / '),
+      evidence:'181 天及以上库龄 · '+aged.period+' MSKU 费用',
+      action:'核对最近动销和处置成本，安排促销、调拨或移除评估。',
+      magnitude:row.agedQty, target:{panel:'aged',sid:row.sid,sku:row.asin}
+    }];
+  });
+}
+
+function feeReview(tabs, month) {
+  const prior = shiftMonth(month,-1);
+  const shops = new Map(tabs.shops.map(({sid,name}) => [String(sid),name]));
+  const ledger = tabs.ledger.filter(row => row.period === month || row.period === prior);
+  const groups = Map.groupBy(ledger, row => JSON.stringify([row.sid,row.currency,row.type]));
+  const alerts = [];
+  const totals = new Map();
+  for (const group of groups.values()) {
+    const {sid,currency,type}=group[0];
+    const current = group.find(row => row.period===month)?.cents;
+    const previous = group.find(row => row.period===prior)?.cents;
+    if (current == null) continue;
+    const fees = totals.get(currency) ?? {currency,regular:0,aged:0};
+    fees[type==='FBAStorageFee'?'regular':'aged']+=current;
+    totals.set(currency,fees);
+    const increase = previous > 0 ? (current-previous)/previous : null;
+    if (increase == null || increase < 0.30) continue;
+    alerts.push({
+      id:'fee:'+JSON.stringify([sid,currency,type]), kind:'fee', priority:'P1',
+      sid, shop:shops.get(sid)??sid, product:currency, title:feeTypes[type]+'环比增加',
+      value:'+'+fixed(increase*100)+'% · '+currency+' '+fixed(current/100),
+      evidence:month+' 对比 '+prior+' · 同店铺、同币种、同费用类型已结算实扣',
+      action:'打开扣费凭证，核对账期、收费类型与冲回。',
+      magnitude:increase, target:{panel:'vouchers',sid,month}
+    });
+  }
+  return {month,alerts,totals:[...totals.values()]};
+}
+
+export function rankWarehouseAlerts(alerts, strategy='coverage') {
+  const kindOrder={shortage:0,aged:1,fee:2};
+  return alerts.slice().sort((a,b) => {
+    const category = priorityOrder[a.priority]-priorityOrder[b.priority] || kindOrder[a.kind]-kindOrder[b.kind];
+    if (category) return category;
+    if (a.kind!=='shortage') return b.magnitude-a.magnitude || a.id.localeCompare(b.id);
+    const zero = Number(b.riskDays===0)-Number(a.riskDays===0);
+    const score = item => strategy==='demand'
+      ? item.riskDays-5*Math.log10(1+item.demand)
+      : item.riskDays;
+    return zero || score(a)-score(b) || b.demand-a.demand || a.id.localeCompare(b.id);
+  });
+}
+
+function dailyObservation(tabs, shortages) {
+  const stock = {};
+  for (const row of tabs.inventory) {
+    if (!row.seller_sku) continue;
+    const key=skuKey(row.sid,row.seller_sku);
+    const quantity=inventoryQuantity(row.afn_fulfillable_quantity);
+    stock[key]=quantity==null || stock[key]===null ? null : (stock[key]??0)+quantity;
+  }
+  return {stock,shortages:shortages.map(({id,key,kind,priority,riskDays,demand}) =>
+    ({id,key,kind,priority,riskDays,demand}))};
+}
+
+function labeledDays(observations) {
+  const days = [];
+  for (const date of Object.keys(observations).sort()) {
+    const future = Array.from({length:7},(_,i) => observations[addDays(date,i+1)]?.stock);
+    if (future.some(stock => !stock)) continue;
+    const rows = observations[date].shortages.flatMap(alert => {
+      const quantities=future.map(stock => stock[alert.key]);
+      if (quantities.some(value => !Number.isFinite(value))) return [];
+      return [{...alert,stockout:quantities.some(value => value===0)}];
+    });
+    if (rows.length>=5 && rows.some(row => row.stockout)) days.push({date,rows});
+  }
+  return days;
+}
+
+function rankingScores(days, strategy) {
+  let hits=0,total=0,positives=0;
+  for (const {rows} of days) {
+    const top=rankWarehouseAlerts(rows,strategy).slice(0,5);
+    hits+=top.filter(row => row.stockout).length;
+    total+=top.length;
+    positives+=rows.filter(row => row.stockout).length;
+  }
+  return {precision:hits/total,recall:hits/positives};
+}
+
+export function evolveWarehouseRanking(observations, current, evaluatedOn) {
+  const days=labeledDays(observations);
+  const holdout=days.slice(-7);
+  const training=days.filter(row => addDays(row.date,7)<(holdout[0]?.date??'')).slice(-14);
+  const progress={readyTraining:training.length,readyHoldout:holdout.length,lastEvaluated:evaluatedOn};
+  if (training.length<14 || holdout.length<7) {
+    return {...current,...progress,result:'观察中'};
+  }
+  const alternative=current.active==='coverage'?'demand':'coverage';
+  const base=rankingScores(holdout,current.active);
+  const candidate=rankingScores(holdout,alternative);
+  const evidence={through:holdout.at(-1).date,base,candidate};
+  if (current.previous && holdout[0].date>current.changedOn && holdout[0].date>addDays(current.lastHoldout,7)) {
+    const misses=candidate.precision>base.precision ? (current.misses??0)+1 : 0;
+    if (misses>=2) {
+      return {...current,...progress,active:current.previous,previous:null,changedOn:evaluatedOn,misses:0,
+        result:'已自动回退',lastHoldout:evidence.through,evidence};
+    }
+    return {...current,...progress,misses,result:'监控已上线排序',lastHoldout:evidence.through,evidence};
+  }
+  if (current.previous || evidence.through===current.lastHoldout) return {...current,...progress};
+  const trainingGain=rankingScores(training,alternative).precision-rankingScores(training,current.active).precision;
+  const eligible=trainingGain>0 && candidate.precision-base.precision>=0.05 && candidate.recall>=base.recall;
+  return {...current,...progress,lastHoldout:evidence.through,evidence,
+    ...(eligible?{active:alternative,previous:current.active,changedOn:evaluatedOn,misses:0}:{}),
+    result:eligible?'已自动更新同级排序':'维持现行排序'};
+}
+
+async function modelFocus(alerts, generate, available) {
+  if (!available) return {mode:'rules',state:'模型待接入',indexes:[]};
+  if (!alerts.length) return {mode:'rules',state:'本轮无可排序告警',indexes:[]};
+  const evidence=alerts.slice(0,16).map((row,index) => ({
+    ref:index+1,priority:row.priority,kind:row.kind,days:row.riskDays,scale:row.magnitude,signal:row.title
+  }));
+  try {
+    const response=await generate('你负责仓库经营摘要。按优先级和可行动性选择 1 到 3 条最值得关注的证据。'
+      +'只返回 JSON 对象 {"refs":[1,2]}，只能引用下列编号。'+JSON.stringify(evidence));
+    const parsed=JSON.parse(response.text.trim().replace(/^\x60\x60\x60(?:json)?\s*|\s*\x60\x60\x60$/g,''));
+    if (!Array.isArray(parsed.refs) || !parsed.refs.length || parsed.refs.length>3 ||
+        parsed.refs.some(ref => !Number.isInteger(ref) || !evidence.some(item => item.ref===ref))) throw Error('invalid refs');
+    return {mode:'model',state:'模型摘要已核对',name:response.model,indexes:[...new Set(parsed.refs)].map(ref => ref-1)};
+  } catch {
+    return {mode:'rules',state:'模型摘要待重试',indexes:[]};
+  }
+}
+
+function countByPriority(alerts) {
+  return {P0:alerts.filter(alert => alert.priority==='P0').length,P1:alerts.filter(alert => alert.priority==='P1').length};
+}
+
+export function createWarehouseNativeReview({load,read,save,generate,modelAvailable=()=>false,now=Date.now}) {
+  let pending, current, opening;
+  async function loadState() {
+    if (current) return current;
+    opening??=read().then(saved => current??=saved??{
+      reports:{},history:{},observations:{},ranking:{active:'coverage',result:'观察中'},audit:[]
+    }).finally(()=>{opening=null;});
+    return opening;
+  }
+  return {
+    async status() {
+      const store=await loadState();
+      return {schedule:reviewSchedule,live:store.live,reports:store.reports,history:Object.values(store.history).slice(-18).reverse(),
+        ranking:{...store.ranking,name:strategyNames[store.ranking.active]},audit:store.audit.slice(-6).reverse(),
+        modelConfigured:modelAvailable(),running:Boolean(pending)};
+    },
+    runDue() {
+      pending??=(async () => {
+        const store=await loadState();
+        const time=now(), today=day(time), cycles=reviewCycles(time);
+        const enabled=modelAvailable();
+        const newCycles=Object.keys(cycles).filter(type => store.reports[type]?.cycle!==cycles[type]);
+        const {workspace,aged,sourceVersion}=await load();
+        const version=today+'|'+sourceVersion+'|'+(aged?.period??'pending');
+        if (!workspace.warehouse || !workspace.warehouseTabs?.inventory.length) throw Error('warehouse input unavailable');
+        const tabs=workspace.warehouseTabs;
+        const stock=shortfalls(workspace.warehouse,today);
+        const fees=feeReview(tabs,cycles.monthly);
+        const ledgerThrough=tabs.counts.find(row=>row.period===cycles.monthly)?.end;
+        const monthlyCovered=ledgerThrough===addDays(shiftMonth(cycles.monthly,1)+'-01',-1);
+        const coverage={daily:stock.fresh,weekly:stock.fresh,monthly:monthlyCovered};
+        const repair=Object.keys(cycles).filter(type=>store.reports[type]?.provisional && coverage[type]);
+        const publishTypes=[...new Set([...newCycles,...repair])];
+        const retryTypes=Object.keys(cycles).filter(type=>{
+          const report=store.reports[type];
+          return !publishTypes.includes(type) && enabled && report && !report.provisional &&
+            (report.modelState==='模型待接入' || (report.modelState==='模型摘要待重试' &&
+              time>=Date.parse(report.modelAttemptedAt??report.generatedAt)+modelRetry));
+        });
+        if (!publishTypes.length && !retryTypes.length && store.live?.sourceVersion===version) return;
+        const cutoff=recentWarehouseMonths(today).at(-1);
+        const observations=Object.fromEntries(Object.entries(store.observations).filter(([date])=>date.slice(0,7)>=cutoff));
+        if (tabs.cut===today) {
+          observations[today]=dailyObservation(tabs,stock.alerts);
+        }
+        const nextRanking=publishTypes.includes('weekly')&&stock.fresh?evolveWarehouseRanking(observations,store.ranking,today):store.ranking;
+        const audit=nextRanking.active!==store.ranking.active
+          ? [...store.audit.slice(-23),{on:today,from:strategyNames[store.ranking.active],to:strategyNames[nextRanking.active],result:nextRanking.result}]
+          : store.audit;
+        const agedSignals=tabs.cut===today?agedAlerts(aged):[];
+        const alerts=rankWarehouseAlerts([...stock.alerts,...agedSignals,...fees.alerts],nextRanking.active);
+        const reports={...store.reports}, history={...store.history};
+        async function modelSummary(scoped,provisional) {
+          const mode=provisional?{mode:'rules',state:'等待数据覆盖',indexes:[]}:await modelFocus(scoped,generate,enabled);
+          return {focus:(mode.indexes.length?mode.indexes.map(index=>scoped[index]):scoped.slice(0,3)).map(row=>row.id),
+            mode:mode.mode,modelState:mode.state,model:mode.name,modelAttemptedAt:new Date(now()).toISOString()};
+        }
+        for (const type of publishTypes) {
+          const scoped=type==='monthly'
+            ? alerts.filter(row=>row.kind==='fee'||(row.kind==='aged'&&aged.period===fees.month))
+            : alerts;
+          const counts=countByPriority(scoped);
+          const completedAt=new Date(now()).toISOString();
+          const sameCycle=store.reports[type]?.cycle===cycles[type];
+          const previous=sameCycle?store.reports[type].previous:store.reports[type];
+          const compare=type==='weekly' && previous?.source.stockRiskFresh && stock.fresh
+            ? {previous:previous.cycle,P0:counts.P0-previous.counts.P0}
+            : null;
+          const provisional=!coverage[type];
+          const report={type,cycle:cycles[type],generatedAt:completedAt,counts,alerts:scoped,
+            feePeriod:fees.month,totals:fees.totals,provisional,
+            source:{inventory:tabs.cut,orders:stock.end,agedFees:aged?.period??null,stockRiskFresh:stock.fresh},
+            compare,previous:previous?{cycle:previous.cycle,source:previous.source,counts:previous.counts}:null,
+            ...await modelSummary(scoped,provisional)};
+          reports[type]=report;
+          history[type+':'+report.cycle]={type,cycle:report.cycle,counts,generatedAt:completedAt,
+            highlights:scoped.slice(0,3).map(({title,shop,product,value})=>({title,shop,product,value}))};
+        }
+        for (const type of retryTypes) {
+          const report=reports[type];
+          reports[type]={...report,...await modelSummary(report.alerts,false)};
+        }
+        const trimmed=Object.fromEntries(Object.entries(history).filter(([,report])=>report.cycle.slice(0,7)>=cutoff));
+        const live={type:'live',cycle:today,sourceVersion:version,generatedAt:new Date(now()).toISOString(),counts:countByPriority(alerts),
+          alerts,feePeriod:fees.month,totals:fees.totals,focus:alerts.slice(0,3).map(row=>row.id),
+          source:{inventory:tabs.cut,orders:stock.end,agedFees:aged?.period??null,stockRiskFresh:stock.fresh}};
+        const next={live,reports,history:trimmed,observations,ranking:nextRanking,audit};
+        await save(next);
+        current=next;
+      })().finally(()=>{pending=null;});
+      return pending;
+    }
+  };
+}

@@ -10,7 +10,15 @@ import {
   computeDaysOfSupply,
   computeStorageFeeRatio,
   getLatestCompleteMonth,
+  recentWarehouseMonths,
 } from './warehouse-model.mjs';
+
+test('仓库统计保留含本月在内的六个自然月，跨年时继续滚动', () => {
+  assert.deepEqual(recentWarehouseMonths('2026-12-03'),
+    ['2026-12','2026-11','2026-10','2026-09','2026-08','2026-07']);
+  assert.deepEqual(recentWarehouseMonths('2027-01-01'),
+    ['2027-01','2026-12','2026-11','2026-10','2026-09','2026-08']);
+});
 
 import {
   MAX_LLM_INPUT_CHARS,

@@ -1,4 +1,4 @@
-import { fastSellerCoverage, recentWarehouseMonths, summarizeWarehouse, warehouseMetricInputs, warehouseProductMatch, warehouseStoragePressure } from './warehouse-model.mjs';
+import { compareClearanceAndDisposal, fastSellerCoverage, recentWarehouseMonths, summarizeWarehouse, warehouseMetricInputs, warehouseProductMatch, warehouseStoragePressure } from './warehouse-model.mjs';
 import { drawSortHeaders, sortWarehouseTableRows } from './warehouse-table.mjs';
 import { overviewSettledFees } from './warehouse-shared-tabs.mjs';
 
@@ -202,6 +202,47 @@ function storageOperands(summary, inputs) {
   };
 }
 
+function clearanceScenario(page,currency) {
+  const details=text(page,'details','');
+  text(details,'summary','测算清货与直接弃置');
+  text(details,'p','填入有报价的金额。同款有缺货风险时，先扣除应保留的安全库存。清货未卖完的部分按弃置计。');
+  const form=text(details,'div','');
+  form.className='wh-filter-bar';
+  const fields=[
+    ['quantity','可处置数量（件）',true,1],['sold','清货期内预计卖出（件）',true,0],
+    ['netPerUnit','清货每件净回款（扣销售费用，'+currency+'）',false,null],
+    ['disposalPerUnit','每件弃置费（'+currency+'）',false,0],
+    ['clearanceStorage','清货期间预计新增仓储费（'+currency+'）',false,0],
+    ['disposalStorage','直接弃置前预计新增仓储费（'+currency+'）',false,0]
+  ];
+  const inputs=fields.map(([key,label,integer,min])=>{
+    const field=text(form,'label','');
+    field.className='wh-field';
+    text(field,'span',label).className='wh-field__label';
+    const input=text(field,'input','');
+    input.className='wh-input';
+    input.type='number';
+    input.step=integer?'1':'any';
+    if(min!=null)input.min=String(min);
+    return [key,input];
+  });
+  const result=text(details,'p','填齐数量和报价后显示两种方案的差额。');
+  result.setAttribute('role','status');
+  form.addEventListener('input',()=>{
+    const values=Object.fromEntries(inputs.map(([key,input])=>[key,input.valueAsNumber]));
+    const scenario=compareClearanceAndDisposal(values,currency);
+    if(!scenario){
+      result.textContent='请补齐数据。预计卖出件数须在 0 和可处置数量之间。';
+      return;
+    }
+    const format=amount=>currency+' '+fixed(amount);
+    const difference=scenario.difference===0?'两种方案的净回收相同。':
+      (scenario.difference>0?'清货方案多回收 ':'直接弃置方案多回收 ')+format(Math.abs(scenario.difference))+'。';
+    result.textContent='清货净回收 '+format(scenario.clearance)+'，直接弃置净回收 '+format(scenario.disposal)+'。'+difference+
+      (scenario.floor==null?'':'每件净回款至少达到 '+format(scenario.floor)+' 时，清货净回收可与直接弃置持平或更高。');
+  });
+}
+
 export function showWarehouseMetricData(shell, workspace, filters) {
   const query = new URL(location.href);
   const id = Object.hasOwn(metrics, query.searchParams.get('metric')) ? query.searchParams.get('metric') : 'all';
@@ -236,6 +277,7 @@ export function showWarehouseMetricData(shell, workspace, filters) {
       if(row.triggered)state.className='wh-review-badge wh-review-badge--p0';
       table(page,'对账明细',['常规仓储费','长期库存费','仓储费合计','净销售额','仓储费减净销售额'],
         [[row.regular,row.aged,row.total,row.netSales,row.excess].map(value=>row.currency+' '+fixed(value))]);
+      clearanceScenario(page,row.currency);
     }
     const detail=new URL(location.href);
     detail.searchParams.set('metric','margin');

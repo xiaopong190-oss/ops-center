@@ -1369,6 +1369,21 @@ export function warehouseStoragePressure(facts, month) {
   return {covered:true,comparisons,pending};
 }
 
+export function compareClearanceAndDisposal({quantity,sold,netPerUnit,disposalPerUnit,clearanceStorage,disposalStorage},currency) {
+  const amounts=[netPerUnit,disposalPerUnit,clearanceStorage,disposalStorage];
+  if (!/^[A-Z]{3}$/.test(currency) || !Number.isSafeInteger(quantity) || quantity<=0 ||
+      !Number.isSafeInteger(sold) || sold<0 || sold>quantity ||
+      !amounts.every(Number.isFinite) || [disposalPerUnit,clearanceStorage,disposalStorage].some(amount=>amount<0)) return null;
+  const digits=new Intl.NumberFormat('en',{style:'currency',currency}).resolvedOptions().maximumFractionDigits;
+  const scale=10**digits;
+  const [unit,disposalFee,clearanceHold,disposalHold]=amounts.map(amount=>Math.round(amount*scale));
+  const clearance=sold*unit-clearanceHold-(quantity-sold)*disposalFee;
+  const disposal=-quantity*disposalFee-disposalHold;
+  if (![clearance,disposal,clearance-disposal].every(Number.isSafeInteger)) return null;
+  return {clearance:clearance/scale,disposal:disposal/scale,difference:(clearance-disposal)/scale,
+    floor:sold>0?Math.ceil((clearanceHold-disposalHold-sold*disposalFee)/sold)/scale:null};
+}
+
 /**
  * Computes complete warehouse operational metrics, 3D warehouse blocks, trends, metricIndex & homepage highlight.
  */

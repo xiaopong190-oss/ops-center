@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {addDays, warehouseStoragePressure} from './warehouse-model.mjs';
+import {addDays, compareClearanceAndDisposal, warehouseStoragePressure} from './warehouse-model.mjs';
 import {createWarehouseNativeReview, evolveWarehouseRanking, reviewCycles} from './warehouse-native-review.mjs';
 import {groupWarehouseReviewAlerts} from './warehouse-native-review.js';
 
@@ -108,7 +108,7 @@ test('后台生成日报、周报和月报一次，实时预警在新快照后�
     modelAvailable:()=>true,generate:async()=>{
       modelCalls++;
       if (!ready) throw Error('timeout');
-      return {text:'{"refs":[1]}',model:'test'};
+      return {text:'{"shortage":[{"ref":"S1","action":"inbound"}],"storage":[{"ref":"W1","action":"bill"}]}',model:'test'};
     }
   });
   let review=init();
@@ -134,6 +134,47 @@ test('后台生成日报、周报和月报一次，实时预警在新快照后�
   assert.equal(refreshed.reports.weekly.compare,null);
   assert.equal(refreshed.reports.monthly.focus.length,1);
   assert.equal(refreshed.reports.weekly.generatedAt,first.reports.weekly.generatedAt);
+});
+
+test('模型分开引用两组告警，混组或同款缺货时不允许返回清货动作',async()=>{
+  const workspace=makeWorkspace('2026-12-03');
+  const facts=workspace.warehouse;
+  facts.orderCoverage.from='2026-11-01';
+  facts.warehouses=[];
+  facts.fxRates={baseCurrency:'USD',rates:{USD:1}};
+  facts.orders=facts.orders.map(row=>({...row,currency:'USD',netSales:1}));
+  facts.feeEntries=['regular_storage','long_term_storage'].map(feeType=>({
+    sid:'12',sku:'critical',currency:'USD',period:'2026-11',feeType,amount:30
+  }));
+  let sample;
+  const review=createWarehouseNativeReview({
+    now:()=>Date.parse('2026-12-03T16:00:00Z'),
+    load:async()=>({workspace,sourceVersion:'release'}),
+    read:async()=>null,save:async()=>{},
+    modelAvailable:()=>true,
+    generate:async prompt=>{
+      sample??=prompt;
+      return {text:'{"shortage":[{"ref":"S1","action":"transfer"}],"storage":[{"ref":"S1","action":"clearance"}]}',model:'test'};
+    }
+  });
+  await review.runDue();
+  const {live,reports}=await review.status();
+  assert.match(sample,/"ref":"W1"[^}]*"actions":\["protect"\]/);
+  assert.equal(reports.daily.analysis.shortage.mode,'model');
+  assert.match(live.analysis.shortage.points[0].action,/调拨/);
+  assert.equal(reports.daily.analysis.storage.mode,'rules');
+  assert.match(live.analysis.storage.points[0].action,/保留安全库存/);
+  assert.equal(reports.daily.modelState,'模型摘要待重试');
+});
+
+test('清货测算计入剩余货弃置和两种等待成本，亏本卖也能少亏',()=>{
+  const partial={quantity:100,sold:80,netPerUnit:3,disposalPerUnit:5,clearanceStorage:60,disposalStorage:0};
+  assert.deepEqual(compareClearanceAndDisposal(partial,'USD'),{clearance:80,disposal:-500,difference:580,floor:-4.25});
+  const loss={quantity:1,sold:1,netPerUnit:-1,disposalPerUnit:5,clearanceStorage:0,disposalStorage:0};
+  assert.equal(compareClearanceAndDisposal(loss,'USD').difference,4);
+  assert.equal(compareClearanceAndDisposal({...partial,sold:0},'USD').floor,null);
+  assert.equal(compareClearanceAndDisposal({...partial,sold:101},'USD'),null);
+  assert.equal(compareClearanceAndDisposal({...partial,netPerUnit:NaN},'USD'),null);
 });
 
 test('数据过期不能生成缺货红色告警，也不会被当作零库存', async () => {

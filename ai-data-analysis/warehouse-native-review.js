@@ -75,14 +75,35 @@ function activeSummary(report){
     return report.feePeriod+' 已结算实扣 · '+(report.totals.map(row=>
       row.currency+' 常规 '+number.format(row.regular/100)+' / 长期 '+number.format(row.aged/100)).join(' · ')||'待补');
   }
-  const keyPoints=report.focus.flatMap(id=>{
-    const row=report.alerts.find(item=>item.id===id);
-    return row?[row.shop+' '+row.product+' '+row.value]:[];
-  });
-  const comparison=report.compare
+  return report.compare
     ? '较 '+report.compare.previous+'，P0 '+(report.compare.P0>0?'+':'')+report.compare.P0+' 项。'
     : '';
-  return comparison+(keyPoints.length?'优先看 '+keyPoints.join('；')+'。':'库存、费用与畅销 SKU 已按当前覆盖复核。');
+}
+
+function laneAnalysis(lane,report,modelConfigured) {
+  const block=element('div',null,'wh-review-brief');
+  const analysis=report.analysis?.[lane];
+  const badge=analysis?.mode==='model'?'模型分析':modelConfigured?'规则分析':'规则分析 · 模型待接入';
+  const title=lane==='shortage'?'断货分析':'仓容与清货分析';
+  block.append(element('h4',title),element('span',badge,'wh-meta-pill'));
+  if (!analysis) {
+    block.append(element('p','等待分组分析。','wh-card__desc'));
+    return block;
+  }
+  const list=element('ul');
+  for(const point of analysis.points){
+    const row=report.alerts.find(alert=>alert.id===point.id);
+    if(!row)continue;
+    const item=element('li');
+    const link=element('a',row.shop+' · '+row.product);
+    link.href=alertLink(row);
+    item.append(link,element('span',row.value+'。'+point.action));
+    list.append(item);
+  }
+  if(list.childElementCount)block.append(list);
+  if(analysis.gap)block.append(element('p',analysis.gap,'wh-card__desc'));
+  else if(!list.childElementCount)block.append(element('p','本期没有可分析的告警。','wh-card__desc'));
+  return block;
 }
 
 function openHistory(row){
@@ -122,7 +143,7 @@ if(root&&window.systemData?.warehouseNativeReview){
         ? '仓储压力 '+pressure.period+' '+(pressure.covered?pressure.pending+' 组待核':'数据待核') : '';
       run.textContent=['全仓','生成 '+datetime.format(new Date(report.generatedAt))+'（洛杉矶）',inventory,orders,readiness,mode].filter(Boolean).join(' · ');
       summary.textContent=activeSummary(report);
-      summary.hidden=false;
+      summary.hidden=!summary.textContent;
       const groups=groupWarehouseReviewAlerts(report.alerts);
       priorities.replaceChildren(...Object.entries(groups).map(([lane,levels])=>{
         const section=element('section',null,'wh-review-lane');
@@ -138,7 +159,7 @@ if(root&&window.systemData?.warehouseNativeReview){
             priorities.querySelector('[data-review-card="'+key+'"] button')?.focus();
           });
         }));
-        section.append(heading,cards);
+        section.append(heading,laneAnalysis(lane,report,status.modelConfigured),cards);
         return section;
       }));
     }

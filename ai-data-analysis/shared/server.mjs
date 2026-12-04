@@ -1,5 +1,6 @@
 import {loadTrackerModules,loadTrackerShipments} from './tracker-modules.mjs';
 import {createTrackerSchedule} from './tracker-schedule.mjs';
+import {addTrackerModelSummary,summarizeTrackerCycle} from '../tracker-intelligence.mjs';
 import {hourlyPath,loadTrackerPerformance,loadTrackerDays,loadTrackerWeeks,readTrackerReport,trackerReads,trackerWeeks} from './tracker-reports.mjs';
 import http from 'node:http';
 import {warehouseProjection} from './warehouse-projection.mjs';
@@ -21,6 +22,7 @@ const trackerModuleNames={daily:'日报',weekly:'周报',listingOwners:'负责�
 const trackerPage = new URL('../../modules/new-product-tracker/index.html',import.meta.url);
 const systemFiles = new Set(['home.html','home.css','home.js','Main.dc.html','advertising.html','tracker.html','logistics.html','logistics.css','logistics.js','logistics-home.js','connections.html','connections.js','global-navigation.css','global-navigation.js','support.js','vendor/react.js','vendor/react-dom.js','warehouse.html','warehouse.css','warehouse.js','warehouse-model.mjs','warehouse-ai.mjs','finance-ledger.mjs']);
 systemFiles.add('tracker-trends.mjs');
+systemFiles.add('tracker-intelligence.mjs');
 export function service({directory,providers=connections(),client=providers.source,demo=false,loadModel,trackerClock}) {
   const logistics=createLogisticsRouter({directory,client,providers,demo});
   const readTrackerOnce=trackerReads();
@@ -162,6 +164,11 @@ export function service({directory,providers=connections(),client=providers.sour
     now:trackerClock,
     load:async()=>{try{return await readJson('tracker-schedule.json');}catch(e){if(e.code!=='ENOENT')throw e;}},
     save:data=>persist('tracker-schedule.json',data),
+    summarize:summarizeTrackerCycle,
+    enrich:report=>addTrackerModelSummary(report,input=>{
+      const model=providers.describe?.()?.providers?.find(p=>p.id==='llm');
+      return model?.configured?providers.generate(input):null;
+    }),
     collect:async query=>{
       await initialize();
       if(!published.syncedAt)throw Error('等待全局领星数据同步');
@@ -345,6 +352,7 @@ export function service({directory,providers=connections(),client=providers.sour
   server.once('close',()=>logistics.close());
   function tickTracker(){
     if(!demo)schedule.tick().catch(error=>console.error('新品定时同步：'+error.message));
+    if(!demo)schedule.analyze().catch(error=>console.error('新品周期分析：'+error.message));
   }
   if(!demo)server.once('listening',()=>{
     const timer=setInterval(tickTracker,15_000);

@@ -1,3 +1,5 @@
+import {publicTrackerDiagnosis} from '../tracker-intelligence.mjs';
+
 const minute=60_000,day=24*60*minute,beijing=8*60*minute;
 const retryDelay=10*minute;
 
@@ -10,10 +12,11 @@ export function trackerWindows(now){
 
 const date=t=>t?new Date(t).toISOString():null;
 const jobKey=({sid,sku,asin,range,from,to})=>JSON.stringify([sid,sku,asin,range,from,to]);
+const learningKey=({sid,sku,asin})=>JSON.stringify([sid,sku,asin]);
 const automatic=(query,now)=>query.range!=='custom'||query.to>=new Date(now).toISOString().slice(0,10);
 
-export function createTrackerSchedule({load,save,collect,now=Date.now}){
-  let state={boards:{},jobs:{}},writes=Promise.resolve(),running,ready;
+export function createTrackerSchedule({load,save,collect,summarize,enrich,now=Date.now}){
+  let state={boards:{},jobs:{},learning:{}},writes=Promise.resolve(),running,analyzing,ready;
   const active=new Set();
   function loadState(){
     return ready??=Promise.resolve().then(load).then(saved=>{if(saved)state=saved;}).catch(error=>{ready=null;throw error;});
@@ -30,20 +33,23 @@ export function createTrackerSchedule({load,save,collect,now=Date.now}){
   async function configure(board,links){
     await change(current=>{
       if(JSON.stringify(current.boards[board])===JSON.stringify(links))return current;
-      const boards={...current.boards,[board]:links},jobs={};
+      const boards={...current.boards,[board]:links},jobs={},learning={};
       if(!links.length)delete boards[board];
       for(const list of Object.values(boards))for(const query of list){
         const key=jobKey(query);
         jobs[key]??=current.jobs[key]||{query,next:trackerWindows(now()).next};
+        const product=learningKey(query);
+        if(current.learning?.[product])learning[product]=current.learning[product];
       }
-      return {...current,boards,jobs};
+      return {...current,boards,jobs,learning};
     });
     return links.map(({id,since,...query})=>{
       const key=jobKey(query),job=state.jobs[key],enabled=automatic(query,now());
       if(!job)return {id};
       const next=date(enabled?job.next:null);
       return {id,next,running:active.has(key),lastAttempt:date(job.lastAttempt),
-        error:job.error||'',candidates:job.candidates,report:Date.parse(job.report?.syncedAt)>(Date.parse(since)||0)?job.report:null};
+        error:job.error||'',candidates:job.candidates,report:Date.parse(job.report?.syncedAt)>(Date.parse(since)||0)?job.report:null,
+        diagnosis:publicTrackerDiagnosis(job.diagnosis)};
     });
   }
   async function run(){
@@ -72,5 +78,29 @@ export function createTrackerSchedule({load,save,collect,now=Date.now}){
     running??=run().finally(()=>{running=null;});
     return running;
   }
-  return {configure,tick};
+  async function runAnalysis(){
+    await loadState();
+    if(!summarize)return;
+    for(const key of Object.keys(state.jobs)){
+      const job=state.jobs[key];
+      if(!job?.report)continue;
+      let diagnosis=job.diagnosis;
+      if(diagnosis?.sourceSyncedAt!==job.report.syncedAt){
+        const product=learningKey(job.query),learned=state.learning?.[product];
+        diagnosis=summarize(job.report,{...diagnosis,...learned},date(now()));
+        await change(current=>current.jobs[key]?.report===job.report?
+          {...current,jobs:{...current.jobs,[key]:{...current.jobs[key],diagnosis}},
+            learning:{...current.learning,[product]:{evolution:diagnosis.evolution,cycles:diagnosis.cycles}}}:current);
+      }
+      if(!enrich||diagnosis.model.status!=='queued'||state.jobs[key]?.diagnosis!==diagnosis)continue;
+      const model=await enrich(job.report);
+      await change(current=>current.jobs[key]?.diagnosis===diagnosis&&current.jobs[key].report===job.report?
+        {...current,jobs:{...current.jobs,[key]:{...current.jobs[key],diagnosis:{...diagnosis,model}}}}:current);
+    }
+  }
+  function analyze(){
+    analyzing??=runAnalysis().finally(()=>{analyzing=null;});
+    return analyzing;
+  }
+  return {configure,tick,analyze};
 }

@@ -331,6 +331,15 @@ body.orbit{margin:0;padding:18px clamp(12px,2.2vw,40px) 48px}
 .trend360-findings article{padding:12px 14px;border:1px solid var(--line);border-radius:10px;background:var(--panel2)}
 .trend360-findings h4,.trend360-findings p{margin:0 0 7px}
 .trend360-findings ul{margin:7px 0 0;padding-left:1.3rem}
+.trend-alerts{display:grid;gap:8px;margin-block:12px}
+.trend-alerts article,.trend-priority{border:1px solid var(--priority-border);background:var(--priority-bg);border-radius:8px}
+.trend-alerts article{border-inline-start:4px solid var(--priority);padding:10px 12px}
+.trend-alerts h4,.trend-alerts p{margin:0 0 6px}
+.trend-alerts ul{margin:0;padding-inline-start:22px}
+.trend-priority{display:inline-block;padding:2px 7px;font-weight:750;color:var(--priority);margin-inline-end:6px}
+.trend-p0{--priority:#ff636f;--priority-bg:rgba(255,62,85,.19);--priority-border:rgba(255,99,111,.56)}
+.trend-p1{--priority:#ffc46a;--priority-bg:rgba(250,171,56,.14);--priority-border:rgba(255,196,106,.48)}
+.trend-cycles{display:flex;flex-wrap:wrap;gap:6px 14px;margin-top:8px}
 @media(max-width:850px){.trend360-grid{grid-template-columns:minmax(0,1fr)}}
 @media(max-width:640px){.orbit .tabs{flex-wrap:nowrap;overflow-x:auto;align-self:stretch}.orbit .tab{flex:none}.o360 .hero360{gap:10px;padding:16px}.hero360 img{width:60px;height:60px}.o360 .metrics360{grid-template-columns:repeat(2,minmax(0,1fr))}.o360 .card360,.o360 .panel{min-width:0}.o360{grid-template-columns:minmax(0,1fr)}}
 .freight-events{list-style:none;margin:0;padding:0}
@@ -1206,7 +1215,10 @@ const trendRunKey=(l,snap)=>JSON.stringify([l.id,snap.scope,snap.from,snap.to,sn
 async function loadTrendModule(){
   if(trackerTrendModule||trackerTrendLoading)return;
   trackerTrendLoading=true;trackerTrendError='';render(true);
-  try{trackerTrendModule=await import('./tracker-trends.mjs');}
+  try{
+    const [trends,cycle]=await Promise.all([import('./tracker-trends.mjs'),import('./tracker-intelligence.mjs')]);
+    trackerTrendModule={...trends,...cycle};
+  }
   catch{trackerTrendError='趋势组件加载失败';}
   finally{trackerTrendLoading=false;render();}
 }
@@ -1243,21 +1255,53 @@ async function generateTrendReport(){
   }catch(error){trendReports.set(key,{error:error.message||'AI 分析失败'});}
   finally{render();}
 }
+function trendItems(items){
+  const {trendGroups}=trackerTrendModule;
+  return items?.length?'<div class="trend360-findings">'+items.map(item=>'<article><h4>'+esc(trendGroups[item.topic].label)+'</h4><p>'+esc(item.insight)+'</p><p><strong>建议核查</strong> '+esc(item.action)+'</p><ul class="hint">'+item.evidence.map(f=>'<li>'+esc(f.label+' · '+trendFactText(f))+'</li>').join('')+'</ul></article>').join('')+'</div>':'';
+}
+const priorityClass=priority=>priority==='P0'?'trend-p0':'trend-p1';
+const priorityChip=(priority,count)=>'<span class="trend-priority '+priorityClass(priority)+'">'+esc(priority+(count==null?'':' '+count))+'</span>';
+const trendPeriod=p=>p?p.join(' 至 '):'无可比日期';
+function scheduledDiagnosis(l,snap){
+  const diagnosis=scheduleStatus.get(l.id)?.diagnosis;
+  return diagnosis?.sourceSyncedAt===snap.syncedAt?diagnosis:null;
+}
+function cyclePriorityBadges(alerts){
+  const count=priority=>alerts.filter(a=>a.priority===priority).length;
+  return ['P0','P1'].map(priority=>count(priority)?priorityChip(priority,count(priority)):'').join('');
+}
+function cycleTrendView(l,snap){
+  const saved=scheduledDiagnosis(l,snap);
+  const cycle=saved||trackerTrendModule.summarizeTrackerCycle(snap,null,snap.syncedAt);
+  const {alerts,evolution,comparison}=cycle;
+  const modelNotes={ready:'AI 已自动总结',queued:'AI 总结排队中',unconfigured:'全局模型待配置，当前为规则总结',failed:'模型暂未生成，当前为规则总结',insufficient:'可供模型分析的指标不足'};
+  const status=saved?modelNotes[cycle.model.status]:'依据当前快照预览 · 自动总结在定时同步后保存';
+  const alertHtml=alerts.length?'<div class="trend-alerts">'+alerts.map(alert=>'<article class="'+priorityClass(alert.priority)+'"><h4>'+priorityChip(alert.priority)+esc(alert.title)+'</h4><p>'+esc(alert.action)+'</p><ul class="hint">'+
+    alert.evidence.map(f=>'<li>'+esc(f.label+' · '+trendFactText(f))+'</li>').join('')+'</ul></article>').join('')+'</div>':'';
+  const validation=evolution.holdout;
+  const holdout=validation.count?'<p class="hint">留出验证 '+validation.count+' 周 · '+esc(validation.from+' 至 '+validation.to)+
+    (validation.candidate?' · 当前规则误报 '+validation.baseline.falseAlarms+' 次、漏报 '+validation.baseline.misses+' 次 · 候选误报 '+validation.candidate.falseAlarms+' 次、漏报 '+validation.candidate.misses+' 次':'')+'</p>':'';
+  const history=evolution.history.map(h=>'<li>'+esc('v'+h.version+' · 订单 P1 '+Math.round(h.from*100)+'% → '+Math.round(h.to*100)+'% · 验证至 '+h.through)+'</li>').join('');
+  const cycles=cycle.cycles.slice(0,7).map(c=>'<span>'+esc(c.through+' · P0 '+c.p0+' · P1 '+c.p1+' · v'+c.version+
+    ' · '+(c.titles?.length?c.titles.join('、'):c.summary||''))+'</span>').join('');
+  return '<section class="card360"><header><div><h3>自动周期总结</h3><p class="hint">前段 '+esc(trendPeriod(comparison?.previous))+
+    '　·　最近 '+esc(trendPeriod(comparison?.recent))+'</p></div><div>'+cyclePriorityBadges(alerts)+'</div></header><p role="status">'+
+    esc(status)+' · '+esc(cycle.summary)+'</p>'+alertHtml+trendItems(cycle.model.findings||cycle.findings)+
+    '<details><summary>周期记录与规则进化 · v'+evolution.version+'</summary><p>订单 P1 当前阈值 '+Math.round(evolution.threshold*100)+'% · 已复盘 '+evolution.samples+
+    ' 周。至少十个已知结果的周样本才进入调整验证，P0 口径固定。</p>'+holdout+
+    (history?'<ul>'+history+'</ul>':'')+(saved?'<div class="trend-cycles hint">'+cycles+'</div>':'')+'</details></section>';
+}
 function orbitTrendView(l,snap){
   if(!trackerTrendModule)return '<section class="card360"><h3>AI 趋势分析</h3><p role="status">'+esc(trackerTrendError||'正在读取趋势组件…')+'</p>'+
     (trackerTrendError?'<button class="btn" data-act="orbit-trend-load">重新加载</button>':'')+'</section>';
-  const {trackerTrendFacts,trendGroups,trendSignals}=trackerTrendModule;
+  const {trackerTrendFacts,trendGroups}=trackerTrendModule;
   const data=trackerTrendFacts(snap),factById=new Map(data.facts.map(f=>[f.id,f]));
-  const periodText=p=>p?p.join(' 至 '):'无可比日期';
   const available=data.facts.some(f=>f.value!=null||f.baseline!=null),report=trendReports.get(trendRunKey(l,snap));
-  const items=report?.findings||trendSignals(data);
-  const findings=items.length?'<p class="hint">'+(report?.findings?'AI 诊断 · 依据当前快照':'规则解读 · 依据当前快照')+'</p><div class="trend360-findings">'+items.map(item=>'<article><h4>'+esc(trendGroups[item.topic].label)+'</h4><p>'+esc(item.insight)+'</p><p><strong>建议核查</strong> '+esc(item.action)+'</p><ul class="hint">'+
-    item.evidence.map(f=>'<li>'+esc(f.label+' · '+trendFactText(f))+'</li>').join('')+'</ul></article>').join('')+'</div>':'';
-  const dates=data.comparison?'<p class="hint">前段 '+esc(periodText(data.comparison.previous))+'　·　最近 '+esc(periodText(data.comparison.recent))+'</p>':'';
+  const dates=data.comparison?'<p class="hint">前段 '+esc(trendPeriod(data.comparison.previous))+'　·　最近 '+esc(trendPeriod(data.comparison.recent))+'</p>':'';
   const ai='<section class="card360"><header><div><h3>AI 经营诊断</h3>'+dates+'</div><button class="btn primary" data-act="orbit-ai-trend" '+(!available||report?.pending?'disabled':'')+'>'+
     (report?.pending?'正在分析…':report?.findings?'重新生成分析':'生成分析')+'</button></header>'+
     (report?.error?'<p role="status">'+esc(report.error)+'</p>':report?.pending?'<p role="status">正在核对广告、订单、访客和类目排名。</p>':
-      !available?'<p class="hint">'+esc(snap.modules?.daily?.error||'所选周期没有可分析的日报数据。')+'</p>':'')+findings+'</section>';
+      !available?'<p class="hint">'+esc(snap.modules?.daily?.error||'所选周期没有可分析的日报数据。')+'</p>':'')+trendItems(report?.findings)+'</section>';
   const cards=Object.entries(trendGroups).map(([topic,group])=>{
     const ranking=topic==='bsr';
     const choices=ranking?data.rankSeries:group.metrics.map(id=>({id,...data.series?.[id]}));
@@ -1269,7 +1313,7 @@ function orbitTrendView(l,snap){
         (ranking?'<span class="hint">'+fact.coverage+' 条同类目样本 · 数字越小越靠前</span>':'')+'</div>':'')+
       trend360(selected.rows||[],'value',selected.label||group.label,ranking)+'</section>';
   }).join('');
-  return ai+'<div class="trend360-grid">'+cards+'</div>';
+  return cycleTrendView(l,snap)+ai+'<div class="trend360-grid">'+cards+'</div>';
 }
 function dashboard360(l,links){
   const snap=syncedReport(l);
@@ -1324,7 +1368,9 @@ function dashboard360(l,links){
     const match=(row,k)=>k==='all'||(k==='good'?Number(row[1])>=4&&Number(row[1])<=5:k==='neutral'?Number(row[1])===3:Number(row[1])>=1&&Number(row[1])<=2);
     detail+='<section class="card360"><header><h3>评分与评论</h3><span>平均星级 '+fmt(r.avg_star)+' · 评分数 '+fmt(r.reviews_count)+'</span></header>'+buttons('orbit-review',Object.fromEntries(Object.entries(groups).map(([k,v])=>[k,v+(data?.rows?' ('+data.rows.filter(row=>match(row,k)).length+')':'')])),orbitReview)+'</section>'+orbitDetail('已同步的评论正文',['日期','星级','标题','正文'],data?.rows?{rows:data.rows.filter(row=>match(row,orbitReview))}:data);
   }
-  return '<article class="o360">'+hero+periodInfo+cards+'<header class="sectionbar">'+buttons('orbit-section',orbitTabs,orbitSection)+'</header>'+detail+'</article>';
+  const alerts=scheduledDiagnosis(l,snap)?.alerts||[];
+  const alertLink=alerts.length&&orbitSection!=='trend'?'<button class="btn" data-act="orbit-section" data-v="trend" aria-label="查看本期告警">'+cyclePriorityBadges(alerts)+'</button>':'';
+  return '<article class="o360">'+hero+periodInfo+cards+'<header class="sectionbar">'+buttons('orbit-section',orbitTabs,orbitSection)+alertLink+'</header>'+detail+'</article>';
 }
 document.addEventListener('visibilitychange',()=>{if(!document.hidden)refreshTrackerSchedule(true);});
 setInterval(()=>{if(!document.hidden)refreshTrackerSchedule(true);},60000);

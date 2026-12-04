@@ -1,6 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {createTrackerSchedule,trackerWindows} from './tracker-schedule.mjs';
+import {summarizeTrackerCycle} from '../tracker-intelligence.mjs';
 
 const first=Date.parse('2026-12-02T21:30:00Z'),second=Date.parse('2026-12-03T08:30:00Z');
 const ten=600_000;
@@ -52,4 +53,32 @@ test('固定历史和已移出跟踪名单的商品不取数',async()=>{
   const old={...link,range:'custom',from:'2026-10-01',to:'2026-10-07'};
   await app.configure('browser-a',[old,link]);await app.configure('browser-a',[old]);
   current=first;await app.tick();assert.equal(calls,0);
+});
+
+test('取数和 AI 独立运行，周期总结落盘后可跨进程读取并保留商品学习记录',async()=>{
+  let clock=first-1,stored,sourceCalls=0,modelCalls=0;
+  const rows=Array.from({length:14},(_,i)=>({date:new Date(Date.parse('2026-11-19')+i*86_400_000).toISOString().slice(0,10),order_items:5,sessions_total:30}));
+  const snapshot={from:'2026-11-19',to:'2026-12-03',metrics:{currency:'£'},modules:{daily:{rows}}};
+  const open=()=>createTrackerSchedule({now:()=>clock,load:()=>stored,save:value=>{stored=structuredClone(value);},
+    collect:async()=>{
+      sourceCalls++;
+      return {...snapshot,syncedAt:new Date(clock).toISOString()};
+    },
+    summarize:summarizeTrackerCycle,
+    enrich:async()=>{modelCalls++;return {status:'unconfigured'};}
+  });
+  let app=open();
+  await app.configure('browser',[link]);
+  clock=first;await app.tick();
+  assert.equal(sourceCalls,1);assert.equal(modelCalls,0);
+  app=open();await app.analyze();
+  const [visible]=await app.configure('browser',[link]);
+  assert.equal(visible.diagnosis.sourceSyncedAt,visible.report.syncedAt);
+  assert.equal(visible.diagnosis.evolution.weeks,undefined);
+  assert.equal(visible.diagnosis.model.status,'unconfigured');
+  app=open();await app.analyze();assert.equal(modelCalls,1);
+  assert.equal(Object.keys(stored.learning).length,1);
+  await app.configure('browser',[{...link,range:'12w'}]);
+  assert.equal(Object.keys(stored.learning).length,1);
+  assert.equal(sourceCalls,1);
 });

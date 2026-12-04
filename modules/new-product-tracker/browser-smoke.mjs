@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
 import {createRequire} from 'node:module';
+import {summarizeTrackerCycle} from '../../ai-data-analysis/tracker-intelligence.mjs';
 
 const {chromium}=createRequire(import.meta.url)(process.env.PLAYWRIGHT_PATH||'playwright');
 const pageHtml=readFileSync(new URL('./index.html',import.meta.url),'utf8');
@@ -9,7 +10,7 @@ try{
   const context=await browser.newContext(),page=await context.newPage();
   page.setDefaultTimeout(8000);
   const errors=[],reads=[],modelReads=[];
-  let scheduledReport;
+  let scheduledReport,diagnosis;
   page.on('pageerror',error=>errors.push(error.message));
   const master={mode:'live',trackerScoped:true,dataset:'qa',shops:[{sid:'1',name:'QA',site:'US'}],operatorNames:['运营甲']};
   const key='ai-tracker-designated-v1-qa';
@@ -28,7 +29,7 @@ try{
       shipments:{rows:[['FBA-QA','SHIPPED','LAX','QA',3,0],['FBA-CANCELLED','CANCELLED','LAX','QA',1,0]]}}});
   await context.route('**/*',async route=>{
     const url=new URL(route.request().url());
-    if(url.pathname.endsWith('/tracker-trends.mjs'))return route.fulfill({contentType:'text/javascript',body:readFileSync(new URL('../../ai-data-analysis/tracker-trends.mjs',import.meta.url),'utf8')});
+    if(['/tracker-trends.mjs','/tracker-intelligence.mjs'].includes(url.pathname))return route.fulfill({contentType:'text/javascript',body:readFileSync(new URL('../../ai-data-analysis'+url.pathname,import.meta.url),'utf8')});
     if(url.pathname==='/api/llm/responses'){
       assert.equal(route.request().method(),'POST');
       modelReads.push(route.request().postDataJSON().input);
@@ -43,7 +44,8 @@ try{
       assert.ok(links.every(x=>x.id==='link'&&x.sid==='1'));
       return route.fulfill({json:{links:links.map(({id,range,since})=>({id,next:range==='custom'?null:'2026-12-03T08:40:00Z',
         error:range==='4w'&&!scheduledReport?'日报未更新':'',
-        report:range==='4w'&&scheduledReport?.syncedAt!==since?scheduledReport:null}))}});
+        report:range==='4w'&&scheduledReport?.syncedAt!==since?scheduledReport:null,
+        diagnosis:range==='4w'?diagnosis:null}))}});
     }
     assert.equal(route.request().method(),'GET');
     if(url.pathname==='/board')return route.fulfill({contentType:'text/html; charset=utf-8',body:pageHtml});
@@ -68,9 +70,17 @@ try{
   await page.getByText(/下次重试.*16:40.*日报未更新/).waitFor();
   await view('perf');
   scheduledReport=report();
+  scheduledReport.modules.daily.rows.forEach((row,index)=>{row.order_items=index<20?9:2;row.sessions_total=index<20?40:20;});
+  diagnosis={...summarizeTrackerCycle(scheduledReport,null,scheduledReport.syncedAt),model:{status:'unconfigured'}};
   await page.evaluate(()=>document.dispatchEvent(new Event('visibilitychange')));
   await board.getByText('经营数据 · 2026-11-06 至 2026-12-03',{exact:true}).waitFor();
   assert.equal(reads.length,0);
+  await board.getByRole('button',{name:'AI 趋势分析',exact:true}).click();
+  await board.getByRole('heading',{name:'自动周期总结'}).waitFor();
+  await board.locator('article.trend-p0').getByText('订单量急跌').waitFor();
+  await board.locator('article.trend-p1').getByText('访客明显减少').waitFor();
+  assert.equal(await board.locator('article.trend-p0').evaluate(e=>getComputedStyle(e).getPropertyValue('--priority').trim()),'#ff636f');
+  assert.equal(modelReads.length,0);
   await page.getByRole('heading',{name:'分时表现'}).waitFor();
   await view('logistics');
   await page.getByRole('heading',{name:'FBA-QA'}).waitFor();
@@ -94,7 +104,7 @@ try{
   assert.equal(await budget.evaluate(f=>f.checkValidity()),false);
   await budget.locator('[name=h8]').fill('150');await budget.locator('button').click();
   assert.equal((await doc()).campaignBudgetDrafts['1/2'].percentages[8],150);
-  const trend=page.locator('[data-act=orbit-section][data-v=trend]');
+  const trend=page.getByRole('button',{name:'AI 趋势分析',exact:true});
   assert.equal(await trend.evaluate(button=>button.previousElementSibling.textContent),'商品与日志');
   await trend.click();
   await page.getByRole('heading',{name:'AI 经营诊断'}).waitFor();

@@ -9,6 +9,7 @@
   <script defer src="./global-navigation.js"></script>
   <script type="module" src="./home.js"></script>
   <script type="module" src="./logistics-home.js"></script>
+  <script type="module" src="./warehouse-home.js"></script>
 </head>
 <body>
   <nav class="global-nav" aria-label="全局导航">
@@ -121,6 +122,14 @@
         <div class="card-foot">
           <span class="foot-hint" id="logistics-hint">从工作台可追溯逐票时间线、改价审计及月结导出</span>
         </div>
+      </section>
+      <section class="module-card" aria-labelledby="warehouse-heading">
+        <div class="card-head">
+          <div><span class="module-tag">仓库经营分析</span><h2 id="warehouse-heading">本期长期库存费</h2></div>
+          <a class="module-link" id="warehouse-link" href="./warehouse.html">进入仓库大屏 →</a>
+        </div>
+        <div class="card-body" id="warehouse-highlight">待补</div>
+        <div class="card-foot"><span class="foot-hint" id="warehouse-period"></span></div>
       </section>
     </main>
 

@@ -3,11 +3,23 @@ import test from 'node:test';
 import {adDiagnosisScope,amazonProductUrl,diagnosisOptions,diagnosisPrompt,parseDiagnosisDecision,summarizeDiagnosisTerms} from './advertising-diagnosis.mjs';
 import {entityKey,scoped,totals} from './advertising-metrics.mjs';
 import {fullAbaWeek,productDiagnosisEvidence} from './shared/advertising-diagnosis-evidence.mjs';
+import {advertisingAbaKeywords} from './shared/advertising-aba-keywords.mjs';
 import {abaTermsPath} from './shared/lingxing.mjs';
 
 const scope={sid:'5',start:'2026-11-01',end:'2026-11-20',basis:'keyword'};
 const row={profile:'36',campaign:'52',group:'68',keyword:'70',impressions:100,clicks:10,orders:2,spend:7,sales:20};
 const allRows=[row,{...row,keyword:'71',clicks:30,orders:1},{...row,group:'69',keyword:'72'},{...row,profile:'37'}];
+const abaWeek={start:'2026-11-08',end:'2026-11-14'};
+
+const abaEntity=(word,volume=1000,country='US',period=abaWeek,asin='B000000002')=>({country,searchTerm:word,trends:[{
+  reportFromDate:period.start,reportToDate:period.end,searchFrequencyRank:90,weeklySearchVolume:volume,
+  topAsins:[{asin,clickShare:'0.125',conversionShare:'0.181'}]}]});
+
+function localSnapshot(){
+  const files=new Map();
+  return {files,async read(file){if(!files.has(file))throw Object.assign(Error('missing'),{code:'ENOENT'});
+    return structuredClone(files.get(file));},async write(file,value){files.set(file,structuredClone(value));}};
+}
 
 test('diagnosis uses the advertising snapshot and isolates profiles, hierarchy and report basis',()=>{
   for(const [i,level] of ['campaign','group','keyword'].entries()){
@@ -88,11 +100,15 @@ function fixture({abaFailure=false,crossGroup=false,fallback=false,xiyou}={}){
   const providers={freightApi:()=>({async read(path,params){
     calls.push([path,params]);
     if(path!==abaTermsPath)return performance;
-    if(abaFailure)throw Error('领星授权网络请求失败');
-    return {data:[{country:'US',report_period:'WEEK',data_start_time:'2026-11-08',data_end_time:'2026-11-14',
-      search_term:'blue mug',search_rank:200,asins:[{asin,click_share:'12.5',cvr_share:'18.1'}]}]};
+    throw Error('ABA must not call the Lingxing API');
   }})};
-  const evidence=productDiagnosisEvidence({client,providers,xiyou,now:()=>Date.parse('2026-11-30T10:00:00Z')});
+  const now=()=>Date.parse('2026-11-30T10:00:00Z');
+  const abaKeywords=advertisingAbaKeywords({...localSnapshot(),now,async xiyou(tool,args){
+    calls.push([tool,args]);
+    if(abaFailure)throw Error('西柚连接失败');
+    return xiyou?xiyou(tool,args):{entities:[abaEntity('blue mug',1000,'US',abaWeek,asin)]};
+  }});
+  const evidence=productDiagnosisEvidence({client,providers,xiyou,abaKeywords,now});
   async function get(params={},method='GET'){
     const url=new URL('http://localhost/api/advertising/product-diagnosis?'+new URLSearchParams({...scope,profile:'36',campaign:'52',group:'68',keyword:'70',...params}));
     let result;
@@ -119,10 +135,11 @@ test('diagnosis verifies scope, traces listing and BSR and never equates the dif
   assert.deepEqual(cards[4].data.ranks.map(r=>r.rank),[900,20]);
   assert.equal(cards[5].data.clicks,15);
   assert.deepEqual(cards[5].data.words.map(w=>w.query),['blue mug','blue large mug']);
-  assert.equal(cards[7].data.rows[0].conversionShare,18.1);
+  assert.ok(Math.abs(cards[7].data.rows[0].conversionShare-18.1)<1e-9);
   assert.equal(cards[8].status,'missing');
   assert.equal(body.product.facts.cvr,20);
-  assert.deepEqual(calls.find(([tool])=>tool===abaTermsPath)[1].start_date,'2026-11-08');
+  assert.equal(calls.find(([tool])=>tool==='get_keyword_aba_trends')[1].start_week,'2026-11-08');
+  assert.equal(calls.some(([tool])=>tool===abaTermsPath),false);
   assert.equal(calls.find(([tool])=>tool==='query_product_performance_asin_lists')[1].currency_code,'USD');
   const prompt=diagnosisPrompt({scope:body.context,breakdown:[],product:body.product,cards:[body.association,...body.steps]});
   const sent=JSON.parse(prompt.slice(prompt.lastIndexOf('\n')+1));
@@ -151,7 +168,7 @@ test('partial failures preserve MCP evidence and expose fallback API provenance'
   assert.equal(cards[5].status,'ok');
 });
 
-test('Xiyou fallback preserves ABA coverage and the natural score denominator in the same ad scope',async()=>{
+test('Xiyou supplies the local ABA records and preserves the natural score denominator in the same ad scope',async()=>{
   const selected='B000000001';
   async function xiyou(tool,args){
     assert.equal(args.country,'US');
@@ -171,12 +188,12 @@ test('Xiyou fallback preserves ABA coverage and the natural score denominator in
     assert.equal(tool,'get_asin_traffic_trends');
     return {country:'US',asin:selected,trends:Array.from({length:20},(_,i)=>({date:'2026-11-'+String(i+1).padStart(2,'0'),summaryTraffic:{organic:10}}))};
   }
-  const {get,asin,sku}=fixture({abaFailure:true,xiyou});
+  const {get,asin,sku}=fixture({xiyou});
   const {code,body}=await get({asin,sku});
   assert.equal(code,200);
   const cards=Object.fromEntries(body.steps.map(c=>[c.id,c]));
   assert.equal(cards[7].source.provider,'西柚洞察');
-  assert.equal(cards[7].upstream.status,'unavailable');
+  assert.equal(cards[7].data.storage.mode,'synced');
   assert.equal(cards[7].data.rows[0].clickShare,null);
   assert.equal(cards[7].data.rows[0].reportedAsin,false);
   assert.equal(cards[7].data.rows[0].leaders[0].clickShare,12.5);
@@ -187,4 +204,38 @@ test('Xiyou fallback preserves ABA coverage and the natural score denominator in
   assert.throws(()=>parseDiagnosisDecision('{"findings":["market-coverage"],"actions":["market-coverage"]}',options),/无法核对/);
   assert.equal(parseDiagnosisDecision('{"findings":["market-benchmark","organic-benchmark"],"actions":["market-coverage"]}',options)
     .findings[1].steps[0],'8a');
+});
+
+test('ABA snapshots persist across readers, merge overlapping keyword requests and retain the previous version on partial sync',async()=>{
+  const disk=localSnapshot();
+  let seconds=Date.parse('2026-11-21T10:00:00Z'),callCount=0,mode='normal';
+  const make=()=>advertisingAbaKeywords({...disk,now:()=>seconds,async xiyou(tool,params){
+    assert.equal(tool,'get_keyword_aba_trends');
+    assert.equal(params.country,'US');
+    callCount++;
+    if(mode==='offline')throw Error('upstream unavailable');
+    const valid=params.keywords.filter(query=>mode!=='partial'||query==='blue mug');
+    return {entities:[...valid.map(query=>abaEntity(query,mode==='partial'?2000:1000)),
+      abaEntity('black mug',99999,'CA'),abaEntity('other',99999,'US',{start:'2026-11-15',end:'2026-11-21'})]};
+  }});
+  const params={country:'US',period:abaWeek};
+  const lookup=make();
+  await Promise.all([lookup({...params,keywords:[' Blue Mug ']}),lookup({...params,keywords:['blue mug','black mug']})]);
+  assert.equal(disk.files.size,1);
+  assert.equal([...disk.files.values()][0].records.length,2);
+  const next=await make()({...params,keywords:['black mug','blue mug']});
+  assert.equal(callCount,2);
+  assert.equal(next.storage.mode,'saved');
+  assert.deepEqual(next.records.map(record=>[record.query,record.searchVolume]),[['black mug',1000],['blue mug',1000]]);
+  seconds+=1000;
+  mode='partial';
+  const partial=await lookup({...params,keywords:['black mug','blue mug'],refresh:true});
+  assert.deepEqual(partial.storage,{mode:'previous',syncedCount:1,retainedCount:1});
+  assert.deepEqual(partial.records.map(row=>row.searchVolume),[1000,2000]);
+  assert.notEqual(partial.records[0].retrievedAt,partial.records[1].retrievedAt);
+  mode='offline';
+  const failed=await lookup({...params,keywords:['black mug','blue mug'],refresh:true});
+  assert.match(failed.syncError,/同步失败/);
+  assert.deepEqual(failed.records,partial.records);
+  assert.equal(failed.storage.syncedCount,0);
 });

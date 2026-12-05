@@ -2,7 +2,7 @@ import {adFacts,summarizeDiagnosisTerms} from '../advertising-diagnosis.mjs';
 import {ratio,totals} from '../advertising-metrics.mjs';
 import {matureThrough} from '../advertising-alert-rules.mjs';
 import {performancePath,trackerReads} from './tracker-reports.mjs';
-import {abaTermsPath} from './lingxing.mjs';
+import {abaKeyword,xiyouMarketSites} from './advertising-aba-keywords.mjs';
 import {xiyouAbaTool,xiyouTermsTool,xiyouTrendTool} from './xiyou-market-mcp.mjs';
 
 const shopTool='ad_auth_shops',productTool='ad_campaign_product_report',listingTool='erp_listing';
@@ -24,7 +24,6 @@ const sourceTool=(id,channel='MCP')=>({id,channel});
 const range=q=>({start:q.start,end:q.end});
 const xiyouSource=id=>({id,channel:'MCP',provider:'西柚洞察'});
 const fraction=value=>{const n=num(value);return n!==null&&n<=1?n*100:null;};
-const wordKey=value=>text(value,500).normalize('NFKC').toLowerCase().replace(/\s+/g,' ');
 
 export function fullAbaWeek(start,end){
   const before=new Date(end+'T00:00:00Z');
@@ -98,7 +97,7 @@ function performanceRow(reply,q){
   return matches[0];
 }
 
-export function productDiagnosisEvidence({client,providers,demo,xiyou,now=Date.now}){
+export function productDiagnosisEvidence({client,providers,demo,xiyou,abaKeywords,now=Date.now}){
   const call=client?.business?.bind(client)??client?.report?.bind(client);
   const cache=trackerReads();
   const memo=async(key,refresh,read)=>(await cache(JSON.stringify(key),refresh,async()=>({status:200,value:await read()}))).value;
@@ -197,59 +196,34 @@ export function productDiagnosisEvidence({client,providers,demo,xiyou,now=Date.n
     const result=summarizeDiagnosisTerms(rows);
     return result.count?result:null;
   }
-  async function market(q,region){
-    const week=fullAbaWeek(q.start,q.end),source=sourceTool(abaTermsPath,'API');
-    if(!week||!region)return step('7',source,week,'missing',null,!week?'所选期间未覆盖完整的周日至周六':'未核对到 ABA 站点');
-    return readStep('7',source,week,async()=>{
-      const country=region==='UK'?'GB':region;
-      const reply=await providers.freightApi().read(abaTermsPath,{country,report_period:'WEEK',start_date:week.start,
-        asin:q.asin,offset:0,length:30});
-      if(!Array.isArray(reply?.data)||reply.data.some(row=>!['GB','UK'].includes(country)&&row.country!==country||
-        ['GB','UK'].includes(country)&&!['GB','UK'].includes(row.country)||row.report_period!=='WEEK'||
-        String(row.data_start_time).slice(0,10)!==week.start||String(row.data_end_time).slice(0,10)!==week.end))
-        throw Error('ABA 报表站点或周范围无法验证');
-      const share=value=>{const n=num(value);return n!==null&&n<=100?n:null;};
-      const rows=reply.data.flatMap(row=>(Array.isArray(row.asins)?row.asins:[]).filter(item=>item.asin===q.asin).map(item=>({
-        query:text(row.search_term,500),rank:num(row.search_rank),clickShare:share(item.click_share),conversionShare:share(item.cvr_share)})))
-        .filter(row=>row.query).slice(0,30);
-      return rows.length?{rows,total:num(reply.total)}:null;
-    });
-  }
-  async function marketFallback(q,region,primary,terms,paidTerms,refresh){
-    if(!xiyou||primary.status!=='unavailable'||!primary.period)return primary;
-    const period=primary.period,site=region==='GB'?'UK':region;
+  async function market(q,region,terms,paidTerms,refresh){
+    const period=fullAbaWeek(q.start,q.end),site=region==='GB'?'UK':region,source=xiyouSource(xiyouAbaTool);
+    if(!period||!xiyouMarketSites.has(site))return step('7',source,period,'missing',null,
+      !period?'所选期间未覆盖完整的周日至周六':'当前站点未接入西柚 ABA 周报');
     const keywords=[...new Set([...(terms.data?.words??[]),...(paidTerms.data?.words??[])]
-      .map(word=>wordKey(word.query)).filter(Boolean))].slice(0,5);
-    if(!keywords.length)return primary;
-    const source=xiyouSource(xiyouAbaTool);
-    const fallback=await readStep('7',source,period,async()=>{
-      const raw=await memo([xiyouAbaTool,site,period,[...keywords].sort()],refresh,()=>xiyou(xiyouAbaTool,
-        {country:site,keywords,start_week:period.start,end_week:period.end}));
-      if(!Array.isArray(raw.entities))throw Error('西柚周份额报告格式有变');
-      const rows=[];
-      for(const entity of raw.entities){
-        const query=wordKey(entity.searchTerm);
-        if(entity.country!==site||!keywords.includes(query))continue;
-        const matches=entity.trends?.filter(item=>item.reportFromDate===period.start&&item.reportToDate===period.end)??[];
-        if(matches.length!==1)continue;
-        const record=matches[0],leaders=(record.topAsins??[]).filter(item=>asinFormat.test(item.asin)).map(item=>({
-          asin:item.asin,clickShare:fraction(item.clickShare),conversionShare:fraction(item.conversionShare)}));
-        const selected=leaders.find(item=>item.asin===q.asin);
-        rows.push({query,rank:num(record.searchFrequencyRank),searchVolume:num(record.weeklySearchVolume),
-          clickShare:selected?.clickShare??null,conversionShare:selected?.conversionShare??null,
-          reportedAsin:Boolean(selected),leaders});
-      }
-      return rows.length?{rows,requested:keywords.length,coverage:'top-asins'}:null;
-    });
-    if(fallback.status==='ok')fallback.reason='领星 ABA API '+primary.reason+'。已采用西柚 ABA 周报的头部 ASIN 数据。';
-    fallback.upstream=primary;
-    return fallback;
+      .map(word=>abaKeyword(word.query)).filter(Boolean))].slice(0,5);
+    if(!keywords.length)return step('7',source,period,'missing',null,'当前投放范围暂无可同步的买家搜索词');
+    if(!abaKeywords)return step('7',source,period,'unavailable',null,'西柚 ABA 关键词库未接入');
+    try{
+      const result=await abaKeywords({country:site,period,keywords,refresh});
+      if(!result.records.length)return step('7',source,period,result.syncError?'unavailable':'missing',null,
+        result.syncError||'西柚在该周未返回匹配的 ABA 关键词');
+      const rows=result.records.map(record=>{
+        const selected=record.leaders.find(item=>item.asin===q.asin);
+        return {...record,clickShare:selected?.clickShare??null,conversionShare:selected?.conversionShare??null,reportedAsin:Boolean(selected)};
+      });
+      const retrievedAt=rows.map(row=>row.retrievedAt).sort()[0];
+      const reason=[result.syncError,result.storage.retainedCount?'部分关键词沿用本机上次成功记录':''].filter(Boolean).join('。');
+      return step('7',source,period,'ok',{rows,requested:keywords.length,coverage:'top-asins',storage:result.storage},reason,retrievedAt);
+    }catch(error){
+      return step('7',source,period,'unavailable',null,error.message==='本机 ABA 关键词库写入失败'?error.message:'本机 ABA 关键词库读取失败');
+    }
   }
   async function organic(q,region,refresh){
-    const available=['US','CA','MX','BR','UK','GB','DE','FR','IT','ES','JP','AU','AE','SA'];
-    if(!xiyou||!available.includes(region))return null;
+    const site=region==='GB'?'UK':region;
+    if(!xiyou||!xiyouMarketSites.has(site))return null;
     const source={...xiyouSource(xiyouTermsTool),related:[xiyouTrendTool]};
-    const period=range(q),site=region==='GB'?'UK':region;
+    const period=range(q);
     return readStep('8a',source,period,()=>memo([xiyouTermsTool,site,q.asin,period],refresh,async()=>{
       const params={country:site,asin:q.asin,start_date:q.start,end_date:q.end};
       const [terms,trend]=await Promise.all([
@@ -307,12 +281,12 @@ export function productDiagnosisEvidence({client,providers,demo,xiyou,now=Date.n
       if(!candidates)throw failure(409,'投放商品证据暂不可用，请重新读取当前范围');
       const product=candidates.find(item=>item.asin===q.asin&&item.sku===q.sku);
       if(!product)throw failure(409,'该商品不属于当前报告的活动或广告组');
-      const [attribute,productSteps,terms,paidTerms,primary,natural]=await Promise.all([
+      const [attribute,productSteps,terms,paidTerms,natural]=await Promise.all([
         readStep('2',sourceTool(listingTool),null,()=>listing(q)),performance(q,shop.currency,region),
         readStep('5',sourceTool(termTool),range(q),()=>activeTerms(q)),
-        readStep('6',sourceTool(linkTermTool),range(q),()=>linkTerms(q)),market(q,region),organic(q,region,refresh)
+        readStep('6',sourceTool(linkTermTool),range(q),()=>linkTerms(q)),organic(q,region,refresh)
       ]);
-      const aba=await marketFallback(q,region,primary,terms,paidTerms,refresh);
+      const aba=await market(q,region,terms,paidTerms,refresh);
       return respond(200,{...response,product,steps:[attribute,...productSteps,terms,paidTerms,aba,
         step('8',{id:'整类目转化与自然词分布',channel:'待接入'},range(q),'missing',null,
           '整类目缺少同站点、同期间的点击与购买总量。领星已接入的报表未提供按词拆分的真实自然点击。'),...(natural?[natural]:[])]});

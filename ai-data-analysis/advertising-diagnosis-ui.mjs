@@ -25,9 +25,23 @@ function terms(data,note){
 
 function showStep(card,dataHtml=''){
   const date=card.period?card.period.start+' 至 '+card.period.end:card.id==='4'?'来源 BSR 快照时间见下方':'领星当前快照';
+  const timeLabel=card.id==='7'&&card.data?' · 最早来源时间 ':' · 读取 ';
   return '<article class="card diagnosis-step" id="diagnosis-step-'+card.id+'"><div class="section-head"><h3><small>'+card.id+'</small> '+names[card.id]+'</h3><span class="diagnosis-state" data-state="'+card.status+'">'+status[card.status]+'</span></div>'+
-    '<p class="sub diagnosis-source">'+esc(card.source.provider??'领星')+' '+esc(card.source.channel)+' · <code>'+esc([card.source.id,...(card.source.related??[])].join(' / '))+'</code> · '+esc(date)+' · 读取 '+esc(readTime(card.retrievedAt))+'</p>'+
+    '<p class="sub diagnosis-source">'+esc(card.source.provider??'领星')+' '+esc(card.source.channel)+' · <code>'+esc([card.source.id,...(card.source.related??[])].join(' / '))+'</code> · '+esc(date)+timeLabel+esc(readTime(card.retrievedAt))+'</p>'+
     (card.reason?'<p class="diagnosis-note">'+esc(card.reason)+'</p>':'')+dataHtml+'</article>';
+}
+
+function marketReport(data){
+  const {mode,syncedCount,retainedCount}=data.storage;
+  const update=syncedCount?'已写入本机 ABA 关键词库 '+number(syncedCount)+' 条。':
+    mode==='previous'?'正在显示本机上次成功记录。':'从本机 ABA 关键词库回读。';
+  return '<p class="sub">'+update+(retainedCount&&syncedCount?' '+number(retainedCount)+' 条沿用本机上次成功记录。':'')+
+    ' 点击份额以该查询全部市场点击为分母，购买份额以全部市场购买为分母。已匹配 '+number(data.rows.length)+' / '+number(data.requested)+
+    ' 个候选买家搜索词。所选 ASIN 未出现在返回的前三商品时，份额显示为未知。</p>'+
+    table(['市场查询','ABA 排名','周搜索量','所选 ASIN 点击份额','所选 ASIN 购买份额','头部 ASIN（点击 / 购买）','同步时间'],data.rows.map(row=>[
+      esc(row.query),number(row.rank),number(row.searchVolume),row.reportedAsin?percent(row.clickShare):'未知',row.reportedAsin?percent(row.conversionShare):'未知',
+      row.leaders.length?row.leaders.map(leader=>esc(leader.asin)+' '+percent(leader.clickShare)+' / '+percent(leader.conversionShare)).join('<br>'):'—',
+      esc(readTime(row.retrievedAt))]));
 }
 
 function showAds({breakdown,retrievedAt,currency,context}){
@@ -70,13 +84,7 @@ function stepBody(card,currency,product,context){
     '<p class="sub">领星 BSR 更新时间 '+pv(d.rankedAt)+'。排名是时点快照，广告指标按所选期间汇总。</p>';
   if(card.id==='5')return terms(d,context.keyword?'按已选关键词或投放对象 ID 筛选，同名文本汇总':'按已选投放层级和报告日期汇总文本搜索词');
   if(card.id==='6')return terms(d,'领星按 ASIN 查找关联广告组并汇总 SP 搜索词，可能包含组内其他商品的流量');
-  if(card.id==='7'&&d.coverage==='top-asins')return '<p class="sub">西柚转取 Amazon ABA 周报。市场点击份额以该查询全部点击为分母，购买份额以该查询全部购买为分母。周搜索量单独列示。'+
-    '已匹配 '+number(d.rows.length)+' / '+number(d.requested)+' 个候选买家搜索词。所选 ASIN 未出现在返回的前三商品时，份额显示为未知。</p>'+
-    table(['市场查询','ABA 排名','周搜索量','所选 ASIN 点击份额','所选 ASIN 购买份额','头部 ASIN（点击 / 购买）'],d.rows.map(r=>[
-      esc(r.query),number(r.rank),number(r.searchVolume),r.reportedAsin?percent(r.clickShare):'未知',r.reportedAsin?percent(r.conversionShare):'未知',
-      r.leaders.length?r.leaders.map(leader=>esc(leader.asin)+' '+percent(leader.clickShare)+' / '+percent(leader.conversionShare)).join('<br>'):'—']));
-  if(card.id==='7')return '<p class="sub">站点热门查询里 ASIN '+esc(product.asin)+' 的份额，分母是各查询的全市场点击或转化。展示前 30 条中的匹配项。</p>'+
-    table(['市场搜索词','搜索排名','ASIN 点击份额','ASIN 转化份额'],d.rows.map(r=>[esc(r.query),number(r.rank),percent(r.clickShare),percent(r.conversionShare)]));
+  if(card.id==='7')return marketReport(d);
   if(card.id==='8a')return '<p class="sub">ASIN '+esc(product.asin)+' · 西柚观测自然词 '+number(d.organicCount)+' 个 · 同期 ASIN 自然流量总得分 '+number(d.organicScore)+'。'+
     '词占比 = 该词自然流量得分 ÷ ASIN 同期自然流量总得分。得分以搜索结果展示估算，单位与点击、Sessions 各自独立。</p>'+
     table(['搜索词','自然流量得分','ASIN 自然得分分母','自然得分占比'],d.rows.map(r=>[esc(r.query),number(r.score),number(d.organicScore),percent(r.share)]));
@@ -125,14 +133,14 @@ export function mountDiagnosis(panel,input){
       const query=new URLSearchParams({...context,...(product?{asin:product.asin,sku:product.sku}:{}),...(refresh?{refresh:'1'}:{})});
       const response=await fetch('/api/advertising/product-diagnosis?'+query);
       const body=await response.json();
-      if(!response.ok)throw Error(body.error||'领星证据读取失败');
+      if(!response.ok)throw Error(body.error||'诊断证据读取失败');
       if(Object.keys(context).some(k=>String(body.context?.[k]??'')!==String(context[k]??'')))throw Error('诊断证据返回了不同的范围');
       if(product&&(body.product?.asin!==product.asin||body.product?.sku!==product.sku))throw Error('诊断证据返回了不同的商品');
       if(serial!==state.serial)return;
       state.base=body;
       if(product)state.result=body;
       const candidates=body.association.data?.candidates;
-      if(!product&&candidates?.length===1)return load(candidates[0]);
+      if(!product&&candidates?.length===1)return load(candidates[0],refresh);
     }catch(error){if(serial===state.serial)state.error=error.message;}
     finally{if(serial===state.serial){state.busy='';state.paint();}}
   }
@@ -171,14 +179,14 @@ export function mountDiagnosis(panel,input){
     const candidates=association?.data?.candidates??[];
     const compare=result?.product?.facts;
     view.innerHTML='<article class="card diagnosis-head"><div class="section-head">'+header+'<div class="write-shortcuts">'+
-      '<button type="button" class="primary" data-diagnosis-read '+(busy?'disabled':'')+'>'+(base?'刷新诊断证据':'读取领星证据')+'</button>'+
+      '<button type="button" class="primary" data-diagnosis-read '+(busy?'disabled':'')+'>'+(base?'刷新诊断证据':'读取诊断证据')+'</button>'+
       (base?'<button type="button" class="link" data-diagnosis-export>导出证据</button>':'')+'</div></div>'+
       '<p>'+pv(input.shop)+(base?.region?' · '+esc(base.region):'')+' · 店铺 '+esc(context.sid)+' · '+esc(context.start)+' 至 '+esc(context.end)+' · Profile '+esc(context.profile)+'</p><div class="diagnosis-path">'+
       breakdown.map(item=>'<button type="button" class="link" data-diagnosis-go="'+item.level+'" title="保留当前范围并打开'+item.label+'">'+item.label+' '+esc(item.name)+'<small>'+esc(item.id)+'</small></button>').join('')+
       '</div>'+(input.loading||input.reportError?'<p class="diagnosis-note">当前显示上次成功读取的广告报表，请核对步骤 0 的读取时间。</p>':'')+
       (freshest?'<p class="diagnosis-note">'+esc(base.matureThrough)+' 之后仍在该系统采用的广告归因观察期，订单和转化可能回补。</p>':'')+
       (input.demo?'<p class="diagnosis-note">演示报表只能查看投放范围摘要。诊断取证需要真实领星连接。</p>':'')+
-      (busy==='data'?'<p role="status" class="sub">正在读取领星证据…</p>':'')+(error?'<p role="alert" class="diagnosis-note">'+esc(error)+'</p>':'')+'</article>'+
+      (busy==='data'?'<p role="status" class="sub">正在读取诊断证据…</p>':'')+(error?'<p role="alert" class="diagnosis-note">'+esc(error)+'</p>':'')+'</article>'+
       showAds({...scope,currency:input.currency})+
       (association?showStep(association,productOptions(base,product)+(link?'<a class="diagnosis-listing" href="'+link+'" target="_blank" rel="noopener noreferrer">Amazon 商品链接 '+esc(product.asin)+' ↗</a>':'')+
         (compare?entries([['所选商品归因 · 广告点击',number(compare.clicks)],['所选商品归因 · 订单',number(compare.orders)],

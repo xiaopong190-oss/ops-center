@@ -1,0 +1,392 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>财务经营分析大屏 · 资金、利润与盈亏平衡</title>
+  <link rel="stylesheet" href="./global-navigation.css" />
+  <link rel="stylesheet" href="./finance.css" />
+</head>
+<body>
+
+  <div id="fin-app" class="fin-shell">
+    <!-- Top Command Header -->
+    <header class="fin-header" role="banner">
+      <div class="global-menu-heading">
+        <nav class="global-nav" aria-label="全局导航">
+          <button id="global-trigger" class="global-menu-trigger" type="button" popovertarget="global-panel" aria-label="全局菜单"></button>
+          <div id="global-panel" popover>
+            <a href="./">经营首页</a>
+            <h2>业务模块</h2>
+            <a href="./Main.dc.html">运营成本复核</a>
+            <a href="./advertising.html">广告智控台</a>
+            <a href="./tracker.html">新品跟踪</a>
+            <a href="./logistics.html">领星物流履约与对账</a>
+            <a href="./warehouse.html">仓库经营分析</a>
+            <a href="./finance.html" aria-current="page">财务经营分析 <small>当前</small></a>
+          </div>
+        </nav>
+        <div class="fin-header-title-group">
+          <div class="fin-eyebrow">
+            <span class="fin-pulse-dot" aria-hidden="true"></span>
+            <span>经营分析 / 财务</span>
+          </div>
+          <h1>财务经营分析大屏</h1>
+          <div class="fin-meta-strip" aria-label="数据状态与时间范围">
+            <span id="fin-mode-badge" class="fin-badge fin-badge-info">待加载</span>
+            <span class="fin-meta-item">数据截至：<strong id="fin-asof" class="mono">待补</strong></span>
+            <span class="fin-meta-item">快照：<strong id="fin-snapshot-id" class="mono">待补</strong></span>
+            <span class="fin-meta-item">账期与时区：<strong id="fin-period-range" class="mono">待补</strong></span>
+            <span class="fin-meta-item">当前主币种：<strong id="fin-active-currency" class="mono">--</strong></span>
+            <span id="fin-prev-snapshot" class="fin-meta-item fin-hidden"></span>
+          </div>
+        </div>
+      </div>
+
+      <div class="fin-header-actions" role="toolbar" aria-label="视图与动效控制">
+        <button id="btn-pause-anim" type="button" class="fin-btn fin-btn-ghost" aria-pressed="false">
+          暂停动画
+        </button>
+        <button id="btn-reduce-motion" type="button" class="fin-btn fin-btn-ghost" aria-pressed="false">
+          减少动态效果
+        </button>
+        <button id="btn-table-view" type="button" class="fin-btn fin-btn-ghost" aria-pressed="false">
+          表格视图
+        </button>
+        <button id="btn-fullscreen" type="button" class="fin-btn fin-btn-outline" title="全屏显示（Esc 退出）">
+          全屏 (Esc)
+        </button>
+      </div>
+    </header>
+
+    <!-- Sticky Filter Bar -->
+    <section class="fin-filter-bar" aria-label="多维财务筛选">
+      <div class="fin-filter-group">
+        <label for="filter-month">账务月份</label>
+        <select id="filter-month" class="fin-control mono"></select>
+      </div>
+      <div class="fin-filter-group">
+        <label for="filter-shop">店铺 (sid)</label>
+        <select id="filter-shop" class="fin-control"></select>
+      </div>
+      <div class="fin-filter-group">
+        <label for="filter-currency">结算币种</label>
+        <select id="filter-currency" class="fin-control mono"></select>
+      </div>
+      <div class="fin-filter-group fin-filter-sku">
+        <label for="filter-sku-input">SKU 检索 <kbd>/</kbd></label>
+        <input
+          id="filter-sku-input"
+          class="fin-control mono"
+          type="search"
+          list="filter-sku-list"
+          placeholder="输入或选择 SKU（Esc 清除）"
+          autocomplete="off"
+        />
+        <datalist id="filter-sku-list"></datalist>
+      </div>
+      <div class="fin-filter-actions">
+        <button id="btn-clear-filters" type="button" class="fin-btn fin-btn-ghost">重置筛选</button>
+      </div>
+      <div id="fin-scope-summary" class="fin-scope-summary" aria-live="polite"></div>
+    </section>
+
+    <!-- Empty / Unconfigured Workspace Banner -->
+    <section id="fin-empty-state" class="fin-panel fin-empty-state fin-hidden" role="status">
+      <h2>尚未获取到共享财务快照</h2>
+      <p>
+        系统已尝试读取 <code>window.systemData.finance</code> 及同源 <code>GET /api/workspace</code>，
+        当前无有效账务行。为避免生成假账，看板保持待补状态；完成领星或共享投影同步后刷新即可展示。
+      </p>
+    </section>
+
+    <!-- Multi-currency Breakdown Strip -->
+    <section id="fin-currency-bar" class="fin-currency-bar fin-hidden" aria-label="分币种汇总"></section>
+
+    <!-- Main Flow (Responsive Order Controlled via CSS) -->
+    <main id="fin-main-flow" class="fin-main-flow">
+      <!-- Level 1: Core KPIs -->
+      <section id="fin-kpi-section" class="fin-section" aria-label="经营总览核心指标">
+        <div class="fin-section-head">
+          <h2>经营总览</h2>
+          <span class="fin-hint">未覆盖成本标记「暂估」，未取得数据展示「待补」，当期实际为零展示 0</span>
+        </div>
+        <div id="kpi-grid" class="fin-kpi-grid"></div>
+      </section>
+
+      <!-- Anomaly First-Screen Diagnosis -->
+      <section id="fin-anomaly-section" class="fin-section" aria-label="首屏异常诊断">
+        <div id="fin-anomaly-banner" class="fin-anomaly-banner" role="region" aria-live="polite"></div>
+      </section>
+
+      <!-- Level 2: Primary Charts (3D Cost-Stacked Bars + 2D Profit Waterfall) -->
+      <section id="fin-primary-charts" class="fin-section" aria-label="利润瀑布与 3D 成本分层">
+        <div class="fin-section-head">
+          <h2>利润趋势与成本拆解</h2>
+          <span class="fin-hint">点击 3D 柱或瀑布图项可同步更新右侧明细与分析范围</span>
+        </div>
+
+        <div class="fin-stage-grid">
+          <!-- 3D Dynamic Cost-Stacked Bar Chart -->
+          <article id="cost-3d-section" class="fin-panel fin-stage-card">
+            <div class="fin-panel-head">
+              <div>
+                <h3>SKU 投入 3D 成本分层柱</h3>
+                <p id="cost-3d-selected-hint" class="fin-sub">拖拽旋转视角，点击柱体钻取单 SKU</p>
+              </div>
+              <div class="fin-inline-tools">
+                <button id="btn-3d-rotate-left" type="button" class="fin-btn fin-btn-xs" title="向左旋转">⟲</button>
+                <button id="btn-3d-rotate-right" type="button" class="fin-btn fin-btn-xs" title="向右旋转">⟳</button>
+                <button id="btn-3d-reset" type="button" class="fin-btn fin-btn-xs">重置视角</button>
+              </div>
+            </div>
+            <div class="fin-canvas-wrap">
+              <canvas id="cost-3d-canvas" width="680" height="360" aria-label="SKU 3D 成本分层柱状图"></canvas>
+              <div id="cost-3d-tooltip" class="fin-tooltip fin-hidden" role="tooltip"></div>
+            </div>
+            <div class="fin-legend-row" id="cost-3d-legend"></div>
+            <div id="cost-3d-table-wrap" class="fin-table-wrap fin-table-fallback fin-hidden"></div>
+          </article>
+
+          <!-- 2D Profit Waterfall -->
+          <article id="waterfall-section" class="fin-panel fin-stage-card">
+            <div class="fin-panel-head">
+              <div>
+                <h3>二维利润瀑布图</h3>
+                <p id="waterfall-subtitle" class="fin-sub">从净销售额逐项扣至期间经营利润</p>
+              </div>
+            </div>
+            <div class="fin-svg-wrap">
+              <svg id="waterfall-svg" viewBox="0 0 640 360" role="img" aria-label="利润瀑布图"></svg>
+            </div>
+            <div id="waterfall-table-wrap" class="fin-table-wrap fin-table-fallback fin-hidden"></div>
+          </article>
+        </div>
+
+        <!-- Trend + Cost Structure & Allocation Reconciliation -->
+        <div class="fin-secondary-grid">
+          <article id="trend-section" class="fin-panel">
+            <div class="fin-panel-head">
+              <div>
+                <h3>月度利润与净销售额趋势</h3>
+                <p id="trend-subtitle" class="fin-sub">点击月份节点可切换账期</p>
+              </div>
+            </div>
+            <div class="fin-svg-wrap">
+              <svg id="trend-svg" viewBox="0 0 640 240" role="img" aria-label="月度利润趋势图"></svg>
+            </div>
+          </article>
+
+          <article id="cost-structure-section" class="fin-panel">
+            <div class="fin-panel-head">
+              <div>
+                <h3>成本构成、正费/冲回与公摊勾稽</h3>
+                <p class="fin-sub">各项成本占比 = 该项已确认成本 ÷ 同范围已确认总成本</p>
+              </div>
+            </div>
+            <div id="cost-storage-callout" class="fin-callout"></div>
+            <div class="fin-table-wrap">
+              <table class="fin-table">
+                <thead>
+                  <tr>
+                    <th>成本项</th>
+                    <th class="num">已确认净额</th>
+                    <th class="num">正费用</th>
+                    <th class="num">冲回</th>
+                    <th class="num">占总成本</th>
+                    <th class="num">占净销售</th>
+                  </tr>
+                </thead>
+                <tbody id="cost-structure-tbody"></tbody>
+              </table>
+            </div>
+            <div id="cost-reconcile-bar" class="fin-reconcile-bar"></div>
+          </article>
+        </div>
+      </section>
+
+      <!-- Level 3: SKU Capital, Returns, Breakeven Curve & Raw Fee Facts -->
+      <section id="fin-deepdive-section" class="fin-section" aria-label="单 SKU 投入、退货影响与盈亏平衡">
+        <div class="fin-section-head">
+          <div class="fin-head-left">
+            <h2>SKU 投入与保本测算</h2>
+            <span id="sku-focus-badge" class="fin-badge fin-badge-cyan">当前范围汇总</span>
+          </div>
+          <button id="btn-clear-sku-focus" type="button" class="fin-btn fin-btn-xs fin-hidden">
+            返回范围汇总
+          </button>
+        </div>
+
+        <div id="sku-identity-meta" class="fin-identity-strip"></div>
+
+        <!-- 3-Part Capital & P&L + Return Impact -->
+        <div class="fin-deep-grid">
+          <article class="fin-panel">
+            <div class="fin-panel-head">
+              <div>
+                <h3>资金实付、存货资产与期间损益三分栏</h3>
+                <p class="fin-sub">采购付款、库存资产、损益费用分别列示；批次落地成本含头程随已售数量结转</p>
+              </div>
+            </div>
+            <div id="sku-capital-grid" class="fin-capital-grid"></div>
+          </article>
+
+          <article class="fin-panel">
+            <div class="fin-panel-head">
+              <div>
+                <h3>退货影响与批次成熟度</h3>
+                <p class="fin-sub">退货率归销售批次，退款按所选账务期间扣减一次</p>
+              </div>
+            </div>
+            <div id="sku-returns-panel" class="fin-returns-grid"></div>
+          </article>
+        </div>
+
+        <!-- Breakeven & Scenario Simulator -->
+        <article id="scenario-section" class="fin-panel fin-scenario-panel">
+          <div class="fin-panel-head">
+            <div>
+              <h3>保本销量、保本售价与压力情景测算</h3>
+              <p class="fin-sub">
+                C &gt; 0 时保本件数 = ⌈F/C⌉、首次正盈利 = ⌊F/C⌋+1；含折扣、退货、按售价平台费及最小货币单位盈利价
+              </p>
+            </div>
+            <button id="btn-sc-reset" type="button" class="fin-btn fin-btn-xs">还原当前实际参数</button>
+          </div>
+
+          <form id="scenario-form" class="fin-sc-inputs" onsubmit="return false;">
+            <label>售价 <input id="sc-price" type="number" step="0.01" min="0" class="fin-control mono" /></label>
+            <label>预计销量 Q <input id="sc-qty" type="number" step="1" min="0" class="fin-control mono" /></label>
+            <label>单件基础变动成本 <input id="sc-vc" type="number" step="0.01" class="fin-control mono" /></label>
+            <label>其中单件运费 <input id="sc-freight" type="number" step="0.01" min="0" class="fin-control mono" /></label>
+            <label>期间固定成本 F <input id="sc-fixed" type="number" step="0.01" class="fin-control mono" /></label>
+            <label>折扣率 % <input id="sc-discount" type="number" step="0.1" min="0" max="95" class="fin-control mono" /></label>
+            <label>退货率 % <input id="sc-return-rate" type="number" step="0.1" min="0" max="95" class="fin-control mono" /></label>
+            <label>单件退货处理费 <input id="sc-return-cost" type="number" step="0.01" min="0" class="fin-control mono" /></label>
+            <label>平台费率 % <input id="sc-platform-rate" type="number" step="0.1" min="0" max="90" class="fin-control mono" /></label>
+            <label>运费上涨 % <input id="sc-freight-shock" type="number" step="1" min="0" max="200" value="15" class="fin-control mono" /></label>
+            <label>退货上升 pp <input id="sc-return-shock" type="number" step="0.5" min="0" max="50" value="3" class="fin-control mono" /></label>
+            <label>最小货币单位 <input id="sc-min-unit" type="number" step="0.01" min="0.001" value="0.01" class="fin-control mono" /></label>
+          </form>
+
+          <div id="sc-alert-box" class="fin-alert fin-hidden" role="alert"></div>
+          <div id="sc-mix-box" class="fin-mix-box fin-hidden"></div>
+          <div id="sc-cards-grid" class="fin-sc-cards"></div>
+
+          <div class="fin-curve-wrap">
+            <div class="fin-panel-head">
+              <h4>二维保本曲线（净收入、总成本与利润随销量变化）</h4>
+              <div id="breakeven-legend" class="fin-legend-row"></div>
+            </div>
+            <svg id="breakeven-svg" viewBox="0 0 880 270" role="img" aria-label="盈亏平衡曲线图"></svg>
+          </div>
+        </article>
+
+        <!-- SKU Raw Fee Facts Table -->
+        <article id="raw-fees-section" class="fin-panel">
+          <div class="fin-panel-head">
+            <div>
+              <h3>SKU 原始费用事实明细（可追溯来源 ID 与正负冲回）</h3>
+              <p id="raw-fees-count" class="fin-sub">按当前筛选条件展示</p>
+            </div>
+            <div class="fin-inline-tools">
+              <select id="raw-fees-cost-filter" class="fin-control fin-control-sm">
+                <option value="all">全部费用项</option>
+                <option value="purchase">采购成本</option>
+                <option value="freight">物流履约</option>
+                <option value="storage">仓储及长期库存</option>
+                <option value="platform">平台费</option>
+                <option value="ads">广告费</option>
+                <option value="returns">退货处理</option>
+                <option value="other">其他费用</option>
+                <option value="reversals">仅看含冲回行</option>
+                <option value="missing">仅看缺项/暂估行</option>
+              </select>
+              <input
+                id="raw-fees-search"
+                type="search"
+                class="fin-control fin-control-sm mono"
+                placeholder="筛选 SKU / 来源 ID / 批次"
+              />
+            </div>
+          </div>
+
+          <div class="fin-table-wrap">
+            <table class="fin-table fin-raw-table">
+              <thead>
+                <tr>
+                  <th>账期</th>
+                  <th>店铺</th>
+                  <th>SKU / 商品身份</th>
+                  <th>币种</th>
+                  <th class="num">销量/退货</th>
+                  <th class="num">净销售额</th>
+                  <th class="num">采购/物流/仓储</th>
+                  <th class="num">平台/广告/退处/其他</th>
+                  <th class="num">采购&amp;物流实付</th>
+                  <th class="num">期末存货</th>
+                  <th class="num">经营利润</th>
+                  <th>来源明细 ID / 状态</th>
+                </tr>
+              </thead>
+              <tbody id="raw-fees-tbody"></tbody>
+            </table>
+          </div>
+        </article>
+      </section>
+
+      <!-- AI Analysis, Verification, Review & Strategy Replay -->
+      <section id="ai-section" class="fin-section" aria-label="AI 利润归因分析与复盘闭环">
+        <div class="fin-section-head">
+          <div class="fin-head-left">
+            <h2>AI 利润分析与复盘</h2>
+            <span id="ai-strategy-badge" class="fin-badge fin-badge-cyan mono"></span>
+          </div>
+          <div class="fin-inline-tools">
+            <span id="ai-payload-meta" class="fin-hint mono"></span>
+            <button id="btn-run-ai" type="button" class="fin-btn fin-btn-primary">
+              分析利润与成本
+            </button>
+          </div>
+        </div>
+
+        <div id="ai-status-banner" class="fin-callout fin-hidden" role="status"></div>
+
+        <div class="fin-ai-grid">
+          <!-- Left: Live Analysis & Verification -->
+          <article class="fin-panel">
+            <div class="fin-panel-head">
+              <div>
+                <h3>分析结果与逐条程序核验</h3>
+                <p class="fin-sub">核验引用指标 ID 存在性、数值一致性与适用范围；缺依据标「待核验」</p>
+              </div>
+            </div>
+            <div id="ai-summary-box" class="fin-ai-summary"></div>
+            <div id="ai-recs-list" class="fin-recs-list"></div>
+            <details id="ai-raw-details" class="fin-raw-details fin-hidden">
+              <summary>查看模型原始响应（留档复查）</summary>
+              <pre id="ai-raw-pre" class="mono"></pre>
+            </details>
+          </article>
+
+          <!-- Right: Feedback Loop & Strategy Version Replay -->
+          <article class="fin-panel">
+            <div class="fin-panel-head">
+              <div>
+                <h3>建议执行跟踪、真实复盘与策略回放</h3>
+                <p class="fin-sub">到期取同口径实际快照拆解售价/销量/成本/退货偏差；候选策略须通过历史回放并由负责人确认启用</p>
+              </div>
+            </div>
+            <div id="ai-records-list" class="fin-records-list"></div>
+            <hr class="fin-divider" />
+            <div id="ai-strategy-panel" class="fin-strategy-panel"></div>
+          </article>
+        </div>
+      </section>
+    </main>
+  </div>
+
+  <script src="./global-navigation.js"></script>
+  <script type="module" src="./finance.js"></script>
+</body>
+</html>

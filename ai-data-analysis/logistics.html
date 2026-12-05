@@ -1,0 +1,481 @@
+<!doctype html>
+<html lang="zh-CN">
+
+<head>
+  <script>if (location.protocol === "file:") location.replace("http://127.0.0.1:4187/system/logistics.html");</script>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>领星物流履约与对账 · 立体履约工作台</title>
+  <link rel="stylesheet" href="./global-navigation.css">
+  <link rel="stylesheet" href="./logistics.css">
+  <script defer src="./global-navigation.js"></script>
+  <script type="module" src="./logistics.js"></script>
+</head>
+
+<body>
+
+  <div class="page-shell">
+    <!-- 紧凑顶栏：品牌、数据源模式、关键计数与同步动作 -->
+    <header class="top-bar" id="logistics-top" tabindex="-1">
+      <div class="brand-group">
+        <nav class="global-nav" aria-label="全局导航">
+          <button id="global-trigger" class="global-menu-trigger" type="button" popovertarget="global-panel" aria-label="全局菜单"></button>
+          <div id="global-panel" popover>
+            <a href="./">经营首页</a>
+            <h2>业务模块</h2>
+            <a href="./Main.dc.html">运营成本复核</a>
+            <a href="./advertising.html">广告智控台</a>
+            <a href="./tracker.html">新品跟踪</a>
+            <a href="./logistics.html" aria-current="page">领星物流履约与对账 <small>当前</small></a>
+          </div>
+        </nav>
+        <div class="brand-text">
+          <div class="title-row">
+            <h1>领星物流履约与对账</h1>
+            <span id="mode-badge" class="mode-badge">正在读取物流台账…</span>
+          </div>
+          <p class="meta-line" id="logistics-meta" role="status">正在读取物流工作台状态…</p>
+        </div>
+      </div>
+
+      <div class="top-metrics" aria-label="工作台摘要">
+        <span class="metric-chip">货件 <strong id="kpi-shipments" class="mono">—</strong></span>
+        <span class="metric-chip is-warn">异常 <strong id="kpi-anomalies" class="mono">—</strong></span>
+        <span class="metric-chip is-danger">阻断 <strong id="kpi-blocked" class="mono">—</strong></span>
+      </div>
+
+      <div class="toolbar">
+        <button type="button" id="btn-carrier-dir" class="btn btn-secondary">服务商名录</button>
+        <button type="button" id="btn-sync-live" class="btn btn-primary">同步真实领星</button>
+        <a class="ghost-link" href="./">首页</a>
+      </div>
+    </header>
+
+    <div id="status-banner" class="status-banner" role="status" aria-live="polite" hidden></div>
+
+    <!-- 主视图切换 -->
+    <nav class="tab-bar" role="tablist" aria-label="工作台视图">
+      <button type="button" role="tab" id="tab-fulfillment" class="tab-btn is-active" data-tab="fulfillment"
+        aria-selected="true" aria-controls="panel-fulfillment">立体履约工作台</button>
+      <button type="button" role="tab" id="tab-ledger" class="tab-btn" data-tab="ledger" aria-selected="false" aria-controls="panel-ledger">履约明细</button>
+      <button type="button" role="tab" id="tab-defects" class="tab-btn" data-tab="defects" aria-selected="false"
+        aria-controls="panel-defects">缺陷费与冲销 <span id="tab-count-fees" class="tab-count">0</span></button>
+      <button type="button" role="tab" id="tab-placement" class="tab-btn" data-tab="placement" aria-selected="false" aria-controls="panel-placement">入库配置服务费</button>
+      <button type="button" role="tab" id="tab-settlements" class="tab-btn" data-tab="settlements" aria-selected="false"
+        aria-controls="panel-settlements">自动月结对账 <span id="tab-count-stmts" class="tab-count">0</span></button>
+      <button type="button" role="tab" id="tab-ratings" class="tab-btn" data-tab="ratings" aria-selected="false"
+        aria-controls="panel-ratings">物流商评级</button>
+    </nav>
+
+    <!-- Tab 1: 立体履约工作台 -->
+    <section class="tab-panel" id="panel-fulfillment" role="tabpanel" aria-labelledby="tab-fulfillment">
+      <section class="hero-stage" id="hero-stage" aria-label="物流指挥中心">
+        <div class="command-heading"><div><small>OPERATIONS OVERVIEW</small><h2 id="hero-shipment-id">物流指挥中心</h2></div><label>账号 <select id="filter-account" aria-label="按账号筛选"><option value="all">全部账号</option></select></label></div>
+        <section class="module-summary" aria-label="工作台各页概况"><h3>各页概况</h3><div id="module-summary-grid"></div></section>
+        <section class="orbit-overview">
+          <small>TRANSPORT DISTRIBUTION</small><h3>运输状态分布</h3>
+          <div id="orbit-distribution" class="orbit-distribution" aria-label="运输状态分布">正在读取台账…</div>
+        </section>
+        <div class="command-cards" id="command-cards"></div>
+        <section class="command-panel"><small>RECEIVING PROFILE</small><h3>收货结果分布</h3><div id="receipt-bars"></div></section>
+        <section class="command-panel"><small>EXPENSE RECONCILIATION</small><h3>已核算实际支出</h3><div id="hero-expense"></div><p>按货件汇总，各币种分别合计。</p><div class="command-defects">亚马逊净缺陷费 <span id="hero-defect-summary"></span></div></section>
+        <div class="command-actions">
+          <details id="orbit-journey"><summary>查看当前货件的履约节点</summary>
+        <div class="hero-scene-wrap" id="hero-tilt-target">
+          <div class="iso-canvas-frame">
+            <canvas id="iso-freight-canvas" width="680" height="360" role="img"
+              aria-label="等距立体货运履约示意图：起运集装箱堆场、货运卡车与目的 FBA 仓站"></canvas>
+            <div id="journey-points" role="group" aria-label="选择货件节点" hidden>
+              <button type="button" data-point="origin" aria-controls="journey-detail"><span>建件</span></button>
+              <button type="button" data-point="transport" aria-controls="journey-detail"><span>运输</span></button>
+              <button type="button" data-point="receipt" aria-controls="journey-detail"><span>收货</span></button>
+            </div>
+          </div>
+          <section id="journey-detail" aria-live="polite" hidden>
+            <div class="journey-heading"><small id="journey-id"></small><strong id="journey-result"></strong></div>
+            <dl id="journey-facts"></dl>
+          </section>
+        </div>
+
+          </details>
+          <p class="section-hint" id="hero-action-scope"></p>
+          <div class="hero-actions" id="hero-actions">
+            <button type="button" id="hero-btn-evidence" class="btn btn-secondary" disabled>补录 POD / 仓时区</button>
+            <button type="button" id="btn-source-defects" class="btn btn-secondary" hidden>查看领星缺陷费</button>
+            <button type="button" id="btn-shipment-expense" class="btn btn-primary" disabled>录入本票支出</button>
+            <button type="button" id="hero-btn-pricing" class="btn btn-primary" disabled>承运段结算价</button>
+          </div>
+        </div>
+      </section>
+
+      <!-- 主从工作区：左侧异常优先可搜索货件导航 + 右侧关联承运段与真实事件时间线 -->
+      <div class="workbench-split">
+        <aside class="shipment-rail" aria-label="货件导航列表">
+          <div class="rail-head">
+            <div class="rail-title-row">
+              <h2>货件导航</h2>
+              <span class="rail-count mono" id="rail-count">0 / 0</span>
+            </div>
+            <p class="rail-hint">含无计划独立货件 · 支持方向键切换</p>
+            <div class="rail-filters">
+              <label>已加载货件排序 <select id="rail-sort"><option value="priority">异常优先</option><option value="id-asc">货件号 ↑</option><option value="id-desc">货件号 ↓</option><option value="updated-desc">更新时间 ↓</option><option value="updated-asc">更新时间 ↑</option></select></label>
+              <label class="expense-filter"><input type="checkbox" id="filter-expense"> 仅看支出待补录 <strong id="expense-count">—</strong></label>
+              <input type="search" id="filter-search" placeholder="搜索货件号 / 计划号 / 物流商…" aria-label="搜索货件">
+              <select id="filter-status" aria-label="按货件状态或到达时效筛选">
+                <option value="all">全部状态</option>
+                <optgroup label="领星货件状态">
+                  <option value="IN_TRANSIT">在途</option>
+                  <option value="READY_TO_SHIP">待发货</option>
+                  <option value="SHIPPED">已发货</option>
+                  <option value="DELIVERED">已送达</option>
+                  <option value="CHECKED_IN">已登记</option>
+                  <option value="RECEIVING">接收中</option>
+                  <option value="CLOSED">已关闭</option>
+                  <option value="WORKING">处理中</option>
+                </optgroup>
+                <optgroup label="到达时效">
+                <option value="delayed">延迟</option>
+                <option value="overdue">未到已逾期</option>
+                <option value="unknown">未知 / 缺事件</option>
+                <option value="in_transit">未到且未逾期</option>
+                <option value="on_time">符合预期</option>
+                <option value="early">提前到达</option>
+                </optgroup>
+                <option value="unplanned">仅无计划货件</option>
+              </select>
+            </div>
+          </div>
+          <div id="shipment-listbox" class="shipment-listbox" role="listbox" aria-label="可选货件列表" tabindex="0"></div>
+          <div id="rail-footer" class="rail-footer" hidden>
+            <span id="rail-page-info" class="section-hint mono"></span>
+            <button type="button" id="btn-load-more" class="btn btn-secondary btn-sm">加载下一页</button>
+          </div>
+        </aside>
+
+        <div class="detail-column">
+          <!-- 选中货件的承运段与计价 -->
+          <section class="panel-card" aria-labelledby="legs-heading">
+            <div class="card-head">
+              <h2 id="legs-heading">关联承运段与计价明细</h2>
+              <span class="section-hint" id="legs-meta">展示领星重量、单位、来源及计价范围</span>
+            </div>
+            <div id="selected-legs" class="legs-list"></div>
+          </section>
+
+          <!-- 真实事件时间线（严格区分承诺窗口与实际事件/缺失） -->
+          <section class="panel-card" aria-labelledby="timeline-heading">
+            <div class="card-head">
+              <h2 id="timeline-heading">真实事件时间线</h2>
+              <span class="section-hint" id="timeline-scope">当前未选中货件</span>
+            </div>
+            <ol id="selected-timeline" class="event-timeline"></ol>
+          </section>
+
+          <!-- 同批共享日期轴横向对比 -->
+          <section class="panel-card" aria-labelledby="batch-compare-heading">
+            <div class="card-head">
+              <div>
+                <h2 id="batch-compare-heading">同批共享日期轴横向对比</h2>
+                <p class="section-hint" id="batch-compare-subtitle">仅按共同发运计划归组；点击任意一票可立即切换聚焦</p>
+              </div>
+              <span class="batch-legend" aria-hidden="true">
+                <i class="swatch swatch-window"></i>承诺窗口
+                <i class="swatch swatch-ontime"></i>按期/提前
+                <i class="swatch swatch-delay"></i>逾期红延
+              </span>
+            </div>
+            <div id="batch-axis-container" class="batch-axis-container"></div>
+          </section>
+        </div>
+      </div>
+    </section>
+
+    <section id="panel-ledger" class="tab-panel panel-card" role="tabpanel" aria-labelledby="tab-ledger" hidden>
+      <div class="card-head"><div><span id="ledger-scope" class="section-hint"></span><h2 id="ledger-title">履约明细</h2></div><button type="button" id="ledger-return" class="btn btn-secondary btn-sm">返回工作台</button></div>
+      <div class="filter-row ledger-tools">
+        <label>分类 <select id="ledger-group"><option value="receipt">收货完整性</option><option value="transport">运输进度与地点</option><option value="freight">领星实际头程</option><option value="expense">实际支出</option><option value="defect">亚马逊缺陷费</option><option value="partner">物流商配合</option></select></label>
+        <label>范围 <select id="ledger-filter"></select></label>
+        <label id="ledger-pending-label" hidden><input type="checkbox" id="ledger-pending"> 只看待补录</label>
+        <label>查找 <input type="search" id="ledger-search" placeholder="货件号 / 店铺 / 运单 / 结算编号"></label>
+      </div>
+      <div class="filter-row"><span class="section-hint">点击表头切换升降序，Shift + 点击追加排序。</span><button type="button" id="ledger-clear" class="btn btn-secondary btn-sm">重置表格</button></div>
+      <p id="ledger-total" class="section-hint" aria-live="polite"></p>
+      <div class="table-wrap"><table class="data-table"><thead id="ledger-head"></thead><tbody id="ledger-body"></tbody></table></div>
+      <div class="filter-row ledger-pages"><button type="button" class="btn btn-secondary btn-sm" id="ledger-prev">上一页</button><span id="ledger-page"></span><button type="button" class="btn btn-secondary btn-sm" id="ledger-next">下一页</button></div>
+    </section>
+
+    <!-- Tab 2: 缺陷费与冲销 -->
+    <section class="tab-panel" id="panel-defects" role="tabpanel" aria-labelledby="tab-defects" hidden>
+      <div class="panel-card">
+        <div class="card-head"><h2>亚马逊入库缺陷费 · 领星结算账单</h2><span class="section-hint" id="inbound-fee-summary"></span></div>
+        <div class="filter-row"><label>账号 <select id="inbound-fee-account"><option value="all">全部账号</option></select></label>
+        <label>查找费用 <input type="search" id="inbound-fee-search" placeholder="FBA 货件号 / 结算编号 / 店铺"></label></div>
+        <div class="table-wrap"><table class="data-table">
+          <thead><tr><th>FBA 货件号</th><th>店铺</th><th>入账日</th><th>账单金额</th><th>结算编号 / 交易行 ID</th></tr></thead>
+          <tbody id="inbound-fee-rows"></tbody></table></div>
+      </div>
+      <div class="panel-card">
+        <div class="card-head">
+          <h2>录入可追溯账单缺陷费（支持多票分摊与尾差守恒）</h2>
+          <span class="section-hint">无原账单号与行号不可入账；争议或缺少承担依据自动进入待核，不扣减物流商应付</span>
+        </div>
+        <form id="defect-form" class="inline-form">
+          <label>原账单号<input name="sourceBillNo" required placeholder="BILL-2026-05-001"></label>
+          <label>行号<input name="sourceLineNo" required placeholder="L01"></label>
+          <label>币种<input name="currency" required value="USD" maxlength="3"></label>
+          <label>总金额<input name="totalAmount" required placeholder="40.00"></label>
+          <label>发生日<input name="occurredDate" type="date" required value="2026-05-05"></label>
+          <label>入账月<input name="bookingMonth" placeholder="2026-05" pattern="\d{4}-\d{2}"></label>
+          <label>物流商 ID<input name="carrierId" placeholder="CARRIER-SLOW"></label>
+          <label>关联货件(店铺:货件号,逗号分隔)<input name="targetShipments" required placeholder="101:FBA18USPLAN05"></label>
+          <label>承担依据<input name="responsibilityBasis" placeholder="尾程超时签收确认函"></label>
+          <label>状态
+            <select name="status">
+              <option value="verified">已核扣款</option>
+              <option value="pending_review">待核查</option>
+              <option value="disputed">有争议(不扣应付)</option>
+            </select>
+          </label>
+          <button type="submit" class="btn btn-primary">入账 / 分摊</button>
+        </form>
+      </div>
+
+      <div class="panel-card">
+        <div class="card-head">
+          <h2>缺陷费与冲销台账</h2>
+        </div>
+        <div class="table-wrap">
+          <table class="data-table">
+            <thead>
+              <tr>
+                <th>原账单 / 行号</th>
+                <th>发生日 / 入账月</th>
+                <th>物流商</th>
+                <th>金额(币种)</th>
+                <th>状态与承担依据</th>
+                <th>分摊货件明细</th>
+                <th>操作</th>
+              </tr>
+            </thead>
+            <tbody id="defects-tbody"></tbody>
+          </table>
+        </div>
+      </div>
+    </section>
+
+    <!-- Tab 3: 自动月结对账 -->
+    <section class="tab-panel" id="panel-placement" role="tabpanel" aria-labelledby="tab-placement" hidden>
+      <div class="panel-card"><h2>入库配置服务费</h2>
+        <p class="section-hint">近半年领星结算交易 · FBAInboundConvenienceFee · 按入账日期统计，净扣费按原币抵减冲回。</p>
+        <div class="filter-row"><input type="search" id="placement-search" aria-label="搜索配置费账单" placeholder="货件号 / 店铺 / 结算号 / 交易行"><button class="btn btn-secondary" data-home-tab="fulfillment">返回大盘</button></div>
+        <p id="placement-summary" role="status"></p>
+        <div class="table-wrap"><table class="data-table"><thead><tr><th>入账日</th><th>店铺</th><th>账单关联号</th><th>货件匹配</th><th>账单原币金额</th><th>结算编号</th><th>交易行 ID</th></tr></thead><tbody id="placement-rows"></tbody></table></div>
+        <div class="filter-row ledger-pages"><button class="btn btn-secondary" id="placement-prev">上一页</button><span id="placement-page"></span><button class="btn btn-secondary" id="placement-next">下一页</button></div>
+      </div>
+    </section>
+    <section class="tab-panel" id="panel-settlements" role="tabpanel" aria-labelledby="tab-settlements" hidden>
+      <div class="panel-card">
+        <div class="card-head">
+          <h2>自动月结出账与重跑</h2>
+          <div class="filter-row">
+            <input type="month" id="settlement-month" value="2026-04" aria-label="选择结算月份">
+            <button type="button" id="btn-run-settlement" class="btn btn-primary">生成 / 重算月结账单</button>
+          </div>
+        </div>
+        <p class="section-hint">口径：按实际妥投业务月归集运费，按费用入账月列缺陷与冲销。草稿可重算，已确认账单冻结，跨月变更自动生成引用原账单的调整单。</p>
+        <div class="table-wrap">
+          <table class="data-table">
+            <thead>
+              <tr>
+                <th>账单号 / 类型</th>
+                <th>账期</th>
+                <th>物流商</th>
+                <th>币种</th>
+                <th>状态</th>
+                <th>计算运费</th>
+                <th>改价差额</th>
+                <th>生效运费</th>
+                <th>已核缺陷扣款</th>
+                <th>应付合计</th>
+                <th>待核项</th>
+                <th>操作</th>
+              </tr>
+            </thead>
+            <tbody id="statements-tbody"></tbody>
+          </table>
+        </div>
+      </div>
+
+      <div class="panel-card" id="statement-detail-section" hidden>
+        <div class="card-head">
+          <h2 id="statement-detail-title">账单溯源明细</h2>
+          <button type="button" id="btn-close-detail" class="btn btn-secondary">收起明细</button>
+        </div>
+        <div id="statement-detail-body"></div>
+      </div>
+    </section>
+
+    <!-- Tab 4: 物流商评级 -->
+    <section class="tab-panel" id="panel-ratings" role="tabpanel" aria-labelledby="tab-ratings" hidden>
+      <div class="panel-card">
+        <div class="card-head">
+          <h2>同组物流商履约评级（同线路 / 服务等级 / 计价单位 / 币种）</h2>
+          <div class="filter-row">
+            <span class="section-hint" id="rating-period">近三个月</span>
+            <button type="button" id="btn-refresh-ratings" class="btn btn-secondary">刷新评级</button>
+          </div>
+        </div>
+        <p class="section-hint">权重初值：准时率 60% + 单价竞争力 25%（同组中位单价 / 实际加权单价，上限 1）+ 无责任缺陷率 15%。A≥90、B≥80、C≥70、其余 D；已妥投样本
+          &lt; 5 或缺基准显示样本不足。</p>
+        <div class="table-wrap">
+          <table class="data-table">
+            <thead>
+              <tr>
+                <th>同组口径</th>
+                <th>物流商</th>
+                <th>等级 / 总分</th>
+                <th>准时率(分母/覆盖率)</th>
+                <th>未到逾期</th>
+                <th>加权单价 / 组中位</th>
+                <th>无缺陷率(责任票)</th>
+                <th>得分拆解</th>
+              </tr>
+            </thead>
+            <tbody id="ratings-tbody"></tbody>
+          </table>
+        </div>
+      </div>
+    </section>
+  </div>
+
+  <dialog id="expense-dialog" class="modal-dialog" aria-labelledby="expense-title">
+    <form id="expense-form" class="modal-card">
+      <div class="modal-head"><h3 id="expense-title">本票实际支出</h3><button type="button" id="expense-close" class="btn-icon" aria-label="关闭">✕</button></div>
+      <p id="expense-context" class="modal-context"></p>
+      <div class="modal-fields">
+        <label>费用币种<input name="currency" required maxlength="3" pattern="[A-Za-z]{3}"></label>
+        <label>头程计价单位<select name="unit"><option>kg</option><option>lb</option><option>g</option><option>cbm</option></select></label>
+        <label>每单位头程单价<input name="unitPrice" inputmode="decimal" placeholder="待录入"></label>
+        <label>手工计费重量 / 体积<input name="manualWeight" inputmode="decimal" placeholder="留空使用同单位领星计费量"></label>
+        <label>实际物流费<input name="directFreight" inputmode="decimal" placeholder="优先采用此金额，留空按单价计算"></label>
+        <label>本票代报关费<input name="customsFee" inputmode="decimal" placeholder="无此费用请填 0"></label>
+        <label>本票其他附加费合计<input name="otherFee" inputmode="decimal" placeholder="选填"></label>
+      </div>
+      <p id="expense-message" role="alert"></p>
+      <div class="modal-actions"><button type="submit" class="btn btn-secondary">仅保存本机</button>
+        <span class="freight-tip" tabindex="0" aria-describedby="expense-write-tip"><button type="submit" id="expense-save-write" class="btn btn-primary" aria-describedby="expense-write-tip">保存并写回领星</button><span id="expense-write-tip" role="tooltip"></span></span></div>
+    </form>
+  </dialog>
+  <!-- 计价 / 改价弹窗 -->
+  <dialog id="pricing-dialog" class="modal-dialog" aria-labelledby="pricing-dialog-title">
+    <form method="dialog" id="pricing-form" class="modal-card">
+      <div class="modal-head">
+        <h3 id="pricing-dialog-title">维护单价与手动覆盖</h3>
+        <button type="button" id="btn-close-pricing" class="btn-icon" aria-label="关闭">✕</button>
+      </div>
+      <div id="pricing-context" class="modal-context"></div>
+      <input type="hidden" name="legId">
+      <input type="hidden" name="expectedVersion">
+      <div class="modal-fields">
+        <label>单价（同单位）<input name="unitPrice" required placeholder="2.40"></label>
+        <label>币种<input name="currency" required value="USD" maxlength="3"></label>
+        <label>手动覆盖最终价（留空则按计算价生效）<input name="manualOverrideAmount" placeholder="28.00"></label>
+        <label>覆盖原因（覆盖时必填）<input name="overrideReason" placeholder="协议折扣 / 账单核减"></label>
+        <label>操作人<input name="operator" required value="finance-ops"></label>
+      </div>
+      <div id="pricing-audit-list" class="audit-box"></div>
+      <div class="modal-actions">
+        <button type="button" id="btn-cancel-pricing" class="btn btn-secondary">取消</button>
+        <button type="submit" class="btn btn-primary">保存计价</button>
+      </div>
+    </form>
+  </dialog>
+
+  <!-- POD 证据与目的仓时区补录弹窗 -->
+  <dialog id="evidence-dialog" class="modal-dialog" aria-labelledby="evidence-dialog-title">
+    <form method="dialog" id="evidence-form" class="modal-card">
+      <div class="modal-head">
+        <h3 id="evidence-dialog-title">补录 POD 签收证据与目的仓时区</h3>
+        <button type="button" id="btn-close-evidence" class="btn-icon" aria-label="关闭">✕</button>
+      </div>
+      <div id="evidence-context" class="modal-context"></div>
+      <input type="hidden" name="sid">
+      <input type="hidden" name="fbaShipmentId">
+      <div class="modal-fields">
+        <label>目的仓时区 (IANA)<input name="destTimezone" placeholder="America/Los_Angeles"></label>
+        <label>目的国家代码<input name="destCountry" placeholder="US" maxlength="3"></label>
+        <label>实际 POD 时间 (ISO)<input name="actualDeliveredAt" placeholder="2026-04-22T18:00:00Z"></label>
+        <label>POD 来源
+          <select name="actualEventSource">
+            <option value="carrier_pod">承运商 POD (carrier_pod)</option>
+            <option value="signed">签收单 (signed)</option>
+          </select>
+        </label>
+        <label>可追溯凭证编号/链接（必填）<input name="evidenceRef" required placeholder="UPS-POD-20260422-001"></label>
+        <label>操作人<input name="operator" required value="ops-auditor"></label>
+      </div>
+      <div id="evidence-history-list" class="audit-box"></div>
+      <div class="modal-actions">
+        <button type="button" id="btn-cancel-evidence" class="btn btn-secondary">取消</button>
+        <button type="submit" class="btn btn-primary">保存证据</button>
+      </div>
+    </form>
+  </dialog>
+
+  <!-- 物流服务商名录弹窗 -->
+  <dialog id="carrier-dir-dialog" class="modal-dialog" aria-labelledby="carrier-dir-title">
+    <div class="modal-card">
+      <div class="modal-head">
+        <h3 id="carrier-dir-title">物流服务商名录</h3>
+        <button type="button" id="btn-close-carrier-dir" class="btn-icon" aria-label="关闭">✕</button>
+      </div>
+      <form id="carrier-create-form" class="modal-fields">
+        <label>服务商名称（必填，自动去重）<input name="name" required maxlength="80" placeholder="例如：顺丰跨境 / 极速空派物流"></label>
+        <label>备注（可选）<input name="note" maxlength="120" placeholder="美西海卡 / 协议承运商"></label>
+        <label>操作人<input name="operator" required value="ops-admin"></label>
+        <div style="display:flex;align-items:end">
+          <button type="submit" class="btn btn-primary" style="width:100%">新增服务商</button>
+        </div>
+      </form>
+      <div id="carrier-dir-feedback" class="lookup-feedback" hidden></div>
+      <div id="carrier-dir-list" class="audit-box" style="max-height:240px"></div>
+    </div>
+  </dialog>
+
+  <!-- 运输段绑定服务商 & 按运单号拉取名称弹窗 -->
+  <dialog id="carrier-bind-dialog" class="modal-dialog" aria-labelledby="carrier-bind-title">
+    <form method="dialog" id="carrier-bind-form" class="modal-card">
+      <div class="modal-head">
+        <h3 id="carrier-bind-title">绑定物流服务商与运单号</h3>
+        <button type="button" id="btn-close-carrier-bind" class="btn-icon" aria-label="关闭">✕</button>
+      </div>
+      <div id="carrier-bind-context" class="modal-context"></div>
+      <input type="hidden" name="legId">
+      <input type="hidden" name="sid">
+      <input type="hidden" name="bindingSource" value="manual">
+      <div class="modal-fields">
+        <label style="grid-column:1 / -1">
+          物流运单号（无原单号时可在此补录）
+          <div class="lookup-row">
+            <input name="manualTrackingNo" placeholder="输入或确认运单号，如 APEX-900101">
+            <button type="button" id="btn-lookup-carrier" class="btn btn-secondary">按运单号拉取名称</button>
+          </div>
+        </label>
+        <div id="carrier-lookup-result" class="lookup-feedback" style="grid-column:1 / -1" hidden></div>
+        <label style="grid-column:1 / -1">
+          绑定有效服务商
+          <select name="carrierId" id="carrier-bind-select"></select>
+        </label>
+        <label>备注 / 归属依据<input name="note" placeholder="纸质面单核对 / 承运商确认"></label>
+        <label>操作人<input name="operator" required value="ops-admin"></label>
+      </div>
+      <div id="carrier-bind-audit" class="audit-box"></div>
+      <div class="modal-actions">
+        <button type="button" id="btn-cancel-carrier-bind" class="btn btn-secondary">取消</button>
+        <button type="submit" class="btn btn-primary">保存绑定</button>
+      </div>
+    </form>
+  </dialog>
+</body>
+
+</html>

@@ -6,9 +6,22 @@ export function queryCarrierRatings(store, { periodFrom = null, periodTo = null,
   const cfg = store.getConfig();
   const tz = cfg.settlementTimezone || 'Asia/Shanghai';
 
+  const end = toLocalCalendarDay(now, tz);
+  if (!end) throw Error('评级统计日期无效');
+  const [year, month, day] = end.split('-').map(Number);
+  const startDate = new Date(Date.UTC(year, month - 4, 1));
+  const monthEnd = new Date(Date.UTC(year, month - 3, 0)).getUTCDate();
+  startDate.setUTCDate(Math.min(day, monthEnd));
+  const start = startDate.toISOString().slice(0, 10);
+  const carriers = store.listCarriers();
+  const byId = new Map(carriers.map(c => [c.id, c]));
+  const nameKey = name => String(name || '').trim().replace(/\s+/g,' ').toLowerCase();
+  const byName = new Map(carriers.map(c => [nameKey(c.name), c]));
+  const archived = new Set(store.db.prepare('SELECT id FROM carriers WHERE archived = 1').all().map(c => c.id));
+
   const rows = store.db.prepare(`
     SELECT
-      s.sid, s.fba_shipment_id, s.dest_timezone, s.route_lane AS s_lane, s.service_level AS s_service,
+      s.sid, s.fba_shipment_id, s.created_day, s.dest_timezone, s.route_lane AS s_lane, s.service_level AS s_service,
       s.promised_start, s.promised_end, s.signed_at, s.first_received_at, s.putaway_at,
       s.actual_delivered_at, s.actual_event_source,
       l.id AS leg_id,
@@ -42,16 +55,13 @@ export function queryCarrierRatings(store, { periodFrom = null, periodTo = null,
 
   const records = [];
   for (const r of rows) {
-    if (periodFrom || periodTo) {
-      const refDay = r.actual_delivered_at
-        ? toLocalCalendarDay(r.actual_delivered_at, tz)
-        : (r.promised_end || null);
-      if (refDay) {
-        const refMonth = refDay.slice(0, 7);
-        if (periodFrom && refMonth < periodFrom) continue;
-        if (periodTo && refMonth > periodTo) continue;
-      }
-    }
+    const refDay = r.created_day || toLocalCalendarDay(r.actual_delivered_at, tz) || r.promised_end;
+    if (!refDay || refDay < start || refDay > end) continue;
+    const month = refDay.slice(0, 7);
+    if ((periodFrom && month < periodFrom) || (periodTo && month > periodTo)) continue;
+    if (archived.has(r.carrier_id)) continue;
+    const carrier = byId.get(r.carrier_id) || byName.get(nameKey(r.carrier_name));
+    if (!carrier) continue;
 
     const arrival = evaluateArrival({
       promisedStart: r.promised_start,
@@ -68,8 +78,8 @@ export function queryCarrierRatings(store, { periodFrom = null, periodTo = null,
     const shipmentKey = `${r.sid}:${r.fba_shipment_id}`;
     records.push({
       shipmentKey,
-      carrierId: r.carrier_id,
-      carrierName: r.carrier_name,
+      carrierId: carrier.id,
+      carrierName: carrier.name,
       routeLane: r.l_lane || r.s_lane,
       serviceLevel: r.l_service || r.s_service,
       weightUnit: r.weight_unit || 'UNKNOWN_UNIT',
@@ -77,15 +87,13 @@ export function queryCarrierRatings(store, { periodFrom = null, periodTo = null,
       arrivalStatus: arrival.status,
       weightNum: r.weight_formatted != null ? Number(r.weight_formatted) : 0,
       effectiveFreightNum: r.p_effective_amount != null ? Number(r.p_effective_amount) : null,
-      hasVerifiedLiableDefect: liableSet.has(`${shipmentKey}:${r.carrier_id}`)
+      hasVerifiedLiableDefect: liableSet.has(`${shipmentKey}:${carrier.id}`) ||
+        (r.carrier_id !== 'UNASSIGNED' && liableSet.has(`${shipmentKey}:${r.carrier_id}`))
     });
   }
 
-  const samplePeriod = periodFrom && periodTo
-    ? `${periodFrom} ~ ${periodTo}`
-    : periodFrom
-      ? `${periodFrom} 起`
-      : '全部已同步周期';
+  const samplePeriod = `${start} 至 ${end}` + (periodFrom || periodTo
+    ? `（月份筛选 ${periodFrom || start.slice(0,7)} 至 ${periodTo || end.slice(0,7)}）` : '');
 
   return {
     config: {

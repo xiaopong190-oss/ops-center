@@ -1,3 +1,4 @@
+import {queryCarrierRatings} from './rating.mjs';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { mkdtemp, rm } from 'node:fs/promises';
@@ -135,4 +136,40 @@ test('同一票的五个运输段仅贡献一个妥投样本，运费按全部�
   assert.equal(rating.totalShipments, 1);
   assert.equal(rating.denominator, 1);
   assert.equal(rating.sufficientSample, false);
+});
+test('取消同步清除当前履约数据，旧版本不能恢复，后续明确恢复时重新纳入', async t => {
+  const store = await openTestStore(t);
+  const row = {...shipment(1), shipment_status:'READY_TO_SHIP'};
+  const read = (path, args) => path === FBA_SHIPMENT_LIST_PATH
+    ? {data:{total:1,list:[row]}} : {data:{shipment_sn:args.shipment_sn}};
+  await sync(store,read);
+  assert.equal(store.getStats().shipmentCount,1);
+  row.shipment_status='CANCELLED';
+  row.source_version=2;
+  await sync(store,read);
+  assert.equal(store.getStats().shipmentCount,0);
+  assert.equal(store.getStats().legCount,0);
+  row.source_version=1;
+  row.shipment_status='READY_TO_SHIP';
+  await sync(store,read);
+  assert.equal(store.getStats().shipmentCount,0);
+  row.source_version=3;
+  await sync(store,read);
+  assert.equal(store.getStats().shipmentCount,1);
+});
+
+test('评级按结算时区处理三个月月末边界，并按服务商名录归并无编号承运段', async t => {
+  const store = await openTestStore(t);
+  const days = ['2024-02-28','2024-02-29','2024-05-31','2024-06-01'];
+  const rows = days.map((day,index)=>({...shipment(index),gmt_create:day,carrier_name:'测试承运商',carrier_id:'UNASSIGNED'}));
+  const read = (path,args) => path === FBA_SHIPMENT_LIST_PATH
+    ? {data:{total:rows.length,list:rows.slice(args.offset,args.offset+args.length)}}
+    : {data:{shipment_sn:args.shipment_sn}};
+  await syncShopShipments({client:{read},store,sid:'101',startDate:'2024-02-01',endDate:'2024-06-01',pageSize:10,pause:async()=>{}});
+  const {carrier} = store.createCarrier({name:'测试承运商',operator:'test'});
+  const result = queryCarrierRatings(store,{now:'2024-05-30T16:00:00Z'});
+  assert.equal(result.samplePeriod,'2024-02-29 至 2024-05-31');
+  assert.equal(result.ratings.length,1);
+  assert.equal(result.ratings[0].carrierId,carrier.id);
+  assert.equal(result.ratings[0].totalShipments,2);
 });

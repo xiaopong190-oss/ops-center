@@ -6,6 +6,7 @@
 // - Out-of-order / duplicate page safe (version-guarded idempotent upsert)
 // - HTTP 429 / Lingxing 3001008 retry with exponential backoff
 
+import { isCancelledShipment, shipmentCreatedDay } from './retention.mjs';
 import { mapLingxingShipment } from './domain.mjs';
 
 export const FBA_SHIPMENT_LIST_PATH = '/erp/sc/data/fba_report/shipmentList';
@@ -31,7 +32,7 @@ function extractDetailShipmentIds(detail) {
       }
     }
   }
-  for (const arrKey of ['item_list', 'relate_list', 'shipment_list', 'rel_list']) {
+  for (const arrKey of ['shipment_id_list', 'item_list', 'relate_list', 'shipment_list', 'rel_list']) {
     if (Array.isArray(detail[arrKey])) {
       for (const item of detail[arrKey]) {
         const sid = item?.shipment_id ?? item?.fba_shipment_id ?? item?.rel_shipment_id;
@@ -42,7 +43,7 @@ function extractDetailShipmentIds(detail) {
   return ids;
 }
 
-async function fetchDispatchIndex({ client, shopSid, startDate, endDate, pageSize, pause }) {
+export async function fetchDispatchIndex({ client, shopSid, startDate, endDate, pageSize, pause }) {
   const fbaIdToSns = new Map(); // fba_shipment_id -> Set<shipment_sn>
   const snToFbaIds = new Map(); // shipment_sn -> Set<fba_shipment_id>
   let offset = 0;
@@ -84,6 +85,73 @@ async function fetchDispatchIndex({ client, shopSid, startDate, endDate, pageSiz
     if (pages >= 2000) throw new Error('领星发货单索引超过分页上限，请缩短同步范围');
   }
   return { fbaIdToSns, snToFbaIds };
+}
+
+export async function normalizeShipmentRows({ rows, shopSid, dispatchIndex, client, pause }) {
+  // Fetch dispatch details individually per shipment_sn using official contract:
+  // POST /erp/sc/routing/storage/shipment/getInboundShipmentListMwsDetail with { shipment_sn }
+  const snSet = new Set();
+  const detailBySn = new Map();
+  const detailByFbaId = new Map();
+  const snShipmentIds = new Map(); // shipment_sn -> Set<fba_shipment_id>
+
+  for (const raw of rows) {
+    const fbaId = String(raw.shipment_id ?? raw.fba_shipment_id ?? raw.shipmentId ?? '').trim();
+    const matchedSns = [];
+    if (raw.shipment_sn) matchedSns.push(String(raw.shipment_sn).trim());
+    if (fbaId && dispatchIndex?.fbaIdToSns?.has(fbaId)) {
+      for (const sn of dispatchIndex.fbaIdToSns.get(fbaId)) {
+        if (!matchedSns.includes(sn)) matchedSns.push(sn);
+      }
+    }
+    for (const sn of matchedSns) {
+      if (!isCancelledShipment(raw.shipment_status)) snSet.add(sn);
+      if (!snShipmentIds.has(sn)) snShipmentIds.set(sn, new Set());
+      if (fbaId) snShipmentIds.get(sn).add(fbaId);
+      if (dispatchIndex?.snToFbaIds?.has(sn)) {
+        for (const linked of dispatchIndex.snToFbaIds.get(sn)) snShipmentIds.get(sn).add(linked);
+      }
+    }
+  }
+
+  for (const sn of snSet) {
+    const detailResp = await callWithRetry(
+      () => client.read(FBA_SHIPMENT_DETAIL_PATH, { shipment_sn: sn }),
+      pause
+    );
+    if (!detailResp || !detailResp.data || typeof detailResp.data !== 'object' || Array.isArray(detailResp.data)) {
+      throw new Error('领星发货单详情响应结构无效（data 应为对象）');
+    }
+    const d = detailResp.data;
+    detailBySn.set(sn, d);
+    const linkedIds = extractDetailShipmentIds(d);
+    if (!snShipmentIds.has(sn)) snShipmentIds.set(sn, new Set());
+    for (const fbaId of linkedIds) {
+      snShipmentIds.get(sn).add(fbaId);
+      if (!detailByFbaId.has(fbaId)) detailByFbaId.set(fbaId, d);
+    }
+  }
+
+  const collectedAt = new Date().toISOString();
+  const normalized = [];
+  for (const raw of rows) {
+    const fbaId = String(raw.shipment_id ?? raw.fba_shipment_id ?? raw.shipmentId ?? '').trim();
+    if (!fbaId) continue;
+    let sn = raw.shipment_sn ? String(raw.shipment_sn).trim() : null;
+    if (!sn && dispatchIndex?.fbaIdToSns?.has(fbaId)) {
+      sn = [...dispatchIndex.fbaIdToSns.get(fbaId)][0] || null;
+    }
+    const detail = (sn ? detailBySn.get(sn) : null) || detailByFbaId.get(fbaId) || null;
+    const effectiveSn = sn || (detail?.shipment_sn ? String(detail.shipment_sn).trim() : null);
+    const dispatchShipmentCount = effectiveSn ? (snShipmentIds.get(effectiveSn)?.size || 1) : 1;
+    normalized.push(mapLingxingShipment(
+      effectiveSn && !raw.shipment_sn ? { ...raw, shipment_sn: effectiveSn } : raw,
+      detail,
+      { sid: shopSid, collectedAt, dispatchShipmentCount }
+    ));
+  }
+
+  return normalized;
 }
 
 /**
@@ -141,77 +209,20 @@ export async function syncShopShipments({
       throw new Error(`领星 FBA 货件分页中断（已读 ${offset} / 共 ${expectedTotal}）`);
     }
 
-    const rows = rawList.filter(r => String(r.sid ?? r.store_id ?? shopSid) === shopSid);
+    const rows = rawList.filter(r => {
+      const created = shipmentCreatedDay(r);
+      return String(r.sid ?? r.store_id ?? shopSid) === shopSid &&
+        (!created || (created >= startDate && created <= endDate));
+    });
 
     // If official shipmentList rows lack shipment_sn, query the dispatch order list
     // (getInboundShipmentList) to match shipment_sn via real FBA shipment_id association keys.
-    const hasMissingSn = rows.some(r => !r.shipment_sn);
+    const hasMissingSn = rows.some(r => !r.shipment_sn && !isCancelledShipment(r.shipment_status));
     if (hasMissingSn && dispatchIndex === null) {
       dispatchIndex = await fetchDispatchIndex({ client, shopSid, startDate, endDate, pageSize, pause });
     }
 
-    // Fetch dispatch details individually per shipment_sn using official contract:
-    // POST /erp/sc/routing/storage/shipment/getInboundShipmentListMwsDetail with { shipment_sn }
-    const snSet = new Set();
-    const detailBySn = new Map();
-    const detailByFbaId = new Map();
-    const snShipmentIds = new Map(); // shipment_sn -> Set<fba_shipment_id>
-
-    for (const raw of rows) {
-      const fbaId = String(raw.shipment_id ?? raw.fba_shipment_id ?? raw.shipmentId ?? '').trim();
-      const matchedSns = [];
-      if (raw.shipment_sn) matchedSns.push(String(raw.shipment_sn).trim());
-      if (fbaId && dispatchIndex?.fbaIdToSns?.has(fbaId)) {
-        for (const sn of dispatchIndex.fbaIdToSns.get(fbaId)) {
-          if (!matchedSns.includes(sn)) matchedSns.push(sn);
-        }
-      }
-      for (const sn of matchedSns) {
-        snSet.add(sn);
-        if (!snShipmentIds.has(sn)) snShipmentIds.set(sn, new Set());
-        if (fbaId) snShipmentIds.get(sn).add(fbaId);
-        if (dispatchIndex?.snToFbaIds?.has(sn)) {
-          for (const linked of dispatchIndex.snToFbaIds.get(sn)) snShipmentIds.get(sn).add(linked);
-        }
-      }
-    }
-
-    for (const sn of snSet) {
-      const detailResp = await callWithRetry(
-        () => client.read(FBA_SHIPMENT_DETAIL_PATH, { shipment_sn: sn }),
-        pause
-      );
-      if (!detailResp || !detailResp.data || typeof detailResp.data !== 'object' || Array.isArray(detailResp.data)) {
-        throw new Error('领星发货单详情响应结构无效（data 应为对象）');
-      }
-      const d = detailResp.data;
-      detailBySn.set(sn, d);
-      const linkedIds = extractDetailShipmentIds(d);
-      if (!snShipmentIds.has(sn)) snShipmentIds.set(sn, new Set());
-      for (const fbaId of linkedIds) {
-        snShipmentIds.get(sn).add(fbaId);
-        if (!detailByFbaId.has(fbaId)) detailByFbaId.set(fbaId, d);
-      }
-    }
-
-    const collectedAt = new Date().toISOString();
-    const normalized = [];
-    for (const raw of rows) {
-      const fbaId = String(raw.shipment_id ?? raw.fba_shipment_id ?? raw.shipmentId ?? '').trim();
-      if (!fbaId) continue;
-      let sn = raw.shipment_sn ? String(raw.shipment_sn).trim() : null;
-      if (!sn && dispatchIndex?.fbaIdToSns?.has(fbaId)) {
-        sn = [...dispatchIndex.fbaIdToSns.get(fbaId)][0] || null;
-      }
-      const detail = (sn ? detailBySn.get(sn) : null) || detailByFbaId.get(fbaId) || null;
-      const effectiveSn = sn || (detail?.shipment_sn ? String(detail.shipment_sn).trim() : null);
-      const dispatchShipmentCount = effectiveSn ? (snShipmentIds.get(effectiveSn)?.size || 1) : 1;
-      normalized.push(mapLingxingShipment(
-        effectiveSn && !raw.shipment_sn ? { ...raw, shipment_sn: effectiveSn } : raw,
-        detail,
-        { sid: shopSid, collectedAt, dispatchShipmentCount }
-      ));
-    }
+    const normalized = await normalizeShipmentRows({ rows, shopSid, dispatchIndex, client, pause });
 
     const nextOffset = offset + rawList.length;
     const isCompleted = nextOffset >= expectedTotal;

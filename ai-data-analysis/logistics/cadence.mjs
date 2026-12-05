@@ -20,8 +20,9 @@ export function startDailyReads({store, busy, configured, jobs, status, stopping
       if (!claimDailyRead(store,key,Date.now(),previousKey)) continue;
       try {
         await collect();
+        if (stopping.value) break;
         status[errorKey] = null;
-        if (key === 'shipments') status.lastCheckedAt = new Date().toISOString();
+        if (key === 'shipments') status.lastCheckedAt = store.getCursor('all',previousKey)?.updated_at ?? status.lastCheckedAt;
       } catch (error) {
         status[errorKey] = error.message;
       }

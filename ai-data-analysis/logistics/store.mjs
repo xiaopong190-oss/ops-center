@@ -1,3 +1,5 @@
+import {isCancelledShipment} from './retention.mjs';
+import {customsScope, expenseValues, shipmentExpense} from './expense.mjs';
 import { DatabaseSync } from 'node:sqlite';
 import { mkdirSync } from 'node:fs';
 import { dirname, join } from 'node:path';
@@ -27,7 +29,33 @@ export class LogisticsStore {
     this.db.exec('PRAGMA journal_mode = WAL;');
     this.db.exec('PRAGMA foreign_keys = ON;');
     this.db.exec('PRAGMA busy_timeout = 5000;');
+    this.db.function('customs_scope', {deterministic:true}, customsScope);
+    this.db.function('arrival_status', (promisedStart, promisedEnd, destTimezone, signedAt, firstReceivedAt, putawayAt, actualDeliveredAt, actualEventSource, now) =>
+      evaluateArrival({promisedStart, promisedEnd, destTimezone, signedAt, firstReceivedAt, putawayAt, actualDeliveredAt, actualEventSource, now}).status);
     this.migrate();
+    this.transaction(() => {
+      const cancelled = this.db.prepare(`SELECT sid, fba_shipment_id, source_version, source_updated_at, created_day
+        FROM shipments WHERE data_mode='live' AND source_status IN ('CANCELLED','CANCELED')`).all();
+      for (const row of cancelled) {
+        this.removeCancelledShipment(row.sid,row.fba_shipment_id,row.source_version,row.source_updated_at,row.created_day);
+      }
+    });
+    this.removeReplacedPlaceholder=this.db.prepare(`
+      DELETE FROM shipment_legs AS p
+      WHERE p.sid=? AND p.fba_shipment_id=? AND p.shipment_sn=p.fba_shipment_id
+        AND p.logistics_record_id=p.fba_shipment_id||'-L1'
+        AND p.carrier_id='UNASSIGNED' AND p.carrier_name='未指定物流商'
+        AND coalesce(trim(p.tracking_no),'')='' AND p.weight_scaled IS NULL
+        AND EXISTS (SELECT 1 FROM shipment_legs real WHERE real.sid=p.sid
+          AND real.fba_shipment_id=p.fba_shipment_id AND trim(real.shipment_sn)<>''
+          AND real.shipment_sn<>p.fba_shipment_id)
+        AND NOT EXISTS (SELECT 1 FROM leg_carrier_bindings WHERE leg_id=p.id)
+        AND NOT EXISTS (SELECT 1 FROM leg_pricing WHERE leg_id=p.id)
+        AND NOT EXISTS (SELECT 1 FROM carrier_binding_audit_log WHERE leg_id=p.id)
+        AND NOT EXISTS (SELECT 1 FROM pricing_audit_log WHERE leg_id=p.id)
+        AND NOT EXISTS (SELECT 1 FROM defect_fee_allocations WHERE leg_id=p.id)
+        AND NOT EXISTS (SELECT 1 FROM monthly_statements WHERE instr(snapshot_json,json_quote(p.id))>0)
+    `);
   }
 
   close() {
@@ -35,6 +63,7 @@ export class LogisticsStore {
   }
 
   transaction(fn) {
+    if (this.db.isTransaction) return fn();
     this.db.exec('BEGIN IMMEDIATE');
     try {
       const result = fn();
@@ -54,6 +83,13 @@ export class LogisticsStore {
         applied_at TEXT NOT NULL
       );
 
+      CREATE TABLE IF NOT EXISTS cancelled_shipments (
+        sid TEXT NOT NULL, fba_shipment_id TEXT NOT NULL, source_version INTEGER NOT NULL,
+        source_updated_at TEXT NOT NULL, created_day TEXT, PRIMARY KEY(sid,fba_shipment_id)
+      );
+      CREATE TABLE IF NOT EXISTS logistics_accounts (
+        sid TEXT PRIMARY KEY, account_id TEXT NOT NULL, shop_name TEXT NOT NULL
+      );
       CREATE TABLE IF NOT EXISTS logistics_config (
         key TEXT PRIMARY KEY,
         value_json TEXT NOT NULL,
@@ -138,6 +174,31 @@ export class LogisticsStore {
       CREATE INDEX IF NOT EXISTS idx_legs_carrier ON shipment_legs(carrier_id);
       CREATE INDEX IF NOT EXISTS idx_legs_sn ON shipment_legs(sid, shipment_sn);
 
+      CREATE TABLE IF NOT EXISTS transport_event_cache (
+        sid TEXT NOT NULL, fba_shipment_id TEXT NOT NULL, checked_at INTEGER NOT NULL, events_json TEXT NOT NULL,
+        PRIMARY KEY(sid,fba_shipment_id), FOREIGN KEY(sid,fba_shipment_id) REFERENCES shipments(sid,fba_shipment_id) ON DELETE CASCADE
+      );
+      CREATE TABLE IF NOT EXISTS source_tracking (
+        sid TEXT NOT NULL,fba_shipment_id TEXT NOT NULL,location TEXT NOT NULL,event_at TEXT NOT NULL,order_no TEXT NOT NULL,
+        PRIMARY KEY(sid,fba_shipment_id), FOREIGN KEY(sid,fba_shipment_id) REFERENCES shipments(sid,fba_shipment_id) ON DELETE CASCADE
+      );
+      CREATE TABLE IF NOT EXISTS shipment_followups (
+        sid TEXT NOT NULL,fba_shipment_id TEXT NOT NULL,location TEXT,event_at TEXT,response TEXT,memo TEXT,version INTEGER NOT NULL,
+        PRIMARY KEY(sid,fba_shipment_id), FOREIGN KEY(sid,fba_shipment_id) REFERENCES shipments(sid,fba_shipment_id) ON DELETE CASCADE
+      );
+      CREATE TABLE IF NOT EXISTS source_freight_lines (
+        line_id TEXT PRIMARY KEY,sid TEXT NOT NULL,fba_shipment_id TEXT NOT NULL,shipment_sn TEXT NOT NULL,
+        minor INTEGER NOT NULL,shipment_time TEXT,
+        FOREIGN KEY(sid,fba_shipment_id) REFERENCES shipments(sid,fba_shipment_id) ON DELETE CASCADE
+      );
+      CREATE INDEX IF NOT EXISTS source_freight_shipment ON source_freight_lines(sid,fba_shipment_id);
+      CREATE TABLE IF NOT EXISTS shipment_expenses (
+        sid TEXT NOT NULL, fba_shipment_id TEXT NOT NULL, currency TEXT NOT NULL, unit TEXT NOT NULL,
+        rate TEXT, manual_weight TEXT, customs_minor TEXT, other_minor TEXT, version INTEGER NOT NULL,
+        PRIMARY KEY(sid,fba_shipment_id),
+        FOREIGN KEY(sid,fba_shipment_id) REFERENCES shipments(sid,fba_shipment_id) ON DELETE CASCADE
+      );
+
       CREATE TABLE IF NOT EXISTS leg_pricing (
         leg_id TEXT PRIMARY KEY REFERENCES shipment_legs(id),
         sid TEXT NOT NULL,
@@ -179,6 +240,16 @@ export class LogisticsStore {
       );
       CREATE INDEX IF NOT EXISTS idx_pricing_audit_leg ON pricing_audit_log(leg_id, created_at);
 
+      CREATE TABLE IF NOT EXISTS inbound_defect_transactions (
+        sid TEXT NOT NULL,line_id TEXT NOT NULL,settlement_id TEXT NOT NULL,source_ref TEXT NOT NULL,
+        shop TEXT NOT NULL,posted_at TEXT NOT NULL,currency TEXT NOT NULL,amount TEXT NOT NULL,
+        PRIMARY KEY(sid,line_id)
+      );
+      CREATE TABLE IF NOT EXISTS inbound_placement_transactions (
+        sid TEXT NOT NULL,line_id TEXT NOT NULL,settlement_id TEXT NOT NULL,source_ref TEXT NOT NULL,
+        shop TEXT NOT NULL,posted_at TEXT NOT NULL,currency TEXT NOT NULL,amount TEXT NOT NULL,
+        PRIMARY KEY(sid,line_id)
+      );
       CREATE TABLE IF NOT EXISTS defect_fees (
         id TEXT PRIMARY KEY,
         source_bill_no TEXT NOT NULL,
@@ -314,6 +385,23 @@ export class LogisticsStore {
       CREATE INDEX IF NOT EXISTS idx_carrier_binding_audit_leg ON carrier_binding_audit_log(leg_id, created_at);
     `);
 
+    if (!this.db.prepare('PRAGMA table_info(carriers)').all().some(c=>c.name==='archived')) {
+      this.db.exec('ALTER TABLE carriers ADD COLUMN archived INTEGER NOT NULL DEFAULT 0');
+    }
+    if (!this.db.prepare('PRAGMA table_info(shipment_expenses)').all().some(c=>c.name==='direct_minor')) {
+      this.db.exec('ALTER TABLE shipment_expenses ADD COLUMN direct_minor TEXT');
+    }
+    if (!this.db.prepare('PRAGMA table_info(shipments)').all().some(c => c.name === 'created_day')) {
+      this.db.exec('ALTER TABLE shipments ADD COLUMN created_day TEXT');
+    }
+    if (!this.db.prepare('PRAGMA table_info(shipments)').all().some(c => c.name === 'source_status')) {
+      this.db.exec('ALTER TABLE shipments ADD COLUMN source_status TEXT');
+    }
+    if (!this.db.prepare('PRAGMA table_info(shipments)').all().some(c=>c.name==='receipt_json')) {
+      this.db.exec('ALTER TABLE shipments ADD COLUMN receipt_json TEXT');
+    }
+    this.db.exec('CREATE INDEX IF NOT EXISTS idx_shipments_status_sid ON shipments(source_status,sid)');
+    this.db.exec('CREATE INDEX IF NOT EXISTS idx_shipments_created_day ON shipments(created_day)');
     const row = this.db.prepare('SELECT version FROM schema_migrations WHERE version = ?').get(SCHEMA_VERSION);
     if (!row) {
       this.db.prepare('INSERT INTO schema_migrations (version, name, applied_at) VALUES (?, ?, ?)').run(
@@ -348,6 +436,82 @@ export class LogisticsStore {
       }
     });
     return this.getConfig();
+  }
+
+  // Called inside the same write transaction as the shipment page or startup migration.
+  removeCancelledShipment(sid,id,version,updatedAt,createdDay) {
+    this.db.prepare(`INSERT INTO cancelled_shipments VALUES (?,?,?,?,?)
+      ON CONFLICT(sid,fba_shipment_id) DO UPDATE SET source_version=excluded.source_version,
+      source_updated_at=excluded.source_updated_at, created_day=COALESCE(excluded.created_day,cancelled_shipments.created_day)`)
+      .run(sid,id,version,updatedAt,createdDay ?? null);
+    const legs = 'SELECT id FROM shipment_legs WHERE sid=? AND fba_shipment_id=?';
+    for (const table of ['leg_pricing','leg_carrier_bindings']) {
+      this.db.prepare('DELETE FROM '+table+' WHERE leg_id IN ('+legs+')').run(sid,id);
+    }
+    this.db.prepare('DELETE FROM shipment_legs WHERE sid=? AND fba_shipment_id=?').run(sid,id);
+    this.db.prepare('DELETE FROM shipments WHERE sid=? AND fba_shipment_id=?').run(sid,id);
+  }
+
+  pruneBefore(start) {
+    return this.transaction(() => {
+      this.db.prepare('DELETE FROM cancelled_shipments WHERE created_day < ?').run(start);
+      const expired = "SELECT sid, fba_shipment_id FROM shipments WHERE data_mode='live' AND created_day < ?";
+      const legs = 'SELECT id FROM shipment_legs WHERE (sid, fba_shipment_id) IN (' + expired + ')';
+      for (const table of ['leg_carrier_bindings', 'leg_pricing']) {
+        this.db.prepare('DELETE FROM ' + table + ' WHERE leg_id IN (' + legs + ')').run(start);
+      }
+      this.db.prepare('DELETE FROM shipment_legs WHERE (sid, fba_shipment_id) IN (' + expired + ')').run(start);
+      return this.db.prepare("DELETE FROM shipments WHERE data_mode='live' AND created_day < ?").run(start).changes;
+    });
+  }
+
+  saveShipmentExpense(input) {
+    const values = expenseValues(input);
+    const sid = String(input.sid), id = String(input.fbaShipmentId);
+    return this.transaction(() => {
+      const destination = this.db.prepare('SELECT dest_country FROM shipments WHERE sid=? AND fba_shipment_id=?').get(sid,id);
+      if (!destination) throw Error('货件不存在');
+      if (customsScope(destination.dest_country) === 'other') {
+        if (BigInt(values[4] || 0) !== 0n) throw Error('非欧洲货件无需代报关费');
+        values[4] = null;
+      }
+      const existing = this.db.prepare('SELECT version FROM shipment_expenses WHERE sid=? AND fba_shipment_id=?').get(sid,id);
+      if ((existing?.version || 0) !== input.expectedVersion) {
+        const error = Error('本票费用已被其他人更新，请重新打开核对后保存');
+        error.statusCode = 409;
+        throw error;
+      }
+      this.db.prepare(`INSERT INTO shipment_expenses (sid,fba_shipment_id,currency,unit,rate,manual_weight,customs_minor,other_minor,direct_minor,version) VALUES (?,?,?,?,?,?,?,?,?,1)
+        ON CONFLICT(sid,fba_shipment_id) DO UPDATE SET currency=excluded.currency,unit=excluded.unit,
+        rate=excluded.rate,manual_weight=excluded.manual_weight,customs_minor=excluded.customs_minor,
+        other_minor=excluded.other_minor,direct_minor=excluded.direct_minor,version=shipment_expenses.version+1`).run(sid,id,...values);
+      return {version:input.expectedVersion+1};
+    });
+  }
+
+  replaceAccounts(groups) {
+    const mappings = new Map();
+    for (const group of groups) {
+      for (const shop of group.store_list) {
+        if (!shop.store_id || !shop.seller_id) continue;
+        const sid = String(shop.store_id), id = String(shop.seller_id);
+        if (mappings.has(sid) && mappings.get(sid).id !== id) throw Error('店铺对应多个领星账号');
+        mappings.set(sid, {id, name: String(shop.store_name || sid)});
+      }
+    }
+    this.transaction(() => {
+      this.db.exec('DELETE FROM logistics_accounts');
+      const insert = this.db.prepare('INSERT INTO logistics_accounts VALUES (?, ?, ?)');
+      for (const [sid, shop] of mappings) insert.run(sid, shop.id, shop.name);
+    });
+  }
+
+  listAccounts() {
+    return this.db.prepare(`
+      SELECT COALESCE(a.account_id, 'sid-' || s.sid) AS id,
+             GROUP_CONCAT(DISTINCT COALESCE(a.shop_name, s.sid)) AS shops, COUNT(*) AS count
+      FROM shipments s LEFT JOIN logistics_accounts a ON a.sid=s.sid
+      GROUP BY 1 ORDER BY shops`).all();
   }
 
   getCursor(sid, windowKey) {
@@ -400,7 +564,9 @@ export class LogisticsStore {
         batch_group_id = excluded.batch_group_id,
         shipment_name = excluded.shipment_name,
         dest_fc = excluded.dest_fc,
-        dest_country = COALESCE(shipments.dest_country, excluded.dest_country),
+        dest_country = CASE WHEN EXISTS (SELECT 1 FROM shipment_evidence_log ev
+          WHERE ev.sid=shipments.sid AND ev.fba_shipment_id=shipments.fba_shipment_id AND ev.dest_country IS NOT NULL)
+          THEN shipments.dest_country ELSE COALESCE(excluded.dest_country, shipments.dest_country) END,
         dest_timezone = COALESCE(shipments.dest_timezone, excluded.dest_timezone),
         route_lane = COALESCE(shipments.route_lane, excluded.route_lane),
         service_level = excluded.service_level,
@@ -493,6 +659,22 @@ export class LogisticsStore {
           }
         }
 
+        if (dataMode === 'live') {
+          const cancelled = this.db.prepare('SELECT source_version,source_updated_at FROM cancelled_shipments WHERE sid=? AND fba_shipment_id=?').get(s.sid,s.fbaShipmentId);
+          if (cancelled && (s.sourceVersion < cancelled.source_version ||
+              (s.sourceVersion === cancelled.source_version && String(s.sourceUpdatedAt) <= cancelled.source_updated_at))) {
+            skippedStale++;
+            continue;
+          }
+          if (isCancelledShipment(s.sourceStatus)) {
+            this.removeCancelledShipment(s.sid,s.fbaShipmentId,s.sourceVersion,s.sourceUpdatedAt,s.createdDay);
+            insertedOrUpdated++;
+            continue;
+          }
+          if (cancelled && !s.sourceStatus) continue;
+          if (cancelled) this.db.prepare('DELETE FROM cancelled_shipments WHERE sid=? AND fba_shipment_id=?').run(s.sid,s.fbaShipmentId);
+        }
+
         upsertShipment.run(
           s.sid, s.fbaShipmentId, s.shipmentSn, s.planId, s.batchGroupId, s.shipmentName,
           s.destFc, s.destCountry, s.destTimezone, s.routeLane, s.serviceLevel,
@@ -503,6 +685,8 @@ export class LogisticsStore {
           s.warningDefectAmount != null ? String(s.warningDefectAmount) : null, s.warningDefectCurrency,
           s.sourceVersion, s.sourceUpdatedAt, s.collectedAt, s.mappingVersion, JSON.stringify(s.provenance), dataMode
         );
+        this.db.prepare('UPDATE shipments SET created_day=COALESCE(?,created_day), source_status=COALESCE(?,source_status),receipt_json=COALESCE(?,receipt_json) WHERE sid=? AND fba_shipment_id=?')
+          .run(s.createdDay || null, s.sourceStatus || null, s.receipt ? JSON.stringify(s.receipt) : null, s.sid, s.fbaShipmentId);
         insertedOrUpdated += 1;
 
         for (const leg of s.legs) {
@@ -555,6 +739,7 @@ export class LogisticsStore {
             }
           }
         }
+        this.removeReplacedPlaceholder.run(s.sid,s.fbaShipmentId);
       }
 
       // Cross-page / cross-sync guard: if multiple FBA shipments share the same (sid, shipment_sn)
@@ -898,6 +1083,11 @@ export class LogisticsStore {
 
     return this.transaction(() => {
       const dupName = this.db.prepare('SELECT * FROM carriers WHERE normalized_name = ?').get(normalizedName);
+      if (dupName?.archived) {
+        this.db.prepare('UPDATE carriers SET archived=0, note=COALESCE(?,note), updated_at=? WHERE id=?')
+          .run(note?.trim()||null,now,dupName.id);
+        return {carrier:this.listCarriers().find(c=>c.id===dupName.id)};
+      }
       if (dupName) {
         const err = new Error(`物流服务商「${cleanedName}」已存在（ID: ${dupName.id}）`);
         err.statusCode = 409;
@@ -974,9 +1164,11 @@ export class LogisticsStore {
   listCarriers() {
     const dirRows = this.db.prepare('SELECT * FROM carriers ORDER BY created_at DESC, name ASC').all();
     const byId = new Map();
-    const byNormName = new Set();
+    const byNormName = new Set(dirRows.map(r=>r.normalized_name));
+    const archivedIds = new Set(dirRows.filter(r=>r.archived).map(r=>r.id));
 
     for (const r of dirRows) {
+      if(r.archived)continue;
       byId.set(r.id, {
         id: r.id,
         name: r.name,
@@ -986,7 +1178,7 @@ export class LogisticsStore {
         createdBy: r.created_by,
         createdAt: r.created_at
       });
-      byNormName.add(r.normalized_name);
+
     }
 
     const legCarriers = this.db.prepare(`
@@ -999,7 +1191,7 @@ export class LogisticsStore {
 
     for (const lc of legCarriers) {
       const norm = String(lc.carrier_name || lc.carrier_id).trim().replace(/\s+/g, ' ').toLowerCase();
-      if (byId.has(lc.carrier_id) || byNormName.has(norm)) continue;
+      if (archivedIds.has(lc.carrier_id) || byId.has(lc.carrier_id) || byNormName.has(norm)) continue;
       byId.set(lc.carrier_id, {
         id: lc.carrier_id,
         name: lc.carrier_name || lc.carrier_id,
@@ -1013,6 +1205,27 @@ export class LogisticsStore {
     }
 
     return [...byId.values()];
+  }
+
+  removeCarrier(id) {
+    return this.transaction(()=>{
+      const carrier=this.listCarriers().find(c=>c.id===id);
+      if(!carrier){
+        if(this.db.prepare('SELECT 1 FROM carriers WHERE id=? AND archived=1').get(id))return {removed:true};
+        const error=new Error('未找到该服务商');
+        error.statusCode=404;
+        throw error;
+      }
+      const now=new Date().toISOString();
+      if(carrier.inDirectory){
+        this.db.prepare('UPDATE carriers SET archived=1,updated_at=? WHERE id=?').run(now,id);
+      }else{
+        const norm=carrier.name.trim().replace(/\s+/g,' ').toLowerCase();
+        this.db.prepare(`INSERT INTO carriers(id,name,normalized_name,source,created_at,updated_at,archived)
+          VALUES (?,?,?,'lingxing_source',?,?,1)`).run(id,carrier.name,norm,now,now);
+      }
+      return {removed:true};
+    });
   }
 
   findConfirmedStatementForLeg(legId) {
@@ -1113,7 +1326,8 @@ export class LogisticsStore {
 
       // Resolve target carrier from unified directory (manual directory OR existing source carrier)
       const allCarriers = this.listCarriers();
-      const target = allCarriers.find(c => c.id === String(carrierId).trim());
+      const target = allCarriers.find(c => c.id === String(carrierId).trim()) ||
+        (prevBinding?.carrier_id===carrierId ? {id:carrierId,name:prevBinding.carrier_name} : null);
       if (!target) {
         const err = new Error(`未找到物流服务商 ID: ${carrierId}，请先在服务商名录中新增`);
         err.statusCode = 404;
@@ -1550,10 +1764,30 @@ export class LogisticsStore {
   /**
    * List enriched shipments with legs, pricing, arrival evaluation, and verified/pending defect fee sums.
    */
-  listShipments({ sid, planId, batchGroupId, carrierId, status, limit = 500, offset = 0, now = new Date().toISOString() } = {}) {
+  listShipments({ sid, account, planId, batchGroupId, carrierId, status, sourceStatus, search, pendingExpense = false, limit = 500, offset = 0, now = new Date().toISOString() } = {}) {
     const conds = [];
     const params = [];
     if (sid && sid !== 'all') { conds.push('s.sid = ?'); params.push(String(sid)); }
+    if (account && account !== 'all') {
+      conds.push("COALESCE((SELECT a.account_id FROM logistics_accounts a WHERE a.sid=s.sid), 'sid-' || s.sid) = ?");
+      params.push(account);
+    }
+    if (sourceStatus) {
+      conds.push('s.source_status = ?');
+      params.push(sourceStatus);
+    }
+    if (status === 'unplanned') conds.push("COALESCE(s.plan_id,'') = ''");
+    else if (status && status !== 'all') {
+      conds.push('arrival_status(s.promised_start,s.promised_end,s.dest_timezone,s.signed_at,s.first_received_at,s.putaway_at,s.actual_delivered_at,s.actual_event_source,?) = ?');
+      params.push(now, status);
+    }
+    if (search) {
+      conds.push(`(instr(lower(concat_ws(' ',s.fba_shipment_id,coalesce(nullif(s.plan_id,''),'无计划'),s.shipment_sn,s.dest_fc)),?) > 0 OR EXISTS (
+        SELECT 1 FROM shipment_legs l LEFT JOIN leg_carrier_bindings b ON b.leg_id=l.id
+        WHERE l.sid=s.sid AND l.fba_shipment_id=s.fba_shipment_id AND
+        instr(lower(concat_ws(' ',coalesce(b.carrier_name,l.carrier_name),coalesce(b.carrier_id,l.carrier_id),coalesce(b.manual_tracking_no,l.tracking_no))),?) > 0))`);
+      params.push(search.toLowerCase(), search.toLowerCase());
+    }
     if (planId) { conds.push('s.plan_id = ?'); params.push(String(planId)); }
     if (batchGroupId) { conds.push('s.batch_group_id = ?'); params.push(String(batchGroupId)); }
     if (carrierId) {
@@ -1566,13 +1800,18 @@ export class LogisticsStore {
       params.push(String(carrierId));
     }
     const where = conds.length ? 'WHERE ' + conds.join(' AND ') : '';
-    const totalRow = this.db.prepare(`SELECT COUNT(*) AS cnt FROM shipments s ${where}`).get(...params);
+    const from = 'FROM shipments s LEFT JOIN shipment_expenses e USING(sid,fba_shipment_id) LEFT JOIN source_tracking tr USING(sid,fba_shipment_id) LEFT JOIN shipment_followups f USING(sid,fba_shipment_id) LEFT JOIN (SELECT sid,fba_shipment_id,SUM(minor) source_minor,GROUP_CONCAT(DISTINCT shipment_sn) source_refs FROM source_freight_lines GROUP BY sid,fba_shipment_id) sf USING(sid,fba_shipment_id)';
+    const needsFreight = "(coalesce(sf.source_minor,0)<=0 OR coalesce(e.currency,'CNY')<>'CNY')";
+    const missing = `((${needsFreight} AND e.direct_minor IS NULL AND e.rate IS NULL) OR customs_scope(s.dest_country)='unknown' OR (customs_scope(s.dest_country)='europe' AND e.customs_minor IS NULL) OR (${needsFreight} AND e.direct_minor IS NULL AND e.manual_weight IS NULL AND (s.settlement_blocked=1 OR coalesce(s.weight_unit,'')<>e.unit OR coalesce(cast(s.weight_scaled AS INTEGER),0)<=0)))`;
+    const totalRow = this.db.prepare(`SELECT COUNT(*) AS cnt, COUNT(CASE WHEN ${missing} THEN 1 END) AS pending ${from} ${where}`).get(...params);
+    const scopedWhere = pendingExpense ? where + (where ? ' AND ' : ' WHERE ') + missing : where;
+    const counts = {total:Number(pendingExpense ? totalRow.pending : totalRow.cnt), pendingExpenseCount:Number(totalRow.pending)};
     const rows = this.db.prepare(
-      `SELECT s.* FROM shipments s ${where} ORDER BY s.source_updated_at DESC, s.fba_shipment_id ASC LIMIT ? OFFSET ?`
+      `SELECT s.*,f.response AS follow_response,f.memo AS follow_memo,f.location AS follow_location,f.event_at AS follow_event_at,tr.location AS tracking_location,tr.event_at AS tracking_at,tr.order_no AS tracking_order,sf.source_minor,sf.source_refs,e.currency AS exp_currency,e.unit AS exp_unit,e.rate AS exp_rate,e.manual_weight,e.direct_minor,e.customs_minor,e.other_minor,e.version AS exp_version ${from} ${scopedWhere} ORDER BY s.source_updated_at DESC, s.fba_shipment_id ASC, s.sid ASC LIMIT ? OFFSET ?`
     ).all(...params, Number(limit), Number(offset));
 
     if (!rows.length) {
-      return { total: Number(totalRow.cnt), items: [] };
+      return { ...counts, items: [] };
     }
 
     const legStmt = this.db.prepare(`
@@ -1615,7 +1854,7 @@ export class LogisticsStore {
         actualEventSource: s.actual_event_source,
         now
       });
-      if (status && status !== 'all' && arrival.status !== status) continue;
+
 
       const legs = legStmt.all(s.sid, s.fba_shipment_id).map(l => {
         const effectiveCarrierId = l.b_carrier_id || l.carrier_id;
@@ -1693,6 +1932,11 @@ export class LogisticsStore {
         sid: s.sid,
         fbaShipmentId: s.fba_shipment_id,
         shipmentSn: s.shipment_sn,
+        sourceStatus: s.source_status,
+        followup:{response:s.follow_response,memo:s.follow_memo,...(s.tracking_location && (!s.follow_location || s.tracking_at.slice(0,10)>s.follow_event_at)
+          ? {location:s.tracking_location,eventAt:s.tracking_at,source:'领星头程轨迹',orderNo:s.tracking_order}
+          : {location:s.follow_location,eventAt:s.follow_event_at,source:s.follow_location?'人工跟进':null})},
+        expense: shipmentExpense(s),
         planId: s.plan_id,
         batchGroupId: s.batch_group_id,
         shipmentName: s.shipment_name,
@@ -1701,6 +1945,8 @@ export class LogisticsStore {
         destTimezone: s.dest_timezone,
         routeLane: s.route_lane,
         serviceLevel: s.service_level,
+        receipt: s.receipt_json ? JSON.parse(s.receipt_json) : null,
+        createdDay: s.created_day,
         shippedAt: s.shipped_at,
         promisedStart: s.promised_start,
         promisedEnd: s.promised_end,
@@ -1730,14 +1976,14 @@ export class LogisticsStore {
       });
     }
 
-    return { total: status && status !== 'all' ? items.length : Number(totalRow.cnt), items };
+    return { ...counts, items };
   }
 
   /**
    * Batch / plan grouping summary (US same-plan anomaly detection).
    */
-  listBatches({ sid, now = new Date().toISOString() } = {}) {
-    const { items } = this.listShipments({ sid, limit: 5000, offset: 0, now });
+  listBatches({ sid, account, now = new Date().toISOString() } = {}) {
+    const { items } = this.listShipments({ sid, account, limit: 5000, offset: 0, now });
     const groups = new Map();
     for (const item of items) {
       if (!item.batchGroupId) continue; // Shipments without planId/batchGroupId are NOT merged by day!

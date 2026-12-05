@@ -40,8 +40,9 @@ export function connections(env=process.env,{fetchImpl=fetch,sourceFactory=globa
     return response.json();
   }
   return {
+    freightApi:()=>dataClient('api'),
     describe:()=>({selected,providers:Object.keys(settings).map(status)}),
-    source:{trackerTool:(tool,args)=>dataClient('mcp').trackerTool(tool,args),trackerRead,transport:selected.toUpperCase(),
+    source:{...(businessMcp && {report:(...args)=>businessMcp.business(...args)}),trackerTool:(tool,args)=>dataClient('mcp').trackerTool(tool,args),trackerRead,transport:selected.toUpperCase(),
       read:(...args)=>dataClient().read(...args),orderDetails:(...args)=>dataClient().orderDetails(...args),
       convertServiceFee:(...args)=>dataClient().convertServiceFee(...args)},
     async check(id){

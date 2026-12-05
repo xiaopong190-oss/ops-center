@@ -1,8 +1,12 @@
+import {shipmentTransportReader} from './transport-events.mjs';
 // HTTP API router for /api/logistics/* mounted on the shared gateway (shared/server.mjs).
 
-import {startDailyReads} from './cadence.mjs';
-import {retentionWindow} from './retention.mjs';
 import { openLogisticsStore } from './store.mjs';
+import {freightWriter} from './write-freight.mjs';
+import {fulfillmentBoard,saveFollowup} from './board.mjs';
+import { listInboundFees,listPlacementFees } from './inbound-fees.mjs';
+import { retentionWindow } from './retention.mjs';
+import { startShipmentUpdates } from './updates.mjs';
 import { syncAllShops } from './sync.mjs';
 import { createDemoLogisticsClient, seedDemoPricingAndFees } from './demo-data.mjs';
 import {
@@ -41,20 +45,28 @@ async function readJsonBody(req, maxBytes = 1024 * 1024) {
 export function createLogisticsRouter({ directory, client = null, providers = null, demo = false, enableScheduler = true }) {
   // Physically isolate demo ledger from live ledger
   const store = openLogisticsStore(directory, demo ? 'logistics-demo.db' : 'logistics-live.db');
+  const readTransport = shipmentTransportReader(store,client);
+  const writeFreight=freightWriter(store,providers);
   const scheduler = demo && enableScheduler ? startMonthlyScheduler(store) : null;
   let activeSync = null;
-
-  async function readShipments() {
-    const {effectiveClient} = resolveClient('live');
-    const {start,end} = retentionWindow();
-    const result = await synchronize(effectiveClient,'live',start,end);
-    store.saveCursor('all','gateway-success',{lastOffset:result.shopCount,completed:true});
+  let prunedDay;
+  function enforceRetention() {
+    const window = retentionWindow();
+    if (!demo && prunedDay !== window.start) {
+      store.pruneBefore(window.start);
+      prunedDay = window.start;
+    }
+    return window;
   }
-  const updates = !demo && enableScheduler ? startDailyReads({
-    store, busy:() => Boolean(activeSync), configured:isLiveConfigured, stopping:{value:false},
-    status:{intervalHours:24,lastCheckedAt:null,error:null},
-    jobs:[['shipments','gateway-success','error',readShipments]]
-  }) : null;
+  enforceRetention();
+
+  const updates = !demo && enableScheduler && client?.read
+    ? startShipmentUpdates({client, store, busy: () => Boolean(activeSync), configured:isLiveConfigured,
+      async syncApi() {
+        const {start,end} = enforceRetention();
+        const result = await synchronize(client,'live',start,end);
+        store.saveCursor('all','gateway-success',{lastOffset:result.shopCount,completed:true});
+      }}) : null;
 
   function isLiveConfigured() {
     const desc = providers?.describe?.();
@@ -67,7 +79,7 @@ export function createLogisticsRouter({ directory, client = null, providers = nu
 
   function resolveClient(requestedMode) {
     if (!demo && requestedMode === 'demo') {
-      const err = new Error('真实服务模式禁止写入演示数据，请切换到演示实例或配置真实领星凭据');
+      const err = new Error('真实服务模式禁止写入演示数据，请使用真实领星同步');
       err.statusCode = 403;
       throw err;
     }
@@ -89,6 +101,12 @@ export function createLogisticsRouter({ directory, client = null, providers = nu
   }
 
   function synchronize(effectiveClient,dataMode,startDate,endDate,pageSize=200,seedDemoPricing=false){
+        if (dataMode === 'live') {
+          const window = enforceRetention();
+          startDate = startDate < window.start ? window.start : startDate;
+          endDate = endDate > window.end ? window.end : endDate;
+          if (endDate < startDate) throw Error('仅支持同步按领星创建日期计算的最近半年货件');
+        }
         activeSync ??= syncAllShops({
           client: effectiveClient,
           store,
@@ -97,6 +115,7 @@ export function createLogisticsRouter({ directory, client = null, providers = nu
           pageSize: pageSize,
           dataMode
         }).then(result => {
+          store.saveCursor('all','full-sync-success',{lastOffset:result.shopCount,completed:true});
           if (dataMode === 'demo' && seedDemoPricing) {
             seedDemoPricingAndFees(store);
           }
@@ -121,17 +140,32 @@ export function createLogisticsRouter({ directory, client = null, providers = nu
     }
 
     try {
+      const retention = enforceRetention();
+      if(path==='/api/logistics/transport-events' && req.method==='GET') {
+        const events = await readTransport(url.searchParams.get('sid'),url.searchParams.get('id'));
+        send(200,{events});
+        return true;
+      }
+      if(path==='/api/logistics/board' && req.method==='GET') {
+        send(200,fulfillmentBoard(store,url.searchParams.get('account'))); return true;
+      }
+      if(path==='/api/logistics/followup' && req.method==='POST') {
+        send(200,saveFollowup(store,await readJsonBody(req))); return true;
+      }
       // GET /api/logistics/overview
       if (path === '/api/logistics/overview' && req.method === 'GET') {
-        const stats = store.getStats();
+        const stats = summary();
         const cfg = store.getConfig();
         const liveConfigured = isLiveConfigured();
         send(200, {
           ...stats,
+          retention: demo ? null : retention,
+          accounts: store.listAccounts(),
+          inboundFeesSyncedAt:store.getCursor('all','inbound-defect-transactions')?.updated_at || null,
+          automaticUpdates: updates?.status || null,
+          monthlyCloseSource: demo ? null : '领星头程接口未提供关账状态，可手动生成对账草稿',
           demo,
           liveConfigured,
-          automaticUpdates:updates?.status || null,
-          monthlyCloseSource:demo ? null : '领星头程接口未提供关账状态，可手动生成对账草稿',
           config: cfg,
           suggestedSettlementMonth: previousMonthInTimezone(new Date().toISOString(), cfg.settlementTimezone)
         });
@@ -145,13 +179,13 @@ export function createLogisticsRouter({ directory, client = null, providers = nu
         const { effectiveClient, dataMode } = resolveClient(mode);
         if (!effectiveClient) {
           send(503, {
-            error: '领星真实凭据尚未配置，请在「API 与模型接入」配置后重试，或使用演示模式同步',
+            error: '领星真实凭据尚未配置，请在「API 与模型接入」配置后重试',
             liveConfigured: false
           });
           return true;
         }
-        const endDate = body.endDate || new Date().toISOString().slice(0, 10);
-        const startDate = body.startDate || new Date(Date.now() - 90 * 86400000).toISOString().slice(0, 10);
+        const endDate = body.endDate || retention.end;
+        const startDate = body.startDate || retention.start;
 
         const result = await synchronize(effectiveClient,dataMode,startDate,endDate,Number(body.pageSize)||200,body.seedDemoPricing!==false);
         send(200, result);
@@ -162,9 +196,13 @@ export function createLogisticsRouter({ directory, client = null, providers = nu
       if (path === '/api/logistics/shipments' && req.method === 'GET') {
         const result = store.listShipments({
           sid: url.searchParams.get('sid') || 'all',
+          account: url.searchParams.get('account'),
           planId: url.searchParams.get('planId') || undefined,
           batchGroupId: url.searchParams.get('batchGroupId') || undefined,
           carrierId: url.searchParams.get('carrierId') || undefined,
+          pendingExpense: url.searchParams.get('pendingExpense') === '1',
+          sourceStatus: url.searchParams.get('sourceStatus'),
+          search: url.searchParams.get('search')?.trim(),
           status: url.searchParams.get('status') || 'all',
           limit: Number(url.searchParams.get('limit') || 500),
           offset: Number(url.searchParams.get('offset') || 0),
@@ -206,6 +244,11 @@ export function createLogisticsRouter({ directory, client = null, providers = nu
       // GET /api/logistics/carriers
       if (path === '/api/logistics/carriers' && req.method === 'GET') {
         send(200, { carriers: store.listCarriers() });
+        return true;
+      }
+
+      if (path === '/api/logistics/carriers' && req.method === 'DELETE') {
+        send(200,store.removeCarrier(url.searchParams.get('id')));
         return true;
       }
 
@@ -262,10 +305,22 @@ export function createLogisticsRouter({ directory, client = null, providers = nu
       // GET /api/logistics/batches
       if (path === '/api/logistics/batches' && req.method === 'GET') {
         const batches = store.listBatches({
+          account: url.searchParams.get('account'),
           sid: url.searchParams.get('sid') || 'all',
           now: url.searchParams.get('now') || undefined
         });
         send(200, { batches });
+        return true;
+      }
+
+      if(path==='/api/logistics/write-freight' && req.method==='POST'){
+        if(demo||!providers?.freightApi)throw Error('此实例未接入领星运费写回');
+        if(!req.headers['content-type']?.startsWith('application/json'))throw Error('写回需要 JSON 请求');
+        send(200,await writeFreight(await readJsonBody(req)));
+        return true;
+      }
+      if (path === '/api/logistics/shipment-expense' && req.method === 'POST') {
+        send(200, store.saveShipmentExpense(await readJsonBody(req)));
         return true;
       }
 
@@ -297,6 +352,11 @@ export function createLogisticsRouter({ directory, client = null, providers = nu
         return true;
       }
 
+      if (path === '/api/logistics/inbound-defect-fees' && req.method === 'GET') {
+        send(200,{lines:listInboundFees(store),placement:{lines:listPlacementFees(store),
+          syncedAt:store.getCursor('all','inbound-placement-transactions')?.updated_at || null}});
+        return true;
+      }
       // GET /api/logistics/defect-fees
       if (path === '/api/logistics/defect-fees' && req.method === 'GET') {
         const fees = store.listDefectFees({
@@ -430,23 +490,20 @@ export function createLogisticsRouter({ directory, client = null, providers = nu
     }
   }
 
+  function summary() {
+    enforceRetention();
+    const stats=store.getStats();
+    return {...stats, defectRecordCount:stats.feeCount+listInboundFees(store).length,
+      lastSuccessfulSyncAt:['full-sync-success','gateway-success','shipment-modified-v4']
+            .map(key=>store.getCursor('all',key)).filter(cursor=>cursor?.completed)
+            .map(cursor=>cursor.updated_at).sort().at(-1) || null};
+  }
+
   function close() {
     scheduler?.stop?.();
     if (updates) updates.stop().finally(() => store.close());
     else store.close();
   }
 
-  return { handle, store, scheduler, close, async syncLive(start,end){
-    if (activeSync) return activeSync;
-    if (updates) {
-      await updates.tick();
-      const last = store.getCursor('all','gateway-success');
-      if (updates.status.error || !last) throw Error(updates.status.error || '物流同步尚未成功');
-      return {shopCount:last.last_offset,syncedAt:last.updated_at};
-    }
-    const {effectiveClient}=resolveClient('live');
-    if(!effectiveClient)throw Error('领星物流连接未配置');
-    return synchronize(effectiveClient,'live',start,end);
-  } };
+  return {handle,store,scheduler,close,summary};
 }
-

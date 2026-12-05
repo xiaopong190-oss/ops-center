@@ -315,7 +315,7 @@ test('有效服务商统一用于货件、运费、评级和未确认账单，�
   assert.equal(fees[0].carrier_id, 'CARRIER-OLD');
 
   // Ratings reflect April under newCarrier and May under CARRIER-OLD
-  const ratings = queryCarrierRatings(store).ratings;
+  const ratings = queryCarrierRatings(store,{now:'2026-06-30'}).ratings;
   assert.ok(ratings.some(r => r.carrierId === newCarrier.id && r.totalShipments === 1));
   assert.ok(ratings.some(r => r.carrierId === 'CARRIER-OLD' && r.totalShipments === 1));
 });
@@ -398,4 +398,19 @@ test('移除工具栏 API 快捷入口、保留全局菜单、仅用 providers.s
   assert.equal(createRes.status, 200);
   const listRes = await (await fetch(baseConf + '/api/logistics/carriers')).json();
   assert.ok(listRes.carriers.some(c => c.name === 'HTTP 测试物流商'));
+});
+test('移出名录后保留货件归属，重同步不会恢复选项，同名重建复用原编号',async t=>{
+  const {store}=await withTempStore(t);
+  const shipment=mapLingxingShipment({sid:101,shipment_id:'FBA-DEL',carrier_id:'source-12',carrier_name:'源服务商'},null,{sid:'101'});
+  store.upsertShipmentsPage([shipment]);
+  const id=store.createCarrier({name:'名录服务商'}).carrier.id;
+  const leg=store.listShipments({}).items[0].legs[0];
+  store.bindLegCarrier({legId:leg.id,carrierId:id});
+  store.removeCarrier(id);store.removeCarrier('source-12');
+  store.upsertShipmentsPage([shipment]);
+  assert.deepEqual(store.listCarriers(),[]);
+  assert.equal(store.listShipments({}).items[0].legs[0].carrierId,id);
+  assert.equal(store.removeCarrier(id).removed,true);
+  assert.equal(store.createCarrier({name:'名录服务商'}).carrier.id,id);
+  assert.equal(store.createCarrier({name:'源服务商'}).carrier.id,'source-12');
 });

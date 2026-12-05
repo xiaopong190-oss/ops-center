@@ -40,8 +40,25 @@
             <option value="all">全部店铺</option>
           </select>
         </label>
-        <button type="button" class="ghost-link" id="home-playback" aria-controls="order-atlas home-modules">播放全部</button>
-        <a class="ghost-link" href="./connections.html">API 与模型接入</a>
+        <div class="home-toolbar-actions">
+          <button type="button" class="toolbar-icon" id="home-playback" aria-label="播放全部" title="播放全部" aria-controls="order-atlas home-modules">
+            <svg viewBox="0 0 24 24" aria-hidden="true">
+              <path data-icon="play" d="M8 5.5 19 12 8 18.5Z"/>
+              <path data-icon="pause" d="M9 5v14m6-14v14"/>
+            </svg>
+          </button>
+          <a class="toolbar-icon" href="./connections.html" aria-label="API 与模型接入" title="API 与模型接入">
+            <svg viewBox="0 0 24 24" aria-hidden="true">
+              <path d="M9 3v5m6-5v5M7 8h10v4a5 5 0 0 1-10 0V8m5 9v4"/>
+            </svg>
+          </a>
+          <button type="button" class="toolbar-icon" id="home-fullscreen" aria-label="进入全屏" title="进入全屏">
+            <svg viewBox="0 0 24 24" aria-hidden="true">
+              <path data-icon="expand" d="M9 4H4v5m11-5h5v5m0 6v5h-5m-6 0H4v-5"/>
+              <path data-icon="contract" d="M4 9h5V4m11 5h-5V4m0 16v-5h5m-11 5v-5H4"/>
+            </svg>
+          </button>
+        </div>
       </div>
     </header>
 

@@ -38,6 +38,69 @@ async function checkGlobalMenu(page) {
   }
 }
 
+async function checkHomeShortcuts(page) {
+  const toolbar = page.locator('.home-toolbar-actions');
+  const play = toolbar.locator('#home-playback');
+  const api = toolbar.getByRole('link', {name: 'API 与模型接入', exact: true});
+  const fullscreen = toolbar.locator('#home-fullscreen');
+  const menu = page.locator('#global-panel');
+  const menuFullscreen = menu.locator('.fullscreen-toggle');
+  const originalViewport = page.viewportSize();
+
+  for (const viewport of [originalViewport, {width: 375, height: 720}]) {
+    await page.setViewportSize(viewport);
+    for (const shortcut of [play, api, fullscreen]) {
+      assert.equal((await shortcut.textContent()).trim(), '');
+      assert.ok(await shortcut.locator('svg').isVisible());
+      const box = await shortcut.boundingBox();
+      assert.ok(box && box.x >= 0 && box.x + box.width <= viewport.width, '快捷图标在视口内');
+    }
+  }
+  await page.setViewportSize(originalViewport);
+
+  assert.equal(await play.getAttribute('aria-label'), '播放全部');
+  await play.click();
+  assert.equal(await play.getAttribute('aria-label'), '暂停全部');
+  assert.equal(await page.locator('.page-shell').getAttribute('data-home-playing'), 'true');
+  assert.ok(await play.locator('[data-icon="pause"]').isVisible());
+  await play.click();
+  assert.equal(await play.getAttribute('aria-label'), '播放全部');
+  assert.equal(await page.locator('.page-shell').getAttribute('data-home-playing'), 'false');
+  assert.ok(await play.locator('[data-icon="play"]').isVisible());
+
+  async function checkFullscreen(active) {
+    await page.waitForFunction(expected => {
+      const button = document.getElementById('home-fullscreen');
+      return (document.fullscreenElement === document.documentElement) === expected &&
+        button.dataset.fullscreen === String(expected);
+    }, active);
+    const label = active ? '退出全屏' : '进入全屏';
+    assert.equal(await fullscreen.getAttribute('aria-label'), label);
+    assert.ok((await menuFullscreen.textContent()).includes(label));
+    assert.ok(await fullscreen.locator(active ? '[data-icon="contract"]' : '[data-icon="expand"]').isVisible());
+  }
+
+  await checkFullscreen(false);
+  assert.ok(await fullscreen.isEnabled(), '测试浏览器必须支持真实的全屏 API');
+  await fullscreen.click();
+  await checkFullscreen(true);
+  await page.keyboard.press('Escape');
+  await checkFullscreen(false);
+
+  await page.getByRole('button', {name: '全局菜单', exact: true}).click();
+  await menuFullscreen.click();
+  await checkFullscreen(true);
+  await menu.waitFor({state: 'hidden'});
+  await fullscreen.click();
+  await checkFullscreen(false);
+
+  await api.click();
+  await page.waitForURL('**/system/connections.html');
+  await page.locator('#providers button').first().waitFor();
+  await page.goBack();
+  await toolbar.waitFor();
+}
+
 const {chromium} = createRequire(import.meta.url)(process.env.PLAYWRIGHT_PATH || 'playwright');
 const directory = await mkdtemp(join(tmpdir(), 'analysis-browser-'));
 const shopLabel = '演示 <b>品牌</b> & 门店';
@@ -64,7 +127,8 @@ try {
   const home = await context.newPage();
   await home.goto(origin + '/system/');
   await checkGlobalMenu(home);
-  console.log('PASS /system/');
+  await checkHomeShortcuts(home);
+  console.log('PASS /system/ · 首页图标、全屏与 Esc');
   await home.selectOption('#shop-filter', '101');
   const links = await home.locator('.module-link').evaluateAll(nodes => nodes.map(n => n.href));
   assert.equal(new Set(links).size, 6);

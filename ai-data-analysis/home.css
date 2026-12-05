@@ -146,25 +146,58 @@ a:focus-visible {
   outline-offset: 2px;
 }
 
-.ghost-link {
-  display: inline-flex;
+.home-toolbar-actions {
+  display: flex;
   align-items: center;
+  gap: 8px;
+}
+
+.toolbar-icon {
+  box-sizing: border-box;
+  display: grid;
+  place-items: center;
+  flex: 0 0 auto;
+  width: 40px;
   height: 40px;
-  padding: 0 14px;
+  padding: 0;
   border: 1px solid var(--border-strong);
   border-radius: 8px;
   background: var(--surface-sub);
   color: var(--text-soft);
-  font-size: 13px;
-  transition: border-color 0.15s ease, background-color 0.15s ease;
+  cursor: pointer;
 }
 
-.ghost-link:hover,
-.ghost-link:focus-visible {
+.toolbar-icon svg {
+  width: 20px;
+  height: 20px;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 1.8;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+  pointer-events: none;
+}
+
+.toolbar-icon:not(:disabled):hover {
   border-color: var(--cyan);
   background: rgba(34, 211, 238, 0.08);
   color: var(--cyan-soft);
 }
+
+.toolbar-icon:focus-visible {
+  outline: 2px solid var(--cyan);
+  outline-offset: 2px;
+}
+
+.toolbar-icon:disabled { cursor: not-allowed; opacity: 0.5; }
+
+#home-playback [data-icon="pause"],
+#home-fullscreen [data-icon="contract"],
+.page-shell[data-home-playing="true"] #home-playback [data-icon="play"],
+#home-fullscreen[data-fullscreen="true"] [data-icon="expand"] { display: none; }
+
+.page-shell[data-home-playing="true"] #home-playback [data-icon="pause"],
+#home-fullscreen[data-fullscreen="true"] [data-icon="contract"] { display: inline; }
 
 /* 同步提示横幅 */
 .sync-banner {

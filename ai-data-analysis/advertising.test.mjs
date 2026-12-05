@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {readAdvertising} from './shared/advertising-report.mjs';
-import {groups, scoped, totals, ratio} from './advertising-metrics.mjs';
+import {entityKey, groups, scoped, totals, ratio, reviewEvidence} from './advertising-metrics.mjs';
 const master={shops:[{sid:'1',currency:'EUR'}],mode:'live'};
 const query={sid:'1',start:'2026-11-01',end:'2026-11-30',basis:'keyword'};
 const row={profile_id:'8',campaign_id:'c',ad_group_id:'g',keyword_id:'k',keyword_text:'同名',spends:'3',sales:'4',orders:'0',impressions:'5',clicks:'1'};
@@ -24,4 +24,23 @@ test('无账户、跨店和不完整分页均不能产生虚假汇总',async()=>
     const client={business:async t=>t==='ad_auth_shops'?{data:[{sid:1,profile_id:8}]}:{recordsFiltered:2,data}};
     await assert.rejects(readAdvertising(master,client,query));
   }
+});
+test('关键词复盘证据只覆盖选择的层级，并保留实体 ID 和同口径指标',()=>{
+  const selected={profile:'8',campaign:'c',campaignName:'活动甲',group:'g',groupName:'广告组甲',
+    keyword:'k',keywordName:'同名词',spend:3,sales:4,orders:1,impressions:5,clicks:1};
+  const rows=[selected,{...selected,campaign:'c2',campaignName:'活动乙',spend:40}];
+  const filters=Object.fromEntries(['campaign','group','keyword'].map(level=>[level,entityKey(selected,level)]));
+  const matched=scoped(rows,filters);
+  const evidence=reviewEvidence({scope:query,filters,shop:'测试店铺',currency:'EUR',rows:matched,metrics:totals(matched)});
+  assert.deepEqual(evidence.已选对象,{
+    广告活动:{ID:'c',名称:'活动甲'},广告组:{ID:'g',名称:'广告组甲'},关键词:{ID:'k',名称:'同名词'}
+  });
+  assert.deepEqual(evidence.覆盖,{广告活动:1,广告组:1,关键词:1});
+  assert.deepEqual(evidence.范围,query);
+  assert.deepEqual(evidence.筛选,filters);
+  assert.equal(evidence.明细条数,1);
+  assert.equal(evidence.数值.spend,3);
+  assert.equal(evidence.ACOS百分比,75);
+  assert.equal(evidence.ROAS,4/3);
+  assert.doesNotMatch(JSON.stringify(evidence),/活动乙/);
 });

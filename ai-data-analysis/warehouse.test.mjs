@@ -402,7 +402,7 @@ test('未来回收比较允许三种方案获胜，缺少资格或报价时保�
 
 test('Amazon 研究强制检索并核验官方引用，普通模型请求沿用原协议',async()=>{
   let url='https://sell.amazon.com/blog/fba-inventory', request;
-  const provider=connections({OPENAI_API_KEY:'fixture',OPENAI_MODEL:'fixture'}, {fetchImpl:async(_,options)=>{
+  const provider=connections({OPENAI_API_KEY:'fixture-key',OPENAI_MODEL:'fixture-model'}, {fetchImpl:async(_,options)=>{
     request=JSON.parse(options.body);
     return Response.json({status:'completed',output:[{type:'web_search_call',status:'completed'},
       {type:'message',content:[{type:'output_text',text:'研究结果',annotations:[{type:'url_citation',url,title:'官方说明'}]}]}]});

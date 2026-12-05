@@ -20,6 +20,10 @@ MCP 先运行 npm ci --prefix ai-data-analysis。配置 LINGXING_MCP_URL 和三�
 
 将 connections.env.example 复制到仓库外的私有配置文件，填写需启用的服务。OPENAI_MODEL 填写当前账号具备调用权限的模型 ID。保存后用同一文件启动所需服务，例如 node --env-file=/path/to/private.env ai-data-analysis/demo.mjs 或 node --env-file=/path/to/private.env ai-data-analysis/shared/server.mjs。GET /api/connections 仅返回配置状态；POST /api/connections/check 接收 {"id":"api"}、{"id":"mcp"} 或 {"id":"llm"}。模型访问验证只读取模型信息，模型调用表单才会发起推理。
 
+Windows 的 4194 服务也可在本机窗口配置模型。在仓库根目录运行 `powershell.exe -NoProfile -STA -File ai-data-analysis/shared/openai-vault.ps1`，填写模型 ID 和 API 密钥并保存。配置由 Windows DPAPI 加密，保存在当前用户的 `%LOCALAPPDATA%\AIDataAnalysis\openai-model.dpapi`，保留在本机。服务读取的完整环境变量配置优先于本机加密配置。保存后到「API 与模型接入」验证模型访问。
+
+广告智控台的 AI 复盘使用所选店铺、周期、报表口径和投放层级。复盘页会列出已选活动、广告组、关键词及 ID，并展示当前范围的指标；点击「生成复盘」后，才把这些分析依据发送到全局模型。
+
 ### 服务商订单核算与监测
 
 `Main.dc.html` 提供经营大盘与订单、退款、监测、周月汇总、服务商 Tab。仅手动登记服务商订单参与核算，普通订单不自动加入。

@@ -5,6 +5,7 @@ import {alertEvidence} from './advertising-alert-evidence.mjs';
 import {productDiagnosisEvidence} from './advertising-diagnosis-evidence.mjs';
 import {localXiyouMarket} from './xiyou-market-mcp.mjs';
 import {advertisingAbaKeywords} from './advertising-aba-keywords.mjs';
+import {createAbaSchedule} from './advertising-aba-schedule.mjs';
 import {loadTrackerModules,loadTrackerShipments} from './tracker-modules.mjs';
 import {createTrackerSchedule} from './tracker-schedule.mjs';
 import {addTrackerModelSummary,summarizeTrackerCycle} from '../tracker-intelligence.mjs';
@@ -33,7 +34,7 @@ const trackerPage = new URL('../../modules/new-product-tracker/index.html',impor
 const systemFiles = new Set(['home.html','home.css','home.js','Main.dc.html','advertising.html','tracker.html','logistics.html','logistics.css','logistics.js','logistics-home.js','connections.html','connections.js','global-navigation.css','global-navigation.js','support.js','vendor/react.js','vendor/react-dom.js','warehouse.html','warehouse-home.js','warehouse-metrics.js','warehouse-table.mjs','warehouse-shared-tabs.mjs','warehouse.css','warehouse.js','warehouse-model.mjs','warehouse-ai.mjs','warehouse-native-review.js','finance-ledger.mjs']);
 for (const asset of ['advertising.css','advertising.js','advertising-metrics.mjs','advertising-write-paths.mjs',
   'advertising-management-ui.mjs','advertising-keyword-ui.mjs','advertising-keyword-analysis.mjs','advertising-negative-ui.mjs','advertising-refresh.mjs',
-  'advertising-alert-rules.mjs','advertising-alert-ui.mjs','advertising-diagnosis.mjs','advertising-diagnosis-ui.mjs']) systemFiles.add(asset);
+  'advertising-alert-rules.mjs','advertising-alert-ui.mjs','advertising-diagnosis.mjs','advertising-diagnosis-ui.mjs','advertising-aba-ui.mjs']) systemFiles.add(asset);
 systemFiles.add('tracker-trends.mjs');
 systemFiles.add('tracker-intelligence.mjs');
 export function service({directory,providers=connections(),client=providers.source,demo=false,loadModel,trackerClock,orderClock,orderPause,
@@ -56,7 +57,9 @@ export function service({directory,providers=connections(),client=providers.sour
     await writeFile(tmp,JSON.stringify(value),{mode:0o600});await rename(tmp,join(directory,file));
   }
   const xiyou=demo?null:localXiyouMarket(directory);
-  const abaKeywords=xiyou?advertisingAbaKeywords({read:readJson,write:persist,xiyou}):null;
+  const listSnapshots=()=>readdir(directory).catch(error=>{if(error.code==='ENOENT')return [];throw error;});
+  const abaKeywords=xiyou?advertisingAbaKeywords({read:readJson,write:persist,list:listSnapshots,xiyou}):null;
+  const abaSchedule=abaKeywords?createAbaSchedule({store:abaKeywords,read:readJson,write:persist}):null;
   const productDiagnosis=productDiagnosisEvidence({client,providers,demo,xiyou,abaKeywords});
   let published,initializing,syncing,lastError;
   async function collectMaster(){
@@ -236,6 +239,7 @@ export function service({directory,providers=connections(),client=providers.sour
       await initialize();
       if(await keywords.handle(req,url,send,published))return;
       if(await alerts.handle(req,url,send,published))return;
+      if(abaSchedule&&await abaSchedule.handle(req,url,send,published))return;
       if(await productDiagnosis.handle(req,url,send,published))return;
       if(await advertising.handle(req,url,send,published,origin))return;
       if(path==='/api/advertising/report' && req.method==='GET'){
@@ -389,6 +393,12 @@ export function service({directory,providers=connections(),client=providers.sour
   });
   server.once('listening',()=>initialize().then(()=>orders.start()).catch(error=>console.error('共享数据初始化失败',error.message)));
   server.once('close',()=>{orders.close();logistics.close();});
+  if(abaSchedule)server.once('listening',()=>{
+    const tick=()=>abaSchedule.tick().catch(()=>console.error('西柚 ABA 周报同步状态读取或保存失败'));
+    const timer=setInterval(tick,15*60_000),startup=setTimeout(tick,2500);
+    timer.unref();startup.unref();
+    server.once('close',()=>{clearInterval(timer);clearTimeout(startup);});
+  });
   function tickTracker(){
     if(!demo)schedule.tick().catch(error=>console.error('新品定时同步：'+error.message));
     if(!demo)schedule.analyze().catch(error=>console.error('新品周期分析：'+error.message));

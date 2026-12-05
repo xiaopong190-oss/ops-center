@@ -1,3 +1,4 @@
+import {performancePath,hourlyPath} from './tracker-reports.mjs';
 import {LingxingClient} from './lingxing.mjs';
 
 // Module clients never handle MCP sessions, provider tool names or API credentials.
@@ -18,6 +19,8 @@ export function globalSource(env){
   if(env.LINGXING_MCP_FBA_SHIPMENTS_TOOL)names['/erp/sc/data/fba_report/shipmentList']=env.LINGXING_MCP_FBA_SHIPMENTS_TOOL;
   if(env.LINGXING_MCP_FBA_DISPATCH_LIST_TOOL)names['/erp/sc/routing/storage/shipment/getInboundShipmentList']=env.LINGXING_MCP_FBA_DISPATCH_LIST_TOOL;
   if(env.LINGXING_MCP_FBA_DETAILS_TOOL)names['/erp/sc/routing/storage/shipment/getInboundShipmentListMwsDetail']=env.LINGXING_MCP_FBA_DETAILS_TOOL;
+  names[performancePath]='query_product_performance_asin_lists';
+  names[hourlyPath]='analytics_trend_hour_info';
   const url=new URL(env.LINGXING_MCP_URL);
   if(url.protocol!=='https:' && !(url.protocol==='http:' && ['localhost','127.0.0.1','[::1]'].includes(url.hostname)))throw Error('MCP 远程连接需使用 HTTPS');
   async function connect(){
@@ -41,7 +44,7 @@ export function mcpReader(names,connect){
       if(result.isError)throw Error('领星 MCP 工具调用失败');
       const reply=result.structuredContent??JSON.parse(result.content.find(c=>c.type==='text')?.text||'null');
       const codeBad=reply?.code!=null && String(reply.code)!=='0';
-      const dataOk=path==='/erp/sc/data/fba_report/shipmentList'
+      const dataOk=(path===hourlyPath || path===performancePath) ? Array.isArray(reply?.data?.list) : path==='/erp/sc/data/fba_report/shipmentList'
         ? Boolean(reply?.data && typeof reply.data==='object' && !Array.isArray(reply.data) && Array.isArray(reply.data.list))
         : path==='/erp/sc/routing/storage/shipment/getInboundShipmentList'
           ? Boolean(Array.isArray(reply?.data) || (reply?.data && typeof reply.data==='object' && Array.isArray(reply.data.list)))
@@ -57,5 +60,13 @@ export function mcpReader(names,connect){
       throw error;
     }
   }
-  return {transport:'MCP',read,orderDetails:ids=>read('/erp/sc/data/mws/orderDetail',{order_id:ids.join(',')})};
+  async function trackerTool(tool,args){
+    session??=connect();
+    const result=await (await session).callTool({name:tool,arguments:args});
+    if(result.isError)throw Error('领星明细调用失败');
+    const reply=result.structuredContent??JSON.parse(result.content.find(c=>c.type==='text').text);
+    if(reply.success===false || (reply.code!=null&&!['0','1','200'].includes(String(reply.code))))throw Error('领星明细调用失败');
+    return reply.data?.data?reply.data:reply;
+  }
+  return {transport:'MCP',trackerTool,read,orderDetails:ids=>read('/erp/sc/data/mws/orderDetail',{order_id:ids.join(',')})};
 }

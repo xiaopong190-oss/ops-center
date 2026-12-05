@@ -179,3 +179,121 @@ test('经营首页作为统一入口，三个模块均可独立打开并返回�
     assert.equal((await fetch(base+'/system/'+file)).status,200);
   }
 });
+
+test('新品入口按指定商品取数，小时趋势只请求所选单店铺和单品',async t=>{
+  const dir=await mkdtemp(join(tmpdir(),'tracker-scope-'));
+  const requests=[];
+  const client={read:async(path,args)=>{
+    requests.push({path,args});
+    return {data:{list:[{r_date:'09',volume:2,order_items:1,amount:'12.00'}],currency_icon:'$'}};
+  }};
+  const products=['A','B'].map(sku=>({sid:'1',sku,id:sku,asin:'B00000000'+sku}));
+  const server=service({directory:dir,client,providers:{source:client},loadModel:async()=>({shops:[{sid:'1'}],products,rows:products,
+    performance:products.map(p=>({linkId:p.id})),from:'2026-10-01',to:'2026-10-31'})});
+  server.listen(0,'127.0.0.1');await once(server,'listening');
+  t.after(async()=>{await new Promise(r=>server.close(r));await rm(dir,{recursive:true,force:true});});
+  const get=path=>fetch('http://127.0.0.1:'+server.address().port+path);
+  for(const path of ['/system/tracker.html','/system/board']){
+    const html=await(await get(path)).text();
+    const bootstrap=JSON.parse(html.match(/window.systemData=(.*?);window.trackerSourceMode=/)[1]);
+    assert.equal(bootstrap.trackerScoped,true);assert.equal(bootstrap.products,undefined);assert.equal(bootstrap.rows,undefined);
+  }
+  assert.equal((await get('/api/tracker/product')).status,400);
+  const selected=await(await get('/api/tracker/product?sid=1&sku=B')).json();
+  assert.deepEqual(selected.products,[products[1]]);assert.deepEqual(selected.rows,[products[1]]);
+  assert.deepEqual(selected.performance,[{linkId:'B'}]);assert.equal(requests.length,0);
+  assert.equal((await get('/api/tracker/hourly?sid=1,2&sku=B&range=4w')).status,400);
+  const trend=await(await get('/api/tracker/hourly?sid=1&sku=B&asin=B00000000B&range=4w')).json();
+  assert.deepEqual(trend.hours,[{hour:'09',orders:1,units:2,sales:'12.00'}]);
+  assert.deepEqual(requests[0].args,{sids:'1',date_start:'2026-10-04',date_end:'2026-10-31',summary_field:'asin',summary_field_value:'B00000000B'});
+});
+test('指定商品最新报表：日期边界、币种、营业日和小时，以及部分失败时间',async t=>{
+  const dir=await mkdtemp(join(tmpdir(),'tracker-latest-'));
+  const asin='B012345678',sid='1',calls=[];
+  const start='2026-07-01',end='2026-09-30';
+  const client={trackerRead:async(path,args)=>{
+    calls.push(args);
+    if(path.includes('ByHour'))throw Error('小时报表超时');
+    const row={asins:[{sid:1,asin}],asin,order_items:2,volume:4,sessions_total:10,spend:0,amount:args.currency_code==='CNY'?80:10,
+      currency_icon:args.currency_code==='CNY'?'￥':'£',rdate:end};
+    return {data:{total:1,list:[row]}};
+  }};
+  const server=service({directory:dir,client,providers:{source:client},loadModel:async()=>({shops:[{sid,currency:'GBP'}],products:[],rows:[],from:start,to:end})});
+  server.listen(0,'127.0.0.1');await once(server,'listening');
+  t.after(async()=>{await new Promise(r=>server.close(r));await rm(dir,{recursive:true,force:true});});
+  const get=(from,to)=>fetch('http://127.0.0.1:'+server.address().port+'/api/tracker/hourly?'+new URLSearchParams({sid,sku:'S',asin,range:'4w',latest:'1',from,to}));
+  for(const [from,to] of [['2026-06-30',end],[end,start],['2026-02-30',end],[start,'2099-01-01']])assert.equal((await get(from,to)).status,400);
+  assert.equal(calls.length,0);
+  const before=Date.now(),response=await get(start,end);
+  assert.equal(response.status,200);const report=await response.json();
+  assert.equal(report.from,start);assert.equal(report.to,end);
+  assert.ok(Date.parse(report.syncedAt)>=before&&Date.parse(report.syncedAt)<=Date.now());
+  assert.equal(report.metrics.sales,10);assert.equal(report.trialMetrics.sales,80);
+  assert.equal(report.modules.daily.rows[0].order_items,2);assert.equal(report.modules.weekly.rows.at(-1).orders,null);
+  assert.equal(report.hours.length,0);assert.match(report.warning,/小时/);
+});
+
+test('相同店铺、商品和实际日期只取一份报表，人民币日报同时供周报使用',async t=>{
+  const dir=await mkdtemp(join(tmpdir(),'tracker-shared-report-'));
+  const asin='B012345678',sid='1',calls=[];
+  const start='2026-07-01',end='2026-07-02';
+  const client={trackerRead:async(path,args)=>{
+    calls.push({path,args});
+    if(path.includes('ByHour'))return {data:{list:[{r_date:'08',order_items:2,volume:4,amount:80}],currency_icon:'¥'}};
+    const ids={asins:[{sid:1,asin}],asin,currency_icon:'¥'};
+    const day=rdate=>({...ids,rdate,amount:40,order_items:1,volume:2,sessions_total:5});
+    return {data:{list:args.date_view_type==='day'?[day(start),day(end)].filter(r=>r.rdate>=args.start_date&&r.rdate<=args.end_date):[{...ids,amount:80,order_items:2,volume:4}]}};
+  }};
+  const server=service({directory:dir,client,providers:{source:client},loadModel:async()=>({shops:[{sid,currency:'CNY'}],from:start,to:end})});
+  server.listen(0,'127.0.0.1');await once(server,'listening');
+  t.after(async()=>{await new Promise(r=>server.close(r));await rm(dir,{recursive:true,force:true});});
+  const get=async extra=>{
+    const params=new URLSearchParams({sid,sku:'S',asin,range:'4w',latest:'1',from:start,to:end,...extra});
+    const response=await fetch('http://127.0.0.1:'+server.address().port+'/api/tracker/hourly?'+params);
+    assert.equal(response.status,200);return response.json();
+  };
+  const [a,b]=await Promise.all([get(),get({range:'12w'})]);
+  assert.deepEqual(a,b);assert.equal(calls.length,3);
+  assert.equal(calls.filter(r=>r.args.date_view_type==='day').length,1);
+  assert.equal(a.modules.daily.rows.length,2);assert.equal(a.modules.weekly.rows[0].orders,2);
+  assert.equal(a.modules.weekly.rows[0].sales,a.metrics.sales);
+  assert.deepEqual(await get(),a);assert.equal(calls.length,3);
+  const refreshed=await get({refresh:'1'});
+  assert.equal(calls.length,6);
+  assert.deepEqual(await get(),refreshed);
+  const differentDates=await get({from:end});
+  assert.equal(calls.length,9);assert.equal(differentDates.modules.daily.rows.length,1);
+  await get({sku:'different'});
+  assert.equal(calls.length,12);
+});
+
+test('跟踪定时入口只登记指定商品，到时在服务端取数并公开下次重试',async t=>{
+  const dir=await mkdtemp(join(tmpdir(),'tracker-scheduled-http-'));
+  const first=Date.parse('2026-12-03T08:30:00Z');
+  let now=first-1,calls=0;
+  const client={trackerRead:async()=>{calls++;throw Error('领星网络请求失败');}};
+  const server=service({directory:dir,client,providers:{source:client},trackerClock:()=>now,
+    loadModel:async()=>({shops:[{sid:'1',currency:'GBP'}],from:'2026-11-06',to:'2026-12-03'})});
+  server.listen(0,'127.0.0.1');await once(server,'listening');
+  t.after(async()=>{await new Promise(r=>server.close(r));await rm(dir,{recursive:true,force:true});});
+  const url='http://127.0.0.1:'+server.address().port+'/api/tracker/schedule';
+  const links=[{id:'tracked',sid:'1',sku:'S',asin:'B012345678',range:'4w'}];
+  const post=async()=>{
+    const r=await fetch(url,{method:'POST',headers:{'Content-Type':'application/json'},
+      body:JSON.stringify({board:'10000000-0000-4000-a000-000000000001',links})});
+    assert.equal(r.status,200);
+    return (await r.json()).links[0];
+  };
+  const registered=await post();
+  assert.equal(registered.next,'2026-12-03T08:30:00.000Z');assert.equal(calls,0);
+  now=first;
+  let status;
+  for(let i=0;i<30;i++){
+    status=await post();
+    if(status.error)break;
+    await new Promise(resolve=>setTimeout(resolve,10));
+  }
+  assert.equal(calls,1);assert.equal(status.report,null);
+  assert.equal(status.next,'2026-12-03T08:40:00.000Z');assert.match(status.error,/网络请求失败/);
+  now=first+599999;await post();assert.equal(calls,1);
+});

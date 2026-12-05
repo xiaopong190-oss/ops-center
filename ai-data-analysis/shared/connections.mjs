@@ -1,3 +1,4 @@
+import {reportRequest} from './tracker-reports.mjs';
 import {globalSource} from './source.mjs';
 
 const settings={
@@ -24,6 +25,13 @@ export function connections(env=process.env,{fetchImpl=fetch,sourceFactory=globa
     if(!clients.has(id))clients.set(id,sourceFactory({...env,LINGXING_TRANSPORT:id}));
     return clients.get(id);
   }
+  async function trackerRead(path,args){
+    if(selected==='mcp'){
+      const {args:params}=reportRequest(path,args);
+      try{return await dataClient('mcp').read(path,params);}catch(error){if(!status('api').configured)throw error;}
+    }
+    return dataClient('api').read(path,args);
+  }
   async function openai(path,options){
     requireSettings('llm');
     const response=await fetchImpl('https://api.openai.com/v1/'+path,{...options,redirect:'error',signal:AbortSignal.timeout(60000),
@@ -33,7 +41,9 @@ export function connections(env=process.env,{fetchImpl=fetch,sourceFactory=globa
   }
   return {
     describe:()=>({selected,providers:Object.keys(settings).map(status)}),
-    source:{transport:selected.toUpperCase(),read:(...args)=>dataClient().read(...args),orderDetails:(...args)=>dataClient().orderDetails(...args),convertServiceFee:(...args)=>dataClient().convertServiceFee(...args)},
+    source:{trackerTool:(tool,args)=>dataClient('mcp').trackerTool(tool,args),trackerRead,transport:selected.toUpperCase(),
+      read:(...args)=>dataClient().read(...args),orderDetails:(...args)=>dataClient().orderDetails(...args),
+      convertServiceFee:(...args)=>dataClient().convertServiceFee(...args)},
     async check(id){
       requireSettings(id);
       if(id==='llm')await openai('models/'+encodeURIComponent(env.OPENAI_MODEL),{method:'GET'});

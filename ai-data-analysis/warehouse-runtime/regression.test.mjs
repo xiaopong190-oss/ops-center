@@ -7,9 +7,10 @@ import {join} from 'node:path';
 import {tmpdir} from 'node:os';
 import {createWarehouseRefresh,refreshDelay} from '../warehouse-refresh.mjs';
 import {buildWarehouseFacts,formatDateInTimeZone,summarizeWarehouse} from '../warehouse-model.mjs';
-import {closedLedgerBuckets,currentInventoryView,inventoryQuantity,overviewSettledFees,settledFeesInBase} from '../warehouse-shared-tabs.mjs';
+import {closedLedgerBuckets,currentInventoryView,inventoryQuantity,overviewSettledFees,settledFeesInBase,
+  summarizeVoucherFees,voucherCategory} from '../warehouse-shared-tabs.mjs';
 import {service} from '../shared/server.mjs';
-import {createWarehouseDataSource,atomicJson,inventory,pages,settlement,validateOrderSnapshot} from './source.mjs';
+import {createWarehouseDataSource,atomicJson,inventory,inventoryVouchers,pages,settlement,validateOrderSnapshot} from './source.mjs';
 import {buildAgedInventory} from './aged-inventory.mjs';
 import {mergeWarehouseOrders} from './runtime.mjs';
 
@@ -36,6 +37,32 @@ const temp=async t=>{
   t.after(()=>rm(path,{recursive:true,force:true}));
   return path;
 };
+
+test('费用大盘按凭证账期及原币净额汇总，未结算、缺失金额和零分开',()=>{
+  const ledger = (id,amount,currency='USD',type='FBAStorageFee')=>bill(id,'2026-11-20',currency,amount,type);
+  const details = {reportingMonths:['2026-12','2026-11','2026-10'],inventory:[{...stock,fnsku:'FN-1'}],bills:[
+    ledger('charge','-10.26'),ledger('credit','2.08'),ledger('missing',''),
+    {...ledger('open','-99'),processingStatus:'Open'},
+    {...ledger('low','-0.30','USD','FBALowInventoryLevelFee'),fnsku:'FN-1'},
+    {...ledger('wrong-shop','-0.70','GBP','FBALowInventoryLevelFee'),sid:'2',fnsku:'FN-1'},
+    ledger('zero','0','JPY','FBADisposalFee'),ledger('net-credit','1.24','EUR','FBARemovalFee')
+  ]};
+  const {months,currencies}=summarizeVoucherFees(details);
+  assert.deepEqual(currencies,['EUR','GBP','JPY','USD']);
+  const november=months.get('2026-11'), usd=november.get('USD');
+  assert.equal(usd.closedCents,848);
+  assert.equal(usd.closedCount,4);
+  assert.equal(usd.unsettledCount,1);
+  assert.equal(usd.missingAmountCount,1);
+  assert.deepEqual([...usd.byType],[['FBAStorageFee',818],['LowInventoryLevelFee',30]]);
+  assert.equal(november.get('EUR').closedCents,-124);
+  assert.equal(november.get('JPY').closedCents,0);
+  assert.equal(months.get('2026-12').size,0);
+  const product=summarizeVoucherFees(details,{skuQuery:asin.toLowerCase()});
+  assert.deepEqual(product.currencies,['USD']);
+  assert.equal(product.months.get('2026-11').get('USD').closedCents,30);
+  assert.deepEqual(summarizeVoucherFees(details,{sid:'1',warehouseId:'FBA-2'}).currencies,[]);
+});
 
 test('站点本地日期不受运行电脑影响，UTC 时间仍按站点换算',()=>{
   const code="import {formatDateInTimeZone as f} from './ai-data-analysis/warehouse-model.mjs';console.log(f('2026-11-30 23:30:00','Europe/London'));";
@@ -97,6 +124,45 @@ test('结算完整查询窗口替换撤销流水，历史未查询范围保持�
   assert.equal(output.ledgerRetrieved,new Date(now).toISOString());
 });
 
+test('扩展扣费按官方类型回补半年，低库存费仅接受独立流水，通用清算代码校验事件',async()=>{
+  const types=['FBAStorageFee','FBALongTermStorageFee','FBARemovalFee','FeeAmount','RecoveryAmount'];
+  const eventType={RemovalShipment:'RemovalShipmentEventList'};
+  let queried=[], november=[
+    {...bill('removed','2026-11-17','USD','-7','FBARemovalFee'),amazonOrderId:'R1'},
+    {...bill('fee','2026-11-17','USD','-2','FeeAmount'),eventType:'RemovalShipment',fnsku:'F1'}
+  ];
+  const client={async business(tool,params) {
+    if(tool==='settlement_sc_transaction_types') return {data:{type:types,eventType}};
+    assert.equal(tool,'settlement_sc_transaction_list');
+    queried.push(params);
+    const records=params.startDate==='2026-11-01'
+      ? november.filter(row=>params.type.split(',').includes(row.type)) : [];
+    return {data:{total:records.length,records}};
+  }};
+  const first=await inventoryVouchers(client,annual,now-refreshDelay,checkpoint);
+  assert.equal(queried.length,12);
+  assert.ok(queried.every(query=>!query.type.includes('FBAStorageFee')&&!query.type.includes('RecoveryAmount')));
+  assert.ok(queried.filter(query=>query.type==='FeeAmount').every(query=>query.eventType==='RemovalShipmentEventList'));
+  assert.deepEqual(Object.keys(first.voucherCoverage),['2026-12','2026-11','2026-10','2026-09','2026-08','2026-07']);
+  assert.ok(!first.voucherCoverage['2026-11'].types.includes('LowInventoryLevelFee'));
+  assert.equal(first.voucherBills.find(row=>row.id==='removed').amazonOrderId,'R1');
+  assert.equal(voucherCategory('FeeAmount','ServiceFee'),undefined);
+  assert.deepEqual(closedLedgerBuckets([...annual.bills,...first.voucherBills]),closedLedgerBuckets(annual.bills));
+
+  queried=[];
+  await inventoryVouchers(client,{...annual,...first},now-refreshDelay,checkpoint);
+  assert.equal(queried.length,4,'已覆盖旧月份沿用原记录');
+  types.push('FBALowInventoryLevelFee');
+  november=[...november.slice(1),bill('low','2026-11-18','USD','-0.32','FBALowInventoryLevelFee')];
+  const upgraded=await inventoryVouchers(client,{...annual,...first},now-refreshDelay,checkpoint);
+  assert.ok(upgraded.voucherCoverage['2026-11'].types.includes('LowInventoryLevelFee'));
+  assert.deepEqual(upgraded.voucherBills.map(row=>[row.id,voucherCategory(row.type,row.eventType)]).sort(),
+    [['fee','FBALiquidationFee'],['low','LowInventoryLevelFee']]);
+
+  november=november.map(row=>row.id==='fee'?{...row,eventType:'ServiceFee'}:row);
+  await assert.rejects(inventoryVouchers(client,{...annual,...upgraded},now-refreshDelay,checkpoint),/未通过核对/);
+});
+
 test('MSKU 瞬时空不会被缓存，十分钟后重新调用并写入成功时间',async t=>{
   const directory=await temp(t);
   await atomicJson(join(directory,'annual-details.json'),{...annual,msku:{'2026-11':[[sid,[{price_list:[]}]]]}});
@@ -104,6 +170,7 @@ test('MSKU 瞬时空不会被缓存，十分钟后重新调用并写入成功时
   const runner=createWarehouseDataSource({directory,now:()=>time,loadOrders:async()=>null,
     openBusiness:async()=>({shops:async()=>shops,business:async(tool)=>{
       if(tool==='get_fba_stock_list')return {total:1,list:[stock]};
+      if(tool==='settlement_sc_transaction_types')return {data:{type:['FBAStorageFee']}};
       if(tool==='settlement_sc_transaction_list')return {data:{total:0,records:[]}};
       return ++attempts===1?{data:{total:0,list:[]}}:{data:{total:1,list:[{price_list:[],currency_code:'USD'}]}};
     }})});

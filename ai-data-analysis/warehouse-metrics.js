@@ -351,6 +351,7 @@ export function showWarehouseMetricData(shell, workspace, filters) {
     }
     if (workspace.warehouseDetailTabs) {
       const ledger = linked('panel', 'vouchers');
+      if (id==='fees') ledger.searchParams.set('feeType','FBALongTermStorageFee');
       link(text(page, 'p', ''), '看同月结算中心实扣凭证（店铺级） →', ledger);
     }
     text(page, 'p', settled ? '此范围与「月度仓储费」共用领星已结算流水，按入账月份和店铺汇总。' :

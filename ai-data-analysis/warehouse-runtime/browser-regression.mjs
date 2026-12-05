@@ -34,6 +34,12 @@ const bills=[
 ];
 const annual={cut:date,retrieved:new Date(time).toISOString(),shops,inventory,bills,
   counts:[{period:'2026-10',end:'2026-10-31',count:1},{period,end:'2026-11-30',count:1}],
+  voucherBills:[
+    {...bills[0],id:'move-1',type:'FBARemovalFee',currencyAmount:'-42.60',processingStatus:'Open',amazonOrderId:'REMOVE-1'},
+    {...bills[0],id:'dispose-1',sid:'2',storeName:'测试店二',type:'FBADisposalFee',currencyCode:'GBP',currencyAmount:'-2.48',fnsku:'FN-DISPOSE'},
+    {...bills[1],id:'low-1',type:'FBALowInventoryLevelFee',currencyAmount:'-0.36',sellerSku:'HOT-1'}
+  ],
+  voucherCoverage:{[period]:{through:'2026-11-30',types:['FBARemovalFee','FBADisposalFee']}},
   refresh:{inventory:{slot:time-30*60_000,completedAt:new Date(time).toISOString()}},
   msku:{[period]:[['1',[{currency_code:'USD',fba_storage_fee:-3.5,long_term_storage_fee:-8.25,
     price_list:[{sid:'1',seller_sku:'AGED-1',asin:'B000000002'}]}]]]}
@@ -72,9 +78,10 @@ try{
     ? {channel:process.env.WAREHOUSE_CHROME_CHANNEL} : {})});
   const page=await browser.newPage({viewport:{width:1024,height:800}});
   page.setDefaultTimeout(7000);
-  const errors=[], upstream=[];
+  const errors=[], upstream=[], detailFetches=[];
   page.on('pageerror',error=>errors.push(error.message));
   page.on('request',request=>{if(request.url().includes('lingxing'))upstream.push(request.url());});
+  page.on('request',request=>{if(request.url().includes('/annual-details.json'))detailFetches.push(request.url());});
   const overview=base+'/system/warehouse.html?ui=v2&month='+period;
   const choose=name=>page.getByRole('tab',{name,exact:true});
   const tab=key=>page.frameLocator('#'+key+'-panel iframe');
@@ -96,6 +103,32 @@ try{
   assert.equal(await kpi.count(),5);
   await expectText(page.locator('#whHeroAvailable'),/^172$/);
   assert.equal(await page.locator('#whHeroAgeLegend button').count(),5);
+  const feeTotals=page.locator('#whFeeTotals');
+  const feeVouchers=tab('vouchers');
+  await expectText(feeTotals,/已结算净扣费.*8\.25 USD/s);
+  await expectText(page.locator('#whFeeScope'),/已结算 1 条，未结算 1 条/);
+  await page.locator('#whFeeCurrency').selectOption('GBP');
+  await expectText(feeTotals,/已结算净扣费.*2\.48 GBP/s);
+  await page.locator('#whFeeBreakdown').getByRole('link',{name:/FBA 弃置费/}).click();
+  await expectText(feeVouchers.locator('tbody'),/dispose-1/);
+  await sameSnapshot('vouchers');
+  assert.equal(await feeVouchers.locator('#voucherStatus').inputValue(),'Closed');
+  assert.equal(await feeVouchers.locator('#currency').inputValue(),'GBP');
+  assert.equal(await feeVouchers.locator('#feeType').inputValue(),'FBADisposalFee');
+  assert.equal(detailFetches.length,1);
+  await choose('经营概览').click();
+  await page.locator('#whFeeCurrency').selectOption('USD');
+  await page.locator('[data-fee-month="2026-10"]').click();
+  assert.equal(await page.locator('#filterMonth').inputValue(),'2026-10');
+  await expectText(feeTotals,/已结算净扣费.*12\.86 USD/s);
+  await page.locator('#filterSku').fill('B000000001');
+  await expectText(feeTotals,/已结算净扣费.*0\.36 USD/s);
+  await page.locator('#whFeeBreakdown').getByRole('link',{name:/低库存水平费/}).click();
+  await expectText(feeVouchers.locator('tbody'),/low-1/);
+  assert.equal(await feeVouchers.locator('#find').inputValue(),'B000000001');
+  assert.equal(detailFetches.length,1);
+  await page.goto(overview);
+  await expectText(page.locator('#whFeeBreakdown').getByRole('link',{name:/低库存水平费/}),/待核/);
   const ageToggle=page.locator('#whHeroAgeLegend [data-age-bucket="181-270"]');
   await ageToggle.click();
   assert.equal(await ageToggle.getAttribute('aria-pressed'),'true');
@@ -141,15 +174,35 @@ try{
   await page.getByRole('link',{name:/看同月结算中心实扣凭证/}).click();
   await expectText(tab('vouchers').locator('tbody'),/ledger-1/);
   assert.equal(await tab('vouchers').locator('#month').inputValue(),period);
+  assert.equal(await tab('vouchers').locator('#feeType').inputValue(),'FBALongTermStorageFee');
+  assert.doesNotMatch(await tab('vouchers').locator('tbody').innerText(),/move-1/);
   await sameSnapshot('vouchers');
   await tab('vouchers').locator('th button[data-key="amount"]').click();
   await tab('vouchers').locator('#reset').click();
   await expectText(tab('vouchers').locator('tbody'),/ledger-2/);
+  const vouchers=tab('vouchers');
+  await vouchers.locator('#month').selectOption(period);
+  await vouchers.locator('#feeType').selectOption('LowInventoryLevelFee');
+  await expectText(vouchers.locator('#voucherCount'),/低库存水平费待核/);
+  await vouchers.locator('#month').selectOption('2026-10');
+  await expectText(vouchers.locator('tbody'),/低库存水平费.*-0\.36.*HOT-1.*low-1/s);
+  await vouchers.locator('#month').selectOption(period);
+  await vouchers.locator('#feeType').selectOption('FBARemovalFee');
+  await vouchers.locator('#voucherStatus').selectOption('Open');
+  await vouchers.locator('#voucherFind').fill('REMOVE-1');
+  await expectText(vouchers.locator('tbody'),/FBA 移除费.*-42\.60.*未结算/s);
+  await page.goto(overview+'&panel=vouchers&sid=2&warehouse=FBA-2&currency=GBP&feeType=FBADisposalFee&voucher=FN-DISPOSE');
+  await expectText(vouchers.locator('tbody'),/FBA 弃置费.*GBP.*-2\.48.*dispose-1/s);
+  assert.equal(await vouchers.locator('#feeType').inputValue(),'FBADisposalFee');
+  assert.equal(await vouchers.locator('#currency').inputValue(),'GBP');
+  await sameSnapshot('vouchers');
 
+  await page.goto(overview);
   await choose('经营概览').click();
   await page.locator('#filterWarehouse').selectOption('FBA-1');
   await choose('月度仓储费').click();
   await expectText(tab('monthly').locator('tbody'),/8\.25/);
+  assert.doesNotMatch(await tab('monthly').locator('tbody').innerText(),/42\.60|2\.48/);
   assert.equal(await tab('monthly').locator('#month').inputValue(),period);
   assert.equal(await tab('monthly').locator('#warehouse').inputValue(),'FBA-1');
   await tab('monthly').locator('th button[data-key="aged"]').click({modifiers:['Shift']});
@@ -235,7 +288,7 @@ try{
   assert.equal(new URL(page.url()).searchParams.get('snapshot'),snapshot);
   assert.deepEqual(upstream,[]);
   assert.deepEqual(errors,[]);
-  console.log('V2 大屏、七个 Tab、AI 复盘证据、图表联动、同快照 V1/V2 切换与清货测算均通过。');
+  console.log('仓库大屏、费用凭证组合筛选、低库存实扣与待核、同快照口径、AI 证据和版本回退均通过。');
 }finally{
   await browser?.close();
   server.closeAllConnections();

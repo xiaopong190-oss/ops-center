@@ -106,9 +106,11 @@ export function createWarehouseRuntime({directory,getMaster,loadOrders=getMaster
       const orderMaster=orderPatch.orders?{...master,rows:orderPatch.orders.map(row=>({...row,date:row.date??row.orderDate})),...orderPatch.orderCoverage}:master;
       const workspace={...orderMaster,warehouse,finance:financeProjection(orderMaster,warehouse),warehouseTabs,
         warehouseVersion:version,warehouseDetailTabs:true,warehouseNativeReview:true};
+      const bills=new Map([...(annual.voucherBills??[]),...annual.bills].map(row=>[JSON.stringify([String(row.sid),String(row.id)]),row]));
       const details={cut:annual.cut,retrieved:annual.retrieved,shops:annual.shops,inventory:annual.inventory,reportingMonths,
         counts:annual.counts.filter(row=>reportingMonths.includes(row.period)),
-        bills:annual.bills.filter(row=>reportingMonths.includes(row.postedDateLocale.slice(0,7)))};
+        voucherCoverage:annual.voucherCoverage??{},
+        bills:[...bills.values()].filter(row=>reportingMonths.includes(row.postedDateLocale.slice(0,7)))};
       const result={version,workspace,details,annual};
       versions.set(version,result);
       // A tab already open can continue reading its displayed generation between refreshes.

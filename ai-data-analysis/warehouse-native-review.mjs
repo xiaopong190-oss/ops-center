@@ -90,7 +90,7 @@ function feeReview(tabs, month) {
       value:'+'+fixed(increase*100)+'% · '+currency+' '+fixed(current/100),
       evidence:month+' 对比 '+prior+' · 同店铺、同币种、同费用类型已结算实扣',
       action:'打开扣费凭证，核对账期、收费类型与冲回。',
-      magnitude:increase, target:{panel:'vouchers',sid,month}
+      magnitude:increase, target:{panel:'vouchers',sid,month,currency,feeType:type}
     });
   }
   return {month,alerts,totals:[...totals.values()]};

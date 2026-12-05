@@ -155,6 +155,8 @@ test('后台生成日报、周报和月报一次，实时预警在新快照后�
   const first=await review.status();
   assert.deepEqual(first.live.counts,{P0:1,P1:2});
   assert.equal(first.live.alerts[0].target.panel,'fast');
+  assert.deepEqual(first.live.alerts.find(row=>row.kind==='fee').target,
+    {panel:'vouchers',sid:'12',month:'2026-11',currency:'USD',feeType:'FBAStorageFee'});
   assert.deepEqual(first.reports.monthly.counts,{P0:0,P1:1});
   assert.equal(first.reports.daily.modelState,'模型摘要待重试');
   review=init();

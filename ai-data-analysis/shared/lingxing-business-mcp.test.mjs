@@ -81,3 +81,21 @@ test('refund profit impact includes returned costs and commissions, not refunded
   const r=financialItem(item,[{...common,eventSource:'Order',productSales:40,settlementGrossProfit:20},{...common,eventSource:'Refund',productSales:-20,settlementGrossProfit:-14}]);
   assert.equal(r.profit,6);assert.equal(r.profit_before_refund,20);assert.equal(r.refund_profit_impact,14);
 });
+
+test('广告 MCP 写入保留审批凭证，查询审批不重复发送 action',async()=>{
+  const ref='12345678-9abc-4def-8001-234567890abc';
+  const log=[];
+  const sdk={listTools:async()=>({tools:['help','search','action','approval_status'].map(name=>({name}))}),callTool:async({name,arguments:args})=>{
+    log.push(name);
+    if(name==='help')return wrap({total:1,tools:[{toolId:args.query,toolType:'write'}]});
+    if(name==='search')return wrap({toolType:'write',inputSchema:{required:[]}});
+    if(name==='action')return {isError:true,content:[{type:'text',text:JSON.stringify({success:false,data:{approval_ref:ref}})}]};
+    assert.deepEqual(args,{approval_ref:ref});
+    return wrap({approval_status:'pending',execution_status:'pending'});
+  }};
+  const client=new BusinessLingxingMcp({connect:async()=>sdk});
+  assert.deepEqual(await client.writeAdvertising('put_campaigns_sp',{}),{approval_ref:ref});
+  assert.equal((await client.advertisingApprovalStatus(ref)).approval_status,'pending');
+  await assert.rejects(client.business('put_campaigns_sp',{}),/操作权限不符/);
+  assert.equal(log.filter(x=>x==='action').length,1);
+});

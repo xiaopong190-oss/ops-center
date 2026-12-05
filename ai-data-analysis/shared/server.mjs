@@ -1,4 +1,7 @@
 import {readAdvertising} from './advertising-report.mjs';
+import {advertisingManagement} from './advertising-management.mjs';
+import {keywordEvidence} from './advertising-keyword-evidence.mjs';
+import {alertEvidence} from './advertising-alert-evidence.mjs';
 import {loadTrackerModules,loadTrackerShipments} from './tracker-modules.mjs';
 import {createTrackerSchedule} from './tracker-schedule.mjs';
 import {addTrackerModelSummary,summarizeTrackerCycle} from '../tracker-intelligence.mjs';
@@ -25,12 +28,17 @@ import {openWarehouseBusiness} from '../warehouse-runtime/business-mcp.mjs';
 const trackerModuleNames={daily:'日报',weekly:'周报',listingOwners:'负责人',campaignBudgets:'活动预算',campaigns:'广告活动',keywords:'搜索词',reviews:'评论',shipments:'货件',dispatch:'发货单',stockAge:'库龄',warehouses:'分仓库存',afterSales:'售后',fees:'费用',settlement:'结算',logs:'日志'};
 const trackerPage = new URL('../../modules/new-product-tracker/index.html',import.meta.url);
 const systemFiles = new Set(['home.html','home.css','home.js','Main.dc.html','advertising.html','tracker.html','logistics.html','logistics.css','logistics.js','logistics-home.js','connections.html','connections.js','global-navigation.css','global-navigation.js','support.js','vendor/react.js','vendor/react-dom.js','warehouse.html','warehouse-home.js','warehouse-metrics.js','warehouse-table.mjs','warehouse-shared-tabs.mjs','warehouse.css','warehouse.js','warehouse-model.mjs','warehouse-ai.mjs','warehouse-native-review.js','finance-ledger.mjs']);
-for (const asset of ['advertising.css','advertising.js','advertising-metrics.mjs']) systemFiles.add(asset);
+for (const asset of ['advertising.css','advertising.js','advertising-metrics.mjs','advertising-write-paths.mjs',
+  'advertising-management-ui.mjs','advertising-keyword-ui.mjs','advertising-keyword-analysis.mjs','advertising-negative-ui.mjs','advertising-refresh.mjs',
+  'advertising-alert-rules.mjs','advertising-alert-ui.mjs']) systemFiles.add(asset);
 systemFiles.add('tracker-trends.mjs');
 systemFiles.add('tracker-intelligence.mjs');
 export function service({directory,providers=connections(),client=providers.source,demo=false,loadModel,trackerClock,orderClock,orderPause,
   warehouseDirectory=process.env.WAREHOUSE_DATA_DIR,warehouseSource,warehouseOrders,warehouseNow,enableWarehouseScheduler=true}) {
   const logistics=createLogisticsRouter({directory,client:providers?.source?.report ? providers.source : client,providers,demo});
+  const advertising=advertisingManagement({directory,providers,client,demo});
+  const keywords=keywordEvidence({client,demo});
+  const alerts=alertEvidence({client,demo});
   const readTrackerOnce=trackerReads();
 
   let writingFees = false;
@@ -220,10 +228,13 @@ export function service({directory,providers=connections(),client=providers.sour
         catch(e){return send(502,{error:provider.label+' 请求失败，请检查连接、权限和服务配置'+(/^OpenAI HTTP \d{3}$/.test(e.message)?' · '+e.message:'')});}
       }
       await initialize();
+      if(await keywords.handle(req,url,send,published))return;
+      if(await alerts.handle(req,url,send,published))return;
+      if(await advertising.handle(req,url,send,published,origin))return;
       if(path==='/api/advertising/report' && req.method==='GET'){
         if(req.headers['sec-fetch-site']==='cross-site') return send(403,{error:'需要同源请求'});
         try {return send(200,await readAdvertising(published,client,Object.fromEntries(url.searchParams)));}
-        catch(e){return send(422,{error:e.message});}
+        catch(e){return send(e.status===422?422:502,{error:e.message});}
       }
       if(await orders.handle(req,path,send))return;
       if(warehouseRuntime && await warehouseRuntime.handle(req,url,send))return;

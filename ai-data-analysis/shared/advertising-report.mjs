@@ -34,10 +34,10 @@ async function report(call, profile, start, end, keyword) {
   }
   throw Error('广告报表分页不完整，请缩短日期范围');
 }
-export async function readAdvertising(master,client,{sid,start,end,basis}) {
+export async function readAdvertising(master,client,{sid,start,end,basis},now=Date.now) {
   const shop=master.shops?.find(s=>String(s.sid)===sid);
   if (!shop || !date(start) || !date(end) || start>end || Date.parse(end)-Date.parse(start)>90*86400000 || !['product','keyword'].includes(basis))
-    throw Error('请核对店铺、日期（最多 91 天）与报表口径');
+    throw Object.assign(Error('请核对店铺、日期（最多 91 天）与报表口径'),{status:422});
   const keyword=basis==='keyword';
   const result={sid,start,end,basis,currency:shop.currency,rows:[]};
   if (master.mode==='demo') {
@@ -49,7 +49,7 @@ export async function readAdvertising(master,client,{sid,start,end,basis}) {
       result.rows.push({profile:w.profile.id,campaign:c.id,campaignName:c.name,group:g.id,groupName:g.name,type:c.adProduct,keyword:'',
         spend:m.spendMinor/scale,sales:m.salesMinor/scale,orders:m.orders,clicks:m.clicks,impressions:m.impressions});
     }
-    return result;
+    return {...result,retrievedAt:new Date(now()).toISOString()};
   }
   const call=client?.business?.bind(client) ?? client?.report?.bind(client);
   if (!call) throw Error('全局数据连接未提供广告报表');
@@ -62,5 +62,5 @@ export async function readAdvertising(master,client,{sid,start,end,basis}) {
     if (!/^\d+$/.test(profile)||!Number.isSafeInteger(Number(profile))) throw Error('广告账户标识无效');
     result.rows.push(...await report(call,profile,start,end,keyword));
   }
-  return result;
+  return {...result,retrievedAt:new Date(now()).toISOString()};
 }

@@ -155,7 +155,7 @@ async function refreshAll({background=false}={}) {
     if(background && (document.querySelector('dialog[open]') || state.loadingMore))return;
     if(background && [[overview,state.overview],[board,state.board],[shipmentsRes.items,state.shipments],
       [batchesRes.batches,state.batches],[carriersRes.carriers,state.carriers],[feesRes.fees,state.fees],
-      [stmtsRes.statements,state.statements],[ratingsRes.samplePeriod,state.ratingPeriod],[ratingsRes.ratings,state.ratings],[inboundRes.lines,state.inboundFees]]
+      [stmtsRes.statements,state.statements],[ratingsRes.samplePeriod,state.ratingPeriod],[ratingsRes.ratings,state.ratings],[inboundRes.lines,state.inboundFees],[inboundRes.placement,state.placement]]
       .every(([latest,previous])=>JSON.stringify(latest)===JSON.stringify(previous)))return;
     const select = document.getElementById('filter-account');
     const chosen = select.value;
@@ -176,6 +176,7 @@ async function refreshAll({background=false}={}) {
       carriers: carriersRes.carriers || [],
       fees: feesRes.fees || [],
       inboundFees:inboundRes.lines || [],
+      placement:inboundRes.placement,
       statements: stmtsRes.statements || [],
       ratingPeriod: ratingsRes.samplePeriod,
       ratings: ratingsRes.ratings || []
@@ -188,6 +189,8 @@ async function refreshAll({background=false}={}) {
     renderDefects();
     renderStatements();
     renderRatings();
+    renderPlacement();
+    renderModuleSummary();
   } catch (err) {
     showBanner(`加载失败：${err.message}`, true);
   }
@@ -797,7 +800,7 @@ function bindLedger(){
     }
   };
   window.addEventListener('hashchange',()=>{if(isLedgerHash())openLedgerHash();else if(!location.hash)document.getElementById('tab-fulfillment').click();});
-  document.getElementById('hero-readout').addEventListener('click',e=>{const a=e.target.closest('a.result-link');if(a&&a.hash===location.hash&&!e.ctrlKey&&!e.metaKey){e.preventDefault();openLedgerHash();}});
+  document.getElementById('hero-stage').addEventListener('click',e=>{const a=e.target.closest('a.result-link');if(a&&a.hash===location.hash&&!e.ctrlKey&&!e.metaKey){e.preventDefault();openLedgerHash();}});
   for(const key of ['group','filter'])document.getElementById('ledger-'+key).onchange=e=>{
     resetLedgerTools();if(key==='group')drill.filter='';drill[key]=e.target.value;drill.page=0;history.replaceState(null,'',drillHref(drill.group,drill.filter)+'&view=all');renderLedger();
   };
@@ -859,36 +862,50 @@ function bindLedger(){
     }catch(err){renderLedger();showBanner(err.message,true);}
   };
 }
+function renderTransportDistribution(rows) {
+  const chart=document.getElementById('orbit-distribution');
+  const counts=new Map();
+  for(const row of rows) counts.set(row.status,(counts.get(row.status)||0)+1);
+  const colors={CLOSED:'#84e5c6',RECEIVING:'#98a9ff',SHIPPED:'#ffbf83',IN_TRANSIT:'#70b7dc',READY_TO_SHIP:'#e99caf',DELIVERED:'#bbc780',CHECKED_IN:'#c7a5ec',WORKING:'#81beac'};
+  const arcs=[],legend=[];
+  let offset=0;
+  for(const [status,count] of [...counts].sort((a,b)=>b[1]-a[1])){
+    const label=sourceStatusLabels.get(status)||status||'状态待核';
+    const color=colors[status]||'#a5b8bd';
+    const percent=count/rows.length*100;
+    const length=percent-Math.min(0.8,percent/6);
+    const href=escHtml(drillHref('transport',status||'')+(status?'':'&view=all'));
+    const title=escHtml(label+' '+count+' 票');
+    arcs.push('<a href="'+href+'" aria-label="'+title+'"><title>'+title+'</title><circle cx="120" cy="120" r="88" pathLength="100" transform="rotate(-90 120 120)" fill="none" stroke="'+color+'" stroke-width="18" stroke-dasharray="'+length+' '+(100-length)+'" stroke-dashoffset="'+(-offset)+'"/></a>');
+    legend.push('<a href="'+href+'"><i style="background:'+color+'"></i><span>'+escHtml(label)+'</span><b>'+count+'</b></a>');
+    offset+=percent;
+  }
+  chart.innerHTML='<svg viewBox="0 0 240 240" aria-label="各运输状态占比"><circle class="orbit-guide" cx="120" cy="120" r="111"/><circle class="orbit-base" cx="120" cy="120" r="88"/>'+arcs.join('')+'<text x="120" y="125">'+rows.length+'</text><text class="orbit-unit" x="120" y="148">货件总数 / 票</text></svg><div class="orbit-legend">'+(legend.join('')||'暂无货件')+'</div>';
+}
 function renderAccountResults() {
   const board = state.board;
   if (!board) return;
   const rows=board.rows;
-  const set=(id,text)=>{document.getElementById(id).textContent=text;};
-  const account=document.getElementById('filter-account');
-  set('hero-plan-label','近半年履约结果');
-  set('hero-shipment-id', account.value==='all'?'全部账号':state.overview.accounts.find(a=>a.id===account.value)?.shops || account.value);
-  const links=(id,parts)=>{document.getElementById(id).innerHTML=parts.join(' · ');};
-  links('hero-status-pill',[resultLink(rows.length+' 票货件','receipt')]);
+  renderTransportDistribution(rows);
+  const cards=[
+    ['FREIGHT','头程待核','freight','待核头程'],
+    ['TRANSIT','运输地点待确认','transport','地点待确认'],
+    ['EXPENSE','支出待补录','expense','待补录'],
+    ['FOLLOW-UP','物流商待回复','partner','待回复']
+  ];
+  document.getElementById('command-cards').innerHTML=cards.map(([en,title,group,key])=>{
+    const count=rows.filter(r=>detailKeys(group,r).includes(key)).length;
+    const percent=rows.length?100*count/rows.length:0;
+    return '<a class="result-link command-card" href="'+escHtml(drillHref(group,key))+'"><small>'+en+'</small><h3>'+title+'</h3><strong>'+count+'</strong> 票<div class="command-meter"><i style="width:'+percent+'%"></i></div></a>';
+  }).join('');
   const counts=new Map();
-  for(const r of rows)counts.set(r.receipt,(counts.get(r.receipt)||0)+1);
-  links('hero-deviation-value',[resultLink((counts.get('已收齐')||0)+' 票已收齐','receipt','已收齐')]);
-  links('hero-deviation-sub',[...counts].filter(([k])=>k!=='已收齐').map(([k,n])=>resultLink(k+' '+n+' 票','receipt',k)));
-  const moving=rows.filter(isMoving);
-  const inTransit=moving.filter(r=>r.status==='IN_TRANSIT').length;
-  links('hero-promised',[resultLink('领星在途 '+inTransit+' 票','transport','IN_TRANSIT'),resultLink('已发货 '+(moving.length-inTransit)+' 票','transport','SHIPPED')]);
-  const located=moving.filter(r=>r.location).sort((a,b)=>b.eventAt.localeCompare(a.eventAt));
-  document.getElementById('hero-actual').parentElement.hidden=!located.length;
-  links('hero-actual',[...(located.length?[resultLink('最近：'+located[0].location+' · '+located[0].eventAt,'transport','已确认地点')]:[]),resultLink((moving.length-located.length)+' 票地点待确认','transport','地点待确认')]);
-  const freightCounts=new Map();
-  for(const row of rows){const label=sourceFreightStatus(row);freightCounts.set(label,(freightCounts.get(label)||0)+1);}
-  links('hero-source-freight',[...freightCounts].map(([label,count])=>resultLink(label+' '+count+' 票','freight',label)));
-  const priced=rows.filter(r=>r.total!=null).length;
-  links('hero-dest-tz',[resultLink('已核算 '+priced+' 票','expense','已核算'),resultLink('待补录 '+(rows.length-priced)+' 票','expense','待补录')]);
-  links('hero-expense',board.expenses.length?board.expenses.map(v=>resultLink(v,'expense','已核算 '+v.split(' ')[0])):[resultLink('暂无已核算金额','expense','已核算')]);
-  links('hero-defect-summary',board.defects.length?board.defects.map(v=>resultLink(v,'defect',v.split(' ')[0])):[resultLink('暂无入账记录','defect')]);
-  const follow=new Map();
-  for(const r of rows)follow.set(r.response,(follow.get(r.response)||0)+1);
-  links('hero-partner',follow.size?[...follow].map(([k,n])=>resultLink(k+' '+n+' 票','partner',k)):[resultLink('暂无货件','partner')]);
+  for(const row of rows)counts.set(row.receipt,(counts.get(row.receipt)||0)+1);
+  const series=[...counts].sort((a,b)=>b[1]-a[1]);
+  document.getElementById('receipt-bars').innerHTML=series.map(([label,count])=>
+    '<a class="result-link receipt-bar" href="'+escHtml(drillHref('receipt',label))+'"><span>'+escHtml(label)+'</span><i><b style="width:'+100*count/series[0][1]+'%"></b></i><strong>'+count+'</strong></a>'
+  ).join('')||'暂无货件';
+  document.getElementById('hero-expense').innerHTML=board.expenses.map(v=>resultLink(v,'expense','已核算 '+v.split(' ')[0])).join(' · ')||'暂无已核算金额';
+  document.getElementById('hero-defect-summary').innerHTML=board.defects.map(v=>resultLink(v,'defect',v.split(' ')[0])).join(' · ')||resultLink('暂无入账记录','defect');
   const selected=getSelectedShipment();
   document.getElementById('hero-action-scope').innerHTML=selected?'下方操作货件：<a class="result-link" href="#selected-timeline">'+escHtml(selected.fbaShipmentId)+'</a>':'当前未选中货件';
   renderLedger();
@@ -941,7 +958,6 @@ function renderJourney(s){
 function renderHero() {
   const s = getSelectedShipment();
   const stage = document.getElementById('hero-stage');
-  const devBox = document.getElementById('hero-deviation-box');
   renderAccountResults();
   renderJourney(s);
   const btnEv = document.getElementById('hero-btn-evidence');
@@ -949,7 +965,6 @@ function renderHero() {
 
   if (!s) {
     stage.classList.remove('is-anomaly');
-    devBox.classList.remove('is-alert');
     Object.assign(isoSceneState, {
       status: 'unknown', isAnomaly: false,
       originLabel: '起运港堆场', carrierLabel: '待同步', destLabel: '目的 FBA 仓', delayText: ''
@@ -964,7 +979,6 @@ function renderHero() {
   const meta = STATUS_META[st] || STATUS_META.unknown;
   const isAnom = st === 'delayed' || st === 'overdue';
   stage.classList.toggle('is-anomaly', isAnom);
-  devBox.classList.remove('is-alert');
 
   const primaryLeg = s.legs[0] || null;
   const dev = s.arrival?.deviationDays;
@@ -990,6 +1004,12 @@ function renderShipmentRail() {
   const listbox = document.getElementById('shipment-listbox');
   document.getElementById('expense-count').textContent = String(state.pendingExpenseCount ?? 0);
   const filtered = sortShipmentsAnomalyFirst(state.shipments);
+  const order=document.getElementById('rail-sort').value;
+  if(order!=='priority'){
+    const field=order.startsWith('id')?'fbaShipmentId':'sourceUpdatedAt';
+    const sign=order.endsWith('desc')?-1:1;
+    filtered.sort((a,b)=>sign*ledgerOrder.compare(String(a[field]||''),String(b[field]||'')));
+  }
   const totalCount = Math.max(state.shipmentTotal, state.shipments.length);
   document.getElementById('rail-count').textContent = state.shipments.length < totalCount
     ? `${filtered.length} / 已载 ${state.shipments.length}（共 ${totalCount}）`
@@ -1572,11 +1592,112 @@ function inboundFeeNet(rows) {
     return currency+' '+(sum<0n?'-':'')+(decimals?digits.slice(0,-decimals)+'.'+digits.slice(-decimals):digits);
   }).join(' / ');
 }
+function placementRows(){
+  const account=document.getElementById('filter-account').value;
+  return (state.placement?.lines || []).filter(r=>account==='all'||r.account_id===account);
+}
+function placementStatus(){
+  if(state.overview?.automaticUpdates?.placementError)return state.placement?.syncedAt?'更新失败，显示上次成功账单':'同步失败，尚无成功账单';
+  return state.placement?.syncedAt?'':'等待首次同步';
+}
+function renderModuleSummary(){
+  const rows=state.board.rows,placement=placementRows(),pending=placementStatus();
+  const scope=document.getElementById('filter-account').selectedOptions[0]?.textContent.split('（')[0]||'全部账号';
+  const scoped=scope+' · 近半年';
+  const cards=[
+    ['fulfillment','履约工作台',rows.length+' 票货件',rows.filter(r=>r.anomaly).length+' 票到达异常',scoped],
+    ['ledger','履约明细',rows.filter(r=>r.receipt==='已收齐').length+' 票已收齐',rows.filter(r=>r.total==null).length+' 票支出待补录',scoped],
+    ['defects','缺陷费与冲销',state.inboundFees.length+' 条平台账单',state.fees.length+' 条人工核责或冲销','全部账号'],
+    ['placement','入库配置服务费',state.placement?.syncedAt?(inboundFeeNet(placement)||'无入账记录'):pending,placement.length+' 条账单'+(pending&&state.placement?.syncedAt?' · '+pending:''),scoped],
+    ['settlements','自动月结对账',state.statements.length+' 张对账单',state.statements.filter(r=>r.status!=='confirmed').length+' 张草稿待确认','全部物流商'],
+    ['ratings','物流商评级',new Set(state.ratings.map(r=>r.carrierName)).size+' 家物流商',state.ratings.filter(r=>r.totalScore!=null).length+' / '+state.ratings.length+' 组有评分','全部物流商 · 近三个月']
+  ];
+  document.getElementById('module-summary-grid').innerHTML=cards.map(([tab,label,value,detail,scope])=>
+    '<button type="button" data-home-tab="'+tab+'"><span>'+label+' ↗</span><strong>'+escHtml(value)+'</strong><span>'+escHtml(detail)+'</span><small>'+escHtml(scope)+'</small></button>').join('');
+}
+let placementPage=0;
+const reportTables = new Map();
+const reportValues = {
+  'placement-rows': r => [r.posted_at.slice(0,10),r.shop,r.source_ref,r.matched?'已匹配':'未匹配',r.currency+' '+r.amount,r.settlement_id,r.line_id],
+  'inbound-fee-rows': r => [r.source_ref,r.shop,r.posted_at.slice(0,10),r.currency+' '+r.amount,r.settlement_id+' / '+r.line_id],
+  'defects-tbody': f => [f.source_bill_no+' / '+f.source_line_no,f.occurred_date+' / '+f.booking_month,f.carrier_name||f.carrier_id||'未归责',f.currency+' '+f.total_amount,FEE_STATUS_LABELS[f.status]?.text||f.status,(f.allocations||[]).map(a=>a.sid+':'+a.fba_shipment_id).join(' / ')||'未分摊'],
+  'statements-tbody': s => [s.id+' / '+(s.statementType==='adjustment'?'调整单':'月结单'),s.periodMonth,s.carrierName,s.currency,s.status==='confirmed'?'已确认冻结':'草稿',s.calculatedFreightAmount,s.overrideDeltaAmount,s.freightAmount,s.defectDeductionAmount,s.netPayableAmount,s.pendingCount],
+  'ratings-tbody': r => [[r.peerGroup.routeLane,r.peerGroup.serviceLevel,r.peerGroup.weightUnit,r.peerGroup.currency].join(' / '),r.carrierName,[r.grade,r.totalScore??'—'].join(' / '),r.onTimeRate==null?'—':(r.onTimeRate*100).toFixed(1)+'%',r.overdueUndeliveredCount,r.weightedUnitPrice,r.defectFreeRate==null?'—':(r.defectFreeRate*100).toFixed(1)+'%',r.scoreBreakdown?'准时 '+r.scoreBreakdown.onTimePoints+' + 单价 '+r.scoreBreakdown.pricePoints+' + 无缺陷 '+r.scoreBreakdown.defectFreePoints:r.insufficientReason||'样本不足']
+};
+
+function compareReportValue(a,b){
+  const numeric=/^(?:([A-Z]{3}) )?(-?\d+(?:\.\d+)?)%?$/;
+  const x=numeric.exec(a),y=numeric.exec(b);
+  if(x&&y)return ledgerOrder.compare(x[1]||'',y[1]||'')||Number(x[2])-Number(y[2]);
+  return ledgerOrder.compare(a,b);
+}
+function reportRows(id,rows,render,searchId){
+  const body=document.getElementById(id),table=body.closest('table'),head=table.tHead;
+  let view=reportTables.get(id);
+  if(!view){
+    const labels=Array.from(head.rows[0].cells,th=>th.textContent.trim());
+    const bar=document.createElement('div');
+    bar.className='filter-row report-tools';
+    bar.innerHTML='<span class="section-hint">点击表头切换升降序，Shift + 点击追加排序。</span><button type="button" class="btn btn-secondary btn-sm">重置表格</button><span class="section-hint" role="status"></span>';
+    table.closest('.table-wrap').before(bar);
+    head.classList.add('report-head');
+    view={labels,filters:new Map(),sort:[],count:bar.lastElementChild};reportTables.set(id,view);
+    const refresh=()=>{if(id==='placement-rows')placementPage=0;render();};
+    bar.querySelector('button').onclick=()=>{
+      view.filters.clear();view.sort=[];
+      if(searchId)document.getElementById(searchId).value='';
+      refresh();
+    };
+    head.onclick=e=>{
+      const btn=e.target.closest('button[data-col]');if(!btn)return;
+      const col=Number(btn.dataset.col),old=view.sort.find(x=>x.col===col);
+      const entry={col,dir:old?.dir===1?-1:1};
+      if(!e.shiftKey)view.sort=[entry];else if(old)Object.assign(old,entry);else view.sort.push(entry);
+      refresh();head.querySelector('button[data-col="'+col+'"]').focus();
+    };
+    head.onchange=e=>{
+      const col=Number(e.target.dataset.col);
+      if(e.target.value)view.filters.set(col,e.target.value);else view.filters.delete(col);
+      refresh();head.querySelector('select[data-col="'+col+'"]').focus();
+    };
+  }
+  const items=rows.map(row=>({row,values:reportValues[id](row).map(v=>String(v??'—')||'—')}));
+  const filtered=items.filter(({values})=>[...view.filters].every(([col,v])=>values[col]===v));
+  if(view.sort.length)filtered.sort((a,b)=>{
+    for(const {col,dir} of view.sort){const n=compareReportValue(a.values[col],b.values[col]);if(n)return dir*n;}
+    return 0;
+  });
+  head.innerHTML='<tr>'+view.labels.map((label,col)=>{
+    if(label==='操作')return '<th scope="col">操作</th>';
+    const index=view.sort.findIndex(s=>s.col===col),dir=view.sort[index]?.dir;
+    const values=new Set(items.map(it=>it.values[col]));if(view.filters.has(col))values.add(view.filters.get(col));
+    const options=[...values].sort(compareReportValue).map(v=>'<option'+(view.filters.get(col)===v?' selected':'')+'>'+escHtml(v)+'</option>').join('');
+    const arrow=dir?(dir===1?'↑':'↓')+(view.sort.length>1?String(index+1):''):'↕';
+    return '<th scope="col"'+(index===0?' aria-sort="'+(dir===1?'ascending':'descending')+'"':'')+'><button type="button" data-col="'+col+'">'+escHtml(label)+' '+arrow+'</button><select aria-label="筛选'+escHtml(label)+'" data-col="'+col+'"><option value="">全部</option>'+options+'</select></th>';
+  }).join('')+'</tr>';
+  view.count.textContent='匹配 '+filtered.length+' 条';
+  return filtered.map(it=>it.row);
+}
+function renderPlacement(){
+  const query=document.getElementById('placement-search').value.trim().toLowerCase();
+  const baseRows=placementRows().filter(r=>[r.shop,r.source_ref,r.settlement_id,r.line_id].some(v=>String(v).toLowerCase().includes(query)));
+  const rows=reportRows('placement-rows',baseRows,renderPlacement,'placement-search');
+  const pages=Math.max(1,Math.ceil(rows.length/50));
+  placementPage=Math.min(placementPage,pages-1);
+  const account=document.getElementById('filter-account').selectedOptions[0]?.textContent.split('（')[0];
+  document.getElementById('placement-summary').textContent=[account,rows.length+' 条账单',rows.length&&'净扣费 '+inboundFeeNet(rows),placementStatus(),state.placement?.syncedAt&&'上次同步 '+new Date(state.placement.syncedAt).toLocaleString('zh-CN',{timeZone:'Asia/Shanghai'})+' 北京时间'].filter(Boolean).join(' · ');
+  document.getElementById('placement-rows').innerHTML=rows.slice(placementPage*50,(placementPage+1)*50).map(r=>
+    '<tr>'+[r.posted_at.slice(0,10),r.shop,r.source_ref||'—',r.matched?'已匹配':'未匹配',r.currency+' '+r.amount,r.settlement_id,r.line_id].map(v=>'<td>'+escHtml(v)+'</td>').join('')+'</tr>').join('')||'<tr><td colspan="7">'+escHtml(placementStatus()||'当前范围无入账记录')+'</td></tr>';
+  document.getElementById('placement-page').textContent=(placementPage+1)+' / '+pages;
+  document.getElementById('placement-prev').disabled=placementPage===0;
+  document.getElementById('placement-next').disabled=placementPage===pages-1;
+}
 function renderInboundFees() {
   const search = document.getElementById('inbound-fee-search').value.trim().toLowerCase();
   const account = document.getElementById('inbound-fee-account').value;
-  const rows = (state.inboundFees || []).filter(r => (account === 'all' || r.account_id === account) &&
+  const baseRows = (state.inboundFees || []).filter(r => (account === 'all' || r.account_id === account) &&
     [r.source_ref,r.shop,r.settlement_id,r.line_id].some(v => v.toLowerCase().includes(search)));
+  const rows=reportRows('inbound-fee-rows',baseRows,renderInboundFees,'inbound-fee-search');
   const net = inboundFeeNet(rows);
   document.getElementById('inbound-fee-summary').textContent = rows.length+' 条'+(net?' · 净扣费 '+net:'')+
     (state.overview?.automaticUpdates?.feeError?' · 同步失败，等待重试':'');
@@ -1601,11 +1722,13 @@ function renderDefects() {
   select.value = groups.has(previous) ? previous : 'all';
   renderInboundFees();
   const tbody = document.getElementById('defects-tbody');
+  const visible=reportRows('defects-tbody',state.fees,renderDefects);
+  if (!visible.length && state.fees.length) {tbody.innerHTML='<tr><td colspan="'+tbody.closest('table').tHead.rows[0].cells.length+'">当前条件下暂无明细</td></tr>';return;}
   if (!state.fees.length) {
     tbody.innerHTML = '<tr><td colspan="7" class="section-hint">暂无人工核责或冲销记录</td></tr>';
     return;
   }
-  tbody.innerHTML = state.fees.map(f => {
+  tbody.innerHTML = visible.map(f => {
     const st = FEE_STATUS_LABELS[f.status] || { text: f.status, cls: 'pill-muted' };
     const allocText = (f.allocations || []).map(a => `${a.sid}:${a.fba_shipment_id} (${a.currency} ${a.allocated_amount})`).join('<br>') || '未分摊';
     const canReverse = !f.reversed_fee_id && f.status !== 'reversed';
@@ -1645,11 +1768,13 @@ function renderDefects() {
 
 function renderStatements() {
   const tbody = document.getElementById('statements-tbody');
+  const visible=reportRows('statements-tbody',state.statements,renderStatements);
+  if (!visible.length && state.statements.length) {tbody.innerHTML='<tr><td colspan="'+tbody.closest('table').tHead.rows[0].cells.length+'">当前条件下暂无明细</td></tr>';return;}
   if (!state.statements.length) {
     tbody.innerHTML = '<tr><td colspan="12" class="section-hint">暂无月结对账单，请选择月份点击「生成 / 重算月结账单」</td></tr>';
     return;
   }
-  tbody.innerHTML = state.statements.map(s => {
+  tbody.innerHTML = visible.map(s => {
     const isConfirmed = s.status === 'confirmed';
     const typeLabel = s.statementType === 'adjustment' ? `调整单(引用 ${s.originalStatementId})` : '月结单';
     return `<tr>
@@ -1724,11 +1849,13 @@ function showStatementDetail(id) {
 function renderRatings() {
   document.getElementById('rating-period').textContent = `近三个月 · ${state.ratingPeriod || ''}`;
   const tbody = document.getElementById('ratings-tbody');
+  const visible=reportRows('ratings-tbody',state.ratings,renderRatings);
+  if (!visible.length && state.ratings.length) {tbody.innerHTML='<tr><td colspan="'+tbody.closest('table').tHead.rows[0].cells.length+'">当前条件下暂无明细</td></tr>';return;}
   if (!state.ratings.length) {
     tbody.innerHTML = '<tr><td colspan="8" class="section-hint">暂无评级数据</td></tr>';
     return;
   }
-  tbody.innerHTML = state.ratings.map(r => {
+  tbody.innerHTML = visible.map(r => {
     const pg = r.peerGroup;
     const gradeCls = r.grade === 'A' ? 'pill-green' : r.grade === 'B' ? 'pill-cyan' : r.grade === 'C' ? 'pill-amber' : r.grade === 'D' ? 'pill-red' : 'pill-muted';
     const breakdown = r.scoreBreakdown
@@ -1751,6 +1878,7 @@ function renderRatings() {
    事件绑定、轻微 3D 倾斜与全键盘导航
    ========================================================================= */
 function bindEvents() {
+  document.getElementById('rail-sort').onchange=renderShipmentRail;
   document.getElementById('journey-points').onclick=e=>{
     const button=e.target.closest('[data-point]');
     if(!button)return;
@@ -1793,6 +1921,25 @@ function bindEvents() {
     });
   }
 
+  document.addEventListener('click',event=>{
+    const button=event.target.closest('[data-home-tab]');
+    if(!button)return;
+    const tab=button.dataset.homeTab;
+    const tables={placement:['placement-rows'],defects:['inbound-fee-rows','defects-tbody'],settlements:['statements-tbody'],ratings:['ratings-tbody']};
+    for(const id of tables[tab]||[]){
+      const view=reportTables.get(id);if(view){view.filters.clear();view.sort=[];}
+    }
+    if(tab==='settlements')renderStatements();
+    if(tab==='ratings')renderRatings();
+    if(tab==='defects')renderDefects();
+    if(tab==='placement'){placementPage=0;document.getElementById('placement-search').value='';renderPlacement();}
+    if(tab==='defects'){document.getElementById('inbound-fee-search').value='';document.getElementById('inbound-fee-account').value='all';renderInboundFees();}
+    document.getElementById('tab-'+tab).click();
+    if(button.closest('#module-summary-grid')&&tab==='fulfillment')document.getElementById('orbit-distribution').scrollIntoView({block:'center'});
+  });
+  document.getElementById('placement-search').oninput=()=>{placementPage=0;renderPlacement();};
+  document.getElementById('placement-prev').onclick=()=>{placementPage--;renderPlacement();};
+  document.getElementById('placement-next').onclick=()=>{placementPage++;renderPlacement();};
   // Tab switching with ArrowLeft / ArrowRight keyboard support
   const tabs = [...document.querySelectorAll('.tab-btn')];
   const activateTab = tab => {

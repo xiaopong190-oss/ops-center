@@ -57,7 +57,7 @@ try {
   assert.equal(await page.locator('#ledger-pending').isChecked(),false);
   assert.equal(parseInt(await count()),all.rows.length);
   assert.equal((await api('board?account=nonexistent-test-account')).rows.length,0);
-  for (const tab of ['fulfillment','ledger','defects','settlements','ratings']) {
+  for (const tab of ['fulfillment','ledger','defects','placement','settlements','ratings']) {
     await page.locator('#tab-'+tab).click();
     assert.ok(await page.locator('#panel-'+tab).isVisible(),tab);
   }
@@ -104,7 +104,7 @@ try {
     await page.locator('#ledger-clear').click();
   }
   assert.equal(await page.locator('#ledger-head select[aria-label="筛选最近确认地点"]').count(),all.rows.some(r=>r.location)?1:0);
-  assert.equal(await page.locator('#hero-actual').evaluate(el=>el.parentElement.hidden),!moving.some(r=>r.location));
+  assert.match(await page.locator('#command-cards a').filter({hasText:'运输地点待确认'}).innerText(),new RegExp('\\b'+moving.filter(r=>!r.location).length+' 票'));
   assert.equal(await page.locator('#ledger-head select[aria-label="筛选运单号"]').count(),0);
   if (withReceipt.length) {
     await page.locator('#ledger-head select[aria-label="筛选FBA 收货"]').selectOption('已有接收');
@@ -127,6 +127,68 @@ try {
     assert.match(await page.locator('#ledger-total').innerText(),/匹配 1 票/);
     assert.ok((await page.locator('#ledger-body').innerText()).includes(transport[0].id));
   }
+  await page.locator('#tab-fulfillment').click();
+  const summary=page.locator('#module-summary-grid button'),tabs=await summary.evaluateAll(nodes=>nodes.map(n=>n.dataset.homeTab));
+  assert.deepEqual(tabs,['fulfillment','ledger','defects','placement','settlements','ratings']);
+  for(const tab of tabs){
+    await page.locator('#module-summary-grid [data-home-tab="'+tab+'"]').click();
+    assert.ok(await page.locator('#panel-'+tab).isVisible());
+    await page.locator('#tab-fulfillment').click();
+  }
+  await page.locator('#module-summary-grid [data-home-tab="placement"]').click();
+  const placementRows=fees.placement.lines.filter(r=>r.account_id===account.id);
+  assert.match(await page.locator('#placement-summary').innerText(),new RegExp(placementRows.length+' 条账单'));
+  const cols=page.locator('#panel-placement th button');
+  await cols.nth(4).click();await cols.nth(0).click({modifiers:['Shift']});
+  assert.match(await cols.nth(0).innerText(),/↑2/);
+  if(placementRows.length){
+    const r=placementRows[0];
+    await page.locator('#placement-search').fill(r.line_id);
+    assert.ok((await page.locator('#placement-rows').innerText()).includes(r.line_id));
+  }
+  await page.locator('#panel-placement .report-tools button').click();
+  assert.equal(await page.locator('#placement-search').inputValue(),'');
+  await page.locator('#tab-fulfillment').click();
+  await Promise.all([page.waitForResponse(r=>r.url().includes('/api/logistics/board?account=all')),
+    page.locator('#filter-account').selectOption('all')]);
+  const placement=fees.placement.lines;
+  const totals=new Map();
+  for(const r of placement){
+    const digits=r.amount.split('.')[1]?.length||0;
+    const value=(totals.get(r.currency)?.value||0n)-BigInt(r.amount.replace('.',''));
+    totals.set(r.currency,{digits,value});
+  }
+  const feeCard=page.locator('#module-summary-grid [data-home-tab="placement"]');
+  await page.waitForFunction(n=>document.querySelector('#module-summary-grid [data-home-tab="placement"]').innerText.includes(n+' 条账单'),placement.length);
+  for(const [currency,{value,digits}] of totals){
+    const raw=(value<0n?-value:value).toString().padStart(digits+1,'0');
+    const amount=(value<0n?'-':'')+(digits?raw.slice(0,-digits)+'.'+raw.slice(-digits):raw);
+    assert.ok((await feeCard.innerText()).includes(currency+' '+amount));
+  }
+  await feeCard.click();
+  if(placement.length){
+    const line=placement[0];
+    await page.locator('#placement-search').fill(line.line_id);
+    assert.ok((await page.locator('#placement-rows').innerText()).includes(line.settlement_id));
+    await page.locator('#panel-placement .report-tools button').click();
+  }
+  for(const [tab,body] of [['defects','inbound-fee-rows'],['defects','defects-tbody'],['placement','placement-rows'],['settlements','statements-tbody'],['ratings','ratings-tbody']]){
+    await page.locator('#tab-'+tab).click();
+    const table=page.locator('table').filter({has:page.locator('#'+body)});
+    const head=table.locator('thead');
+    await head.locator('button').first().click();
+    assert.equal(await head.locator('th').first().getAttribute('aria-sort'),'ascending');
+    await head.locator('button').first().click();
+    assert.equal(await head.locator('th').first().getAttribute('aria-sort'),'descending');
+    const filter=head.locator('select').first(),options=filter.locator('option');
+    if(await options.count()>1){
+      const value=await options.nth(1).innerText();
+      await filter.selectOption({label:value});
+      assert.equal(await filter.inputValue(),value);
+    }
+    await table.locator('xpath=../preceding-sibling::*[1]').getByRole('button',{name:'重置表格'}).click();
+    assert.equal(await head.locator('[aria-sort]').count(),0);
+  }
   assert.deepEqual(errors,[]);
-  console.log(JSON.stringify({accounts:overview.accounts.length,shipments:seen.size,feeLines:fees.lines.length,ratingPeriod:ratings.samplePeriod,updates:overview.automaticUpdates}));
+  console.log(JSON.stringify({accounts:overview.accounts.length,shipments:seen.size,feeLines:fees.lines.length,placementLines:placement.length,tabs:tabs.length,ratingPeriod:ratings.samplePeriod,updates:overview.automaticUpdates}));
 } finally {await browser.close();}

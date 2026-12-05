@@ -4,7 +4,7 @@ import {shipmentTransportReader} from './transport-events.mjs';
 import { openLogisticsStore } from './store.mjs';
 import {freightWriter} from './write-freight.mjs';
 import {fulfillmentBoard,saveFollowup} from './board.mjs';
-import { listInboundFees } from './inbound-fees.mjs';
+import { listInboundFees,listPlacementFees } from './inbound-fees.mjs';
 import { retentionWindow } from './retention.mjs';
 import { startShipmentUpdates } from './updates.mjs';
 import { syncAllShops } from './sync.mjs';
@@ -353,7 +353,8 @@ export function createLogisticsRouter({ directory, client = null, providers = nu
       }
 
       if (path === '/api/logistics/inbound-defect-fees' && req.method === 'GET') {
-        send(200,{lines:listInboundFees(store)});
+        send(200,{lines:listInboundFees(store),placement:{lines:listPlacementFees(store),
+          syncedAt:store.getCursor('all','inbound-placement-transactions')?.updated_at || null}});
         return true;
       }
       // GET /api/logistics/defect-fees

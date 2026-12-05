@@ -3,7 +3,7 @@ import { fetchDispatchIndex, FBA_SHIPMENT_LIST_PATH, normalizeShipmentRows } fro
 
 import {collectTracking} from './source-tracking.mjs';
 import {collectSourceFreight} from './source-freight.mjs';
-import {collectInboundFees} from './inbound-fees.mjs';
+import {collectInboundFees,collectPlacementFees} from './inbound-fees.mjs';
 import {isCancelledShipment, retentionWindow, shipmentCreatedDay} from './retention.mjs';
 
 import {shipmentReceipt} from './receipt.mjs';
@@ -106,7 +106,8 @@ export function startShipmentUpdates({client, store, busy, syncApi, configured =
     ['shipments', progressKey, 'error', () => applyDueUpdates({client, store, stopped:() => stopping.value})],
     ['tracking', 'source-tracking', 'trackingError', () => collectTracking(client,store)],
     ['freight', 'source-freight', 'freightError', () => collectSourceFreight(client,store)],
-    ['fees', 'inbound-defect-transactions', 'feeError', () => collectInboundFees(client,store)]
+    ['fees', 'inbound-defect-transactions', 'feeError', () => collectInboundFees(client,store)],
+    ['placement', 'inbound-placement-transactions', 'placementError', () => collectPlacementFees(client,store)]
   ] : [['shipments', 'gateway-success', 'error', syncApi]];
   return startDailyReads({store, busy, configured, jobs, status, stopping});
 }

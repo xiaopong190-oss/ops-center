@@ -4,7 +4,7 @@ import {mkdtempSync,rmSync} from 'node:fs';
 import {tmpdir} from 'node:os';
 import {join} from 'node:path';
 import {openLogisticsStore} from './store.mjs';
-import {collectInboundFees} from './inbound-fees.mjs';
+import {collectInboundFees,collectPlacementFees} from './inbound-fees.mjs';
 import {collectTracking} from './source-tracking.mjs';
 import {mapLingxingShipment} from './domain.mjs';
 
@@ -18,7 +18,7 @@ test('缺陷费和轨迹分页失败后保留上次成功时间和明细，重�
   const client={async report(tool,args){
     if(tool==='settlement_sc_transaction_list'){
       if(args.startDate>'2026-06-03')return {data:{total:0,records:[]}};
-      const record={type:'FBAInboundDefectFee',id:'1',sid:1,settlementId:'S1',amazonOrderId:'F1',
+      const record={type:args.type,id:'1',sid:1,settlementId:'S1',amazonOrderId:'F1',
         postedDateLocale:args.startDate,currencyAmount:String(-version),currencyCode:'USD'};
       return {data:{total:fail?2:1,records:args.offset?[]:[record]}};
     }
@@ -29,6 +29,7 @@ test('缺陷费和轨迹分页失败后保留上次成功时间和明细，重�
   }};
   for(const [collect,key,query] of [
     [collectInboundFees,'inbound-defect-transactions','SELECT amount FROM inbound_defect_transactions'],
+    [collectPlacementFees,'inbound-placement-transactions','SELECT amount FROM inbound_placement_transactions'],
     [collectTracking,'source-tracking','SELECT location FROM source_tracking']
   ]){
     version=1;fail=false;

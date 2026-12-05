@@ -28,7 +28,7 @@ systemFiles.add('tracker-trends.mjs');
 systemFiles.add('tracker-intelligence.mjs');
 export function service({directory,providers=connections(),client=providers.source,demo=false,loadModel,trackerClock,orderClock,orderPause,
   warehouseDirectory=process.env.WAREHOUSE_DATA_DIR,warehouseSource,warehouseOrders,warehouseNow,enableWarehouseScheduler=true}) {
-  const logistics=createLogisticsRouter({directory,client,providers,demo});
+  const logistics=createLogisticsRouter({directory,client:providers?.source?.report ? providers.source : client,providers,demo});
   const readTrackerOnce=trackerReads();
 
   let writingFees = false;

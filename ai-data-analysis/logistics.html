@@ -70,6 +70,7 @@
       <button type="button" role="tab" id="tab-ledger" class="tab-btn" data-tab="ledger" aria-selected="false" aria-controls="panel-ledger">履约明细</button>
       <button type="button" role="tab" id="tab-defects" class="tab-btn" data-tab="defects" aria-selected="false"
         aria-controls="panel-defects">缺陷费与冲销 <span id="tab-count-fees" class="tab-count">0</span></button>
+      <button type="button" role="tab" id="tab-placement" class="tab-btn" data-tab="placement" aria-selected="false" aria-controls="panel-placement">入库配置服务费</button>
       <button type="button" role="tab" id="tab-settlements" class="tab-btn" data-tab="settlements" aria-selected="false"
         aria-controls="panel-settlements">自动月结对账 <span id="tab-count-stmts" class="tab-count">0</span></button>
       <button type="button" role="tab" id="tab-ratings" class="tab-btn" data-tab="ratings" aria-selected="false"
@@ -78,8 +79,18 @@
 
     <!-- Tab 1: 立体履约工作台 -->
     <section class="tab-panel" id="panel-fulfillment" role="tabpanel" aria-labelledby="tab-fulfillment">
-      <!-- 首屏等距立体货运场景主视觉 -->
-      <section class="hero-stage" id="hero-stage" aria-label="选中货件立体履约视图">
+      <section class="hero-stage" id="hero-stage" aria-label="物流指挥中心">
+        <div class="command-heading"><div><small>OPERATIONS OVERVIEW</small><h2 id="hero-shipment-id">物流指挥中心</h2></div><label>账号 <select id="filter-account" aria-label="按账号筛选"><option value="all">全部账号</option></select></label></div>
+        <section class="module-summary" aria-label="工作台各页概况"><h3>各页概况</h3><div id="module-summary-grid"></div></section>
+        <section class="orbit-overview">
+          <small>TRANSPORT DISTRIBUTION</small><h3>运输状态分布</h3>
+          <div id="orbit-distribution" class="orbit-distribution" aria-label="运输状态分布">正在读取台账…</div>
+        </section>
+        <div class="command-cards" id="command-cards"></div>
+        <section class="command-panel"><small>RECEIVING PROFILE</small><h3>收货结果分布</h3><div id="receipt-bars"></div></section>
+        <section class="command-panel"><small>EXPENSE RECONCILIATION</small><h3>已核算实际支出</h3><div id="hero-expense"></div><p>按货件汇总，各币种分别合计。</p><div class="command-defects">亚马逊净缺陷费 <span id="hero-defect-summary"></span></div></section>
+        <div class="command-actions">
+          <details id="orbit-journey"><summary>查看当前货件的履约节点</summary>
         <div class="hero-scene-wrap" id="hero-tilt-target">
           <div class="iso-canvas-frame">
             <canvas id="iso-freight-canvas" width="680" height="360" role="img"
@@ -96,44 +107,7 @@
           </section>
         </div>
 
-        <!-- 首屏聚焦货件读数 -->
-        <div class="hero-readout" id="hero-readout">
-          <div class="hero-readout-head">
-            <div>
-              <span class="hero-eyebrow" id="hero-plan-label">近半年履约汇总</span>
-              <h2 class="hero-shipment-id mono" id="hero-shipment-id">—</h2>
-            </div>
-            <span class="status-pill is-unknown" id="hero-status-pill">未加载</span>
-          </div>
-
-          <div class="hero-deviation-box" id="hero-deviation-box">
-            <span class="deviation-caption">FBA 收货完整性</span>
-            <div class="deviation-figure mono" id="hero-deviation-value">—</div>
-            <span class="deviation-sub" id="hero-deviation-sub">请先同步领星货件</span>
-          </div>
-
-          <dl class="hero-dates-grid">
-            <div>
-              <dt>运输进度</dt>
-              <dd class="mono" id="hero-promised">—</dd>
-            </div>
-            <div hidden>
-              <dt>最近确认地点</dt>
-              <dd class="mono" id="hero-actual">—</dd>
-            </div>
-            <div>
-              <dt>领星实际头程</dt><dd class="mono" id="hero-source-freight">待同步</dd>
-              <dt>费用录入进度</dt>
-              <dd class="mono" id="hero-dest-tz">—</dd>
-            </div>
-            <div>
-              <dt>亚马逊净缺陷费</dt>
-              <dd class="mono" id="hero-defect-summary">—</dd>
-            </div>
-            <div><dt>已核算实际支出</dt><dd id="hero-expense">—</dd></div>
-            <div><dt>物流商配合</dt><dd id="hero-partner">—</dd></div>
-          </dl>
-
+          </details>
           <p class="section-hint" id="hero-action-scope"></p>
           <div class="hero-actions" id="hero-actions">
             <button type="button" id="hero-btn-evidence" class="btn btn-secondary" disabled>补录 POD / 仓时区</button>
@@ -152,9 +126,9 @@
               <h2>货件导航</h2>
               <span class="rail-count mono" id="rail-count">0 / 0</span>
             </div>
-            <p class="rail-hint">异常优先排序 · 含无计划独立货件 · 支持方向键切换</p>
+            <p class="rail-hint">含无计划独立货件 · 支持方向键切换</p>
             <div class="rail-filters">
-              <select id="filter-account" aria-label="按账号筛选"><option value="all">全部账号</option></select>
+              <label>已加载货件排序 <select id="rail-sort"><option value="priority">异常优先</option><option value="id-asc">货件号 ↑</option><option value="id-desc">货件号 ↓</option><option value="updated-desc">更新时间 ↓</option><option value="updated-asc">更新时间 ↑</option></select></label>
               <label class="expense-filter"><input type="checkbox" id="filter-expense"> 仅看支出待补录 <strong id="expense-count">—</strong></label>
               <input type="search" id="filter-search" placeholder="搜索货件号 / 计划号 / 物流商…" aria-label="搜索货件">
               <select id="filter-status" aria-label="按货件状态或到达时效筛选">
@@ -300,6 +274,15 @@
     </section>
 
     <!-- Tab 3: 自动月结对账 -->
+    <section class="tab-panel" id="panel-placement" role="tabpanel" aria-labelledby="tab-placement" hidden>
+      <div class="panel-card"><h2>入库配置服务费</h2>
+        <p class="section-hint">近半年领星结算交易 · FBAInboundConvenienceFee · 按入账日期统计，净扣费按原币抵减冲回。</p>
+        <div class="filter-row"><input type="search" id="placement-search" aria-label="搜索配置费账单" placeholder="货件号 / 店铺 / 结算号 / 交易行"><button class="btn btn-secondary" data-home-tab="fulfillment">返回大盘</button></div>
+        <p id="placement-summary" role="status"></p>
+        <div class="table-wrap"><table class="data-table"><thead><tr><th>入账日</th><th>店铺</th><th>账单关联号</th><th>货件匹配</th><th>账单原币金额</th><th>结算编号</th><th>交易行 ID</th></tr></thead><tbody id="placement-rows"></tbody></table></div>
+        <div class="filter-row ledger-pages"><button class="btn btn-secondary" id="placement-prev">上一页</button><span id="placement-page"></span><button class="btn btn-secondary" id="placement-next">下一页</button></div>
+      </div>
+    </section>
     <section class="tab-panel" id="panel-settlements" role="tabpanel" aria-labelledby="tab-settlements" hidden>
       <div class="panel-card">
         <div class="card-head">

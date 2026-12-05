@@ -245,6 +245,11 @@ export class LogisticsStore {
         shop TEXT NOT NULL,posted_at TEXT NOT NULL,currency TEXT NOT NULL,amount TEXT NOT NULL,
         PRIMARY KEY(sid,line_id)
       );
+      CREATE TABLE IF NOT EXISTS inbound_placement_transactions (
+        sid TEXT NOT NULL,line_id TEXT NOT NULL,settlement_id TEXT NOT NULL,source_ref TEXT NOT NULL,
+        shop TEXT NOT NULL,posted_at TEXT NOT NULL,currency TEXT NOT NULL,amount TEXT NOT NULL,
+        PRIMARY KEY(sid,line_id)
+      );
       CREATE TABLE IF NOT EXISTS defect_fees (
         id TEXT PRIMARY KEY,
         source_bill_no TEXT NOT NULL,

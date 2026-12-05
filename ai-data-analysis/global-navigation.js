@@ -71,7 +71,7 @@ if (source) {
       status.textContent = '同步失败 · ' + result.error + ' · ' + version;
     } else if (result.syncedAt && result.syncedAt !== source.syncedAt) {
       const app=document.querySelector('iframe');
-      if(source.trackerScoped){location.reload();return;}
+      if(source.trackerScoped || document.getElementById('ad-dashboard')){location.reload();return;}
       if(app){
         const response=await fetch('/api/workspace');
         if(!response.ok)throw Error('共享版本读取失败');

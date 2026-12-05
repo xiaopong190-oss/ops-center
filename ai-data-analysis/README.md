@@ -19,3 +19,11 @@ MCP 先运行 npm ci --prefix ai-data-analysis。配置 LINGXING_MCP_URL 和三�
 在任一模块打开左下角全局菜单，选择“API 与模型接入”。领星 API 和 MCP 可分别配置、分别验证，真实业务同步通过 LINGXING_TRANSPORT 选择一个通道。模型服务使用 OpenAI Responses API，所有模块可通过同源 POST /api/llm/responses 发送 {"input":"你的问题"}，读取返回的 text 和 model。此接口仅发送调用方提供的文本。
 
 将 connections.env.example 复制到仓库外的私有配置文件，填写需启用的服务。OPENAI_MODEL 填写当前账号具备调用权限的模型 ID。保存后用同一文件启动所需服务，例如 node --env-file=/path/to/private.env ai-data-analysis/demo.mjs 或 node --env-file=/path/to/private.env ai-data-analysis/shared/server.mjs。GET /api/connections 仅返回配置状态；POST /api/connections/check 接收 {"id":"api"}、{"id":"mcp"} 或 {"id":"llm"}。模型访问验证只读取模型信息，模型调用表单才会发起推理。
+
+### 服务商订单核算与监测
+
+`Main.dc.html` 提供经营大盘与订单、退款、监测、周月汇总、服务商 Tab。仅手动登记服务商订单参与核算，普通订单不自动加入。
+
+真实 MCP 启动：`node ai-data-analysis/start-order-mcp.mjs`（默认4194端口，需要本机已有领星连接）。可以用 `LINGXING_ORDER_PORT` 和 `LINGXING_ORDER_DATA_DIR` 指定端口与独立账本目录。
+
+合成验收：`node ai-data-analysis/order-review/preview.mjs`（4195端口，不访问真实数据）。实现口径见 [ORDER-MONITOR.md](ORDER-MONITOR.md)，测试与运行限制见 [ORDER-REGRESSION.md](ORDER-REGRESSION.md)。

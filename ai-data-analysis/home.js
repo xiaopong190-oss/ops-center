@@ -49,7 +49,9 @@ function bindHomePlayback(atlas,panels) {
       for(const panel of panels)panel.advance();
     },5800):null;
     shell.dataset.homePlaying=String(playing);
-    button.textContent=playing?'暂停全部':'播放全部';
+    const label=playing?'暂停全部':'播放全部';
+    button.setAttribute('aria-label',label);
+    button.title=label;
     atlas.setPlaying(playing);
   }
   button.addEventListener('click',()=>setPlaying(timer===null));

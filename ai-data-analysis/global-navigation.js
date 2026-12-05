@@ -48,23 +48,41 @@ fullscreenButton.className = 'fullscreen-toggle';
 fullscreenButton.append(fullscreenLabel, escapeHint);
 globalPanel.prepend(fullscreenButton);
 
-function updateFullscreenButton() {
-  fullscreenButton.disabled = !document.fullscreenEnabled;
-  fullscreenLabel.textContent = fullscreenButton.disabled ? '浏览器未开放全屏' :
-    document.fullscreenElement ? '退出全屏' : '进入全屏';
-  escapeHint.hidden = fullscreenButton.disabled;
+const fullscreenShortcut = document.getElementById('home-fullscreen');
+function setFullscreenLabel(label) {
+  fullscreenLabel.textContent = label;
+  if (fullscreenShortcut) {
+    fullscreenShortcut.setAttribute('aria-label', label);
+    fullscreenShortcut.title = label;
+  }
 }
-updateFullscreenButton();
-document.addEventListener('fullscreenchange', updateFullscreenButton);
-fullscreenButton.addEventListener('click', async () => {
+
+function updateFullscreenButton() {
+  const enabled = document.fullscreenEnabled;
+  const active = Boolean(document.fullscreenElement);
+  fullscreenButton.disabled = !enabled;
+  escapeHint.hidden = !enabled;
+  if (fullscreenShortcut) {
+    fullscreenShortcut.disabled = !enabled;
+    fullscreenShortcut.dataset.fullscreen = String(active);
+  }
+  setFullscreenLabel(!enabled ? '浏览器未开放全屏' : active ? '退出全屏' : '进入全屏');
+}
+
+async function toggleFullscreen() {
   try {
     if (document.fullscreenElement) await document.exitFullscreen();
     else await document.documentElement.requestFullscreen();
-    globalPanel.hidePopover();
+    if (globalPanel.matches(':popover-open')) globalPanel.hidePopover();
   } catch {
-    fullscreenLabel.textContent = '全屏切换失败，点击重试';
+    setFullscreenLabel('全屏切换失败，点击重试');
   }
-});
+}
+
+updateFullscreenButton();
+document.addEventListener('fullscreenchange', updateFullscreenButton);
+fullscreenButton.addEventListener('click', toggleFullscreen);
+fullscreenShortcut?.addEventListener('click', toggleFullscreen);
 // Browsers also handle Escape natively when focus is inside a module iframe.
 document.addEventListener('keydown', event => {
   if (event.key === 'Escape' && document.fullscreenElement) {

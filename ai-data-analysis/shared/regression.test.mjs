@@ -94,6 +94,8 @@ test('两站点跟踪与订单按同一商品、币种及单位成本关联',asy
     assert.equal(master.performance.filter(r=>r.linkId===item.id).reduce((n,r)=>n+r.adOrders,0),1);
   }
   const html=await(await fetch(base+'/system/advertising.html')).text();
+  assert.match(html,/<main\b[^>]*\bid="ad-dashboard"/);
+  assert.match(html,/<div\b(?=[^>]*\bid="status")(?=[^>]*\brole="status")[^>]*>/);
   assert.doesNotMatch(html,/\/system\/ad-console|id="native"/);
   assert.doesNotMatch(html,/demo-ads|window.adData/);
   assert.equal((await fetch(base+'/system/demo-ads.html')).status,404);

@@ -1,3 +1,61 @@
+import {initScreen} from './home-screen.js';
+
+function instrumentArt(kind) {
+  const box=(x,y,w,h)=>`<g transform="translate(${x} ${y})"><path class="face-top" d="M0 0l${w} ${-w/2} ${w} ${w/2} -${w} ${w/2}z"/><path class="face-front" d="M0 0l${w} ${w/2}v${h}L0 ${h}z"/><path class="face-side" d="M${w} ${w/2}l${w} ${-w/2}v${h}l-${w} ${w/2}z"/></g>`;
+  const ring=(x,y,r,h)=>`<ellipse cx="${x}" cy="${y}" rx="${r}" ry="${h}"/>`;
+  const illustrations={
+    ads:`<g transform="rotate(-24 96 57)">${[37,27,16,5].map(r=>ring(96,57,r,r*.85)).join('')}<path class="beam" d="M96 57l48-19m-5-5 7 4-3 8"/></g>`,
+    orders:`<path class="beam" d="M95 23v65m-23 5 23-5 24 5M53 42l77-16"/><path d="m53 42-16 25h32zm77-16-16 25h32z"/><path class="face-top" d="M37 67q16 21 32 0zm77-16q16 21 32 0z"/>`,
+    products:`<path class="face-top" d="M70 67q14-41 57-48-3 37-44 62z"/><path d="m73 55-17 4-8 15 21-4m30 1-2 16-16 11 2-18"/>${ring(103,44,6,6)}<path class="beam" d="m67 78-18 14m24-9-10 13"/>`,
+    logistics:`${box(80,38,21,23)}<path d="m45 67 25 14 36-16 35 8"/><circle cx="45" cy="67" r="4"/><circle cx="141" cy="73" r="4"/><path class="route" d="m45 67 25 14 36-16 35 8"/>`,
+    warehouse:box(61,57,17,19)+box(96,56,17,19)+box(78,66,17,19)+box(78,42,17,19),
+    finance:[72,66,60,54,48].map(y=>`<path class="face-front" d="M62 ${y}a34 12 0 0 0 68 0v6a34 12 0 0 1-68 0z"/>${ring(96,y,34,12)}`).join('')+'<path class="beam" d="m82 48 10 3 15-6"/>'
+  };
+  return `<svg viewBox="0 0 180 112" aria-hidden="true" focusable="false"><g class="platform">${ring(95,86,66,17)}${ring(95,86,55,13)}</g><g class="flight">${illustrations[kind]}</g><ellipse class="orbit" cx="95" cy="87" rx="66" ry="17"/></svg>`;
+}
+
+function operatingPanel(stage,kind) {
+  stage.innerHTML='<div class="metric-read"><span class="metric-label"></span><strong class="metric-number"></strong><small class="metric-context"></small></div>'+instrumentArt(kind)+'<div class="metric-controls"><button type="button" aria-label="上一个指标">‹</button><span></span><button type="button" aria-label="下一个指标">›</button></div>';
+  const get=s=>stage.querySelector(s);
+  const buttons=stage.querySelectorAll('button');
+  let items=[],index=0;
+  function draw(){
+    const [label,value,context]=items[index]||['数据待补','—','请查看模块明细'];
+    get('.metric-label').textContent=label;get('.metric-number').textContent=value;
+    get('.metric-context').textContent=context;get('.metric-controls span').textContent=items.length?(index+1)+' / '+items.length:'—';
+    buttons[0].disabled=buttons[1].disabled=items.length<2;
+  }
+  function step(dir){if(items.length>1){index=(index+dir+items.length)%items.length;draw();}}
+  buttons[0].onclick=()=>step(-1);buttons[1].onclick=()=>step(1);
+  return {
+    advance(){step(1);},
+    setItems(next,reset=false){
+      const current=items[index];
+      const matching=reset||!current?-1:next.findIndex(([label,,context])=>label===current[0]&&context===current[2]);
+      items=next;index=Math.max(0,matching);draw();
+    }
+  };
+}
+
+function bindHomePlayback(atlas,panels) {
+  const button=document.getElementById('home-playback');
+  const shell=button.closest('.page-shell');
+  let timer=null;
+  function setPlaying(playing){
+    clearInterval(timer);
+    timer=playing?setInterval(()=>{
+      if(document.hidden)return;
+      atlas.advance();
+      for(const panel of panels)panel.advance();
+    },5800):null;
+    shell.dataset.homePlaying=String(playing);
+    button.textContent=playing?'暂停全部':'播放全部';
+    atlas.setPlaying(playing);
+  }
+  button.addEventListener('click',()=>setPlaying(timer===null));
+  matchMedia('(prefers-reduced-motion: reduce)').addEventListener('change',e=>{if(e.matches)setPlaying(false);});
+}
+
 
 const ZERO_DECIMAL_CURRENCIES = new Set(['JPY', 'KRW', 'VND']);
 const MISSING_CURRENCY = '__MISSING__';
@@ -630,7 +688,8 @@ function renderHeader(data, shops) {
   metaEl.replaceChildren();
 
   const hasError = Boolean(data.error);
-  const hasSyncWarn = Boolean(data.syncError && !data.error);
+  const incomplete = Object.keys(data.reportCoverage?.issues || {}).join("、");
+  const hasSyncWarn = Boolean(data.syncError || incomplete);
   const dot = el('span', `meta-dot${hasError ? ' is-error' : hasSyncWarn ? ' is-warn' : ''}`);
   metaEl.append(dot);
 
@@ -648,11 +707,12 @@ function renderHeader(data, shops) {
     document.createTextNode(`${sourceLabel} · ${periodLabel} · ${shops.length} 个店铺 · ${syncLabel}`)
   );
 
-  if (data.error || data.syncError) {
+  if (data.error || data.syncError || incomplete) {
     bannerEl.hidden = false;
     bannerEl.className = `sync-banner${data.error ? ' is-error' : ''}`;
     bannerEl.textContent = data.error
       ? `数据尚未就绪：${data.error}`
+      : incomplete && !data.syncError ? `部分报表待更新 · ${incomplete}`
       : `上次同步异常（当前仍展示最近可用版本）：${data.syncError}`;
   } else {
     bannerEl.hidden = true;
@@ -692,14 +752,76 @@ function init() {
   const productsBody = document.getElementById('products-body');
   const productsHint = document.getElementById('products-hint');
 
-  function renderAll() {
-    const selectedSid = select.value || 'all';
-    renderAdsCard(summarizeAds(data, selectedSid, shopBySid), adsBody, adsHint);
-    renderOrdersCard(summarizeOrders(data, selectedSid), ordersBody, ordersHint);
-    renderProductsCard(summarizeProducts(data, selectedSid), productsBody, productsHint);
+  const panels={};
+  for(const kind of ['ads','orders','products','logistics','warehouse','finance']){
+    const stage=document.querySelector('#'+kind+'-heading')?.closest('section')?.querySelector('.metric-stage');
+    if(stage)panels[kind]=operatingPanel(stage,kind);
+  }
+  function showLogistics(){
+    const stats=data.logistics||{};
+    panels.logistics?.setItems([['shipmentCount','货件数量','票'],['legCount','运输段','段'],['defectRecordCount','缺陷费记录','条'],['statementCount','月度对账单','张']]
+      .map(([key,label,unit])=>[label,stats[key]==null?DASH:stats[key].toLocaleString('zh-CN')+' '+unit,'物流台账 · 全部店铺']));
+  }
+  window.addEventListener('logistics-overview-updated',showLogistics);
+  let liveAds=null;
+  function renderAll(reset=false) {
+    const sid = select.value || 'all',scope=sid==='all'?'全部店铺':shopBySid.get(sid)?.name||sid;
+    const reports=liveAds?[...liveAds.rows]:[];
+    for(const [shopId,account] of Object.entries(!liveAds && data.advertisingAccounts||{})){
+      if(!Array.isArray(account.facts))continue;
+      const scale=10**account.minorUnits,currency=shopBySid.get(shopId)?.currency;
+      if(account.totals){reports.push({sid:shopId,currency,...account.totals});continue;}
+      for(const fact of account.facts)reports.push({sid:shopId,currency,adSpend:Number.isSafeInteger(fact.spend)?fact.spend/scale:null,adSales:Number.isSafeInteger(fact.sales)?fact.sales/scale:null});
+      if(!account.facts.length)reports.push({sid:shopId,currency,adSpend:0,adSales:0});
+    }
+    const adsSource=data.mode==='live' && (liveAds||data.advertisingAccounts)?{...data,performance:reports}:data;
+    const a=summarizeAds(adsSource,sid,shopBySid);
+    a.items.sort((x,y)=>Number(y.acos!=null)-Number(x.acos!=null));
+    const o=summarizeOrders(data.orderMonitorEnabled?{...data,rows:data.serviceOrderRows||[]}:data,sid);
+    const p=summarizeProducts(data,sid);
+    const adEntry=document.querySelector('#module-ads .module-link');
+    if(adEntry){
+      const params=new URLSearchParams({basis:'product',start:liveAds?.from||data.from,end:liveAds?.to||data.to});
+      const first=sid==='all'?reports.find(r=>r.adSpend>0)?.sid:sid;
+      if(first)params.set('sid',first);
+      adEntry.href='./advertising.html?'+params;
+    }
+    renderAdsCard(a,adsBody,adsHint);
+    if(liveAds)adsHint.textContent+=' · '+liveAds.from+' 至 '+liveAds.to+' · 更新于 '+new Date(liveAds.retrievedAt).toLocaleString('zh-CN');
+    renderOrdersCard(o,ordersBody,ordersHint);renderProductsCard(p,productsBody,productsHint);
+    const context=r=>scope+' · '+currencyLabel(r.currencyKey);
+    const adContext=r=>context(r)+(liveAds?' · '+liveAds.from+' 至 '+liveAds.to:'');
+    panels.ads?.setItems(a.items.flatMap(r=>[['广告 ACOS',formatPercent(r.acos),adContext(r)],['广告花费',formatAmount(r.spend,r.currency),adContext(r)],['归因销售额',formatAmount(r.adSales,r.currency),adContext(r)]]).concat(a.items.length?[]:[['广告 ACOS',DASH,'当前范围广告报表待补']]),reset);
+    panels.orders?.setItems(o.items.flatMap(r=>[['订单暂计盈亏',formatSignedAmount(r.provisionalProfit,r.currency),context(r)],['亏损订单',r.lossOrderCount==null?DASH:r.lossOrderCount+' 单',context(r)],['核算订单',r.orderCount+' 单',context(r)]]).concat(o.items.length?[]:[['订单暂计盈亏',DASH,scope+' · 暂无可核算订单']]),reset);
+    panels.products?.setItems([['零销量商品',p.zeroSalesCount],['有销量商品',p.withSalesCount],['跟踪商品',p.totalCount],['销量待补',p.missingCount]].map(([l,v])=>[l,v==null?DASH:v+' 款',scope]),reset);
+    const wh=data.warehouseHighlights?.[sid==='all'?'ALL':sid];
+    const fees=Object.entries(wh?.byCurrency||{}).map(([cc,v])=>['长期库存费',formatAmount(v,cc),[scope,wh.periodMonth,cc].join(' · ')]);
+    if(wh?.momPct!=null)fees.push(['长期库存费环比',wh.momPct+'%',scope+' · '+wh.periodMonth]);
+    panels.warehouse?.setItems(fees.length?fees:[['长期库存费',DASH,scope+' · 仓储账单待补']],reset);
+    panels.finance?.setItems((data.financeHighlights?.[sid]||[]).flatMap(r=>[[r.provisional?'期间经营利润 · 暂估':'期间经营利润',formatSignedAmount(r.profit,r.currency),[scope,r.month,r.currency].join(' · ')],['最大成本项',r.largest||DASH,[scope,r.month,r.currency].join(' · ')]]),reset);
+    showLogistics();
   }
 
-  select.addEventListener('change', renderAll);
+  async function refreshAds(){
+    try{
+      if(!document.hidden){
+        const response=await fetch('/api/advertising/summary',{cache:'no-store',signal:AbortSignal.timeout(12000)});
+        if(response.ok){
+          const {snapshot,error}=await response.json();
+          if(snapshot?.retrievedAt && snapshot.retrievedAt!==liveAds?.retrievedAt){
+            liveAds=snapshot;renderAll();
+            const issues={...data.reportCoverage?.issues};delete issues['广告报表'];
+            renderHeader({...data,reportCoverage:{...data.reportCoverage,issues}},shops);
+          }
+          if(error)adsHint.textContent='广告更新失败 · '+(liveAds?'保留上次报表':'等待重试');
+        }
+      }
+    }finally{setTimeout(()=>refreshAds().catch(()=>{}),30000);}
+  }
+  if(data.mode==='live')refreshAds().catch(()=>{});
+  const atlas=initScreen(data,select);
+  bindHomePlayback(atlas,Object.values(panels));
+  select.addEventListener('change',()=>renderAll(true));
   renderAll();
 }
 

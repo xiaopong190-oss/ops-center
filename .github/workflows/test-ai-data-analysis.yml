@@ -24,4 +24,12 @@ jobs:
           cache-dependency-path: ai-data-analysis/package-lock.json
       - run: npm ci --prefix ai-data-analysis --ignore-scripts --no-audit --no-fund
       - name: Test shared data, order monitor, UI projections and module boundaries
-        run: node --test ai-data-analysis/*.test.mjs ai-data-analysis/shared/*.test.mjs ai-data-analysis/logistics/*.test.mjs ai-data-analysis/warehouse-runtime/*.test.mjs
+        run: node --test "ai-data-analysis/**/*.test.mjs" "modules/new-product-tracker/**/*.test.mjs"
+      - name: Install Chromium for system browser regression
+        run: |
+          npm install --prefix "$RUNNER_TEMP/system-browser" --no-save --no-audit --no-fund playwright@1.57.0
+          node "$RUNNER_TEMP/system-browser/node_modules/playwright/cli.js" install --with-deps chromium
+      - name: Verify four-square navigation on desktop and mobile
+        run: |
+          PLAYWRIGHT_PATH="$RUNNER_TEMP/system-browser/node_modules/playwright" BROWSER_CHANNEL=chromium \
+            node ai-data-analysis/browser-smoke.mjs

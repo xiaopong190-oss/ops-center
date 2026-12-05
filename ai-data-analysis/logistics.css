@@ -84,19 +84,6 @@ a:hover {
   gap: 12px;
 }
 
-.brand-mark {
-  width: 38px;
-  height: 38px;
-  border-radius: 10px;
-  border: 1px solid rgba(132, 229, 198, 0.5);
-  background: linear-gradient(135deg, rgba(132, 229, 198, 0.2), rgba(56, 189, 248, 0.04));
-  color: var(--cyan);
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  box-shadow: 0 0 18px rgba(132, 229, 198, 0.16);
-}
-
 .title-row {
   display: flex;
   align-items: center;

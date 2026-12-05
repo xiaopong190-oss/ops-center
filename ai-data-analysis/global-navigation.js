@@ -1,4 +1,27 @@
 const globalPanel = document.getElementById('global-panel');
+const globalTrigger = document.getElementById('global-trigger');
+if (globalTrigger) {
+  function positionGlobalMenu() {
+    const {bottom, left} = globalTrigger.getBoundingClientRect();
+    globalPanel.style.setProperty('--menu-top', Math.max(8, bottom + 8) + 'px');
+    const rightEdge = document.documentElement.clientWidth - Math.min(292, document.documentElement.clientWidth - 24) - 12;
+    globalPanel.style.setProperty('--menu-left', Math.max(12, Math.min(left, rightEdge)) + 'px');
+  }
+  globalPanel.addEventListener('beforetoggle', event => {
+    if (event.newState === 'open') positionGlobalMenu();
+  });
+  function repositionOpenMenu() {
+    if (globalPanel.matches(':popover-open')) positionGlobalMenu();
+  }
+  window.addEventListener('resize', repositionOpenMenu);
+  window.addEventListener('scroll', repositionOpenMenu, {passive: true});
+}
+if (!globalPanel.querySelector('a[href="./finance.html"]')) {
+  const link = document.createElement('a');
+  link.href = './finance.html';
+  link.textContent = '财务经营分析';
+  globalPanel.append(link);
+}
 if (!globalPanel.querySelector('a[href="./warehouse.html"]')) {
   const warehouseLink = document.createElement('a');
   warehouseLink.href = './warehouse.html';
@@ -49,7 +72,7 @@ document.addEventListener('keydown', event => {
   }
 });
 
-const source = window.systemData;
+const source = window.systemNavigationData || window.systemData;
 if (source) {
   const heading = document.createElement('h2');
   heading.textContent = '全局数据源 · ' + (source.dataset ? '共享演示模型' : source.mode === 'demo' ? '模拟领星' : '领星 '+(source.transport||'API'));

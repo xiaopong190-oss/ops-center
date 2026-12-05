@@ -11,6 +11,7 @@ function render(stats) {
     ? (stats.lastSuccessfulSyncAt?'货件同步成功于 ':'货件采集于 ') + new Date(stamp).toLocaleString('zh-CN',{timeZone:'Asia/Shanghai',hour12:false}) + '（北京时间）' + ' · 全部店铺'
     : '全部店铺 · 尚无货件采集记录';
   if (window.systemData) window.systemData.logistics = stats;
+  window.dispatchEvent(new Event('logistics-overview-updated'));
   return true;
 }
 

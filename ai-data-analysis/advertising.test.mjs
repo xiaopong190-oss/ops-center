@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {readAdvertising} from './shared/advertising-report.mjs';
+import {readAdvertising,readAdvertisingSummary} from './shared/advertising-report.mjs';
 import {biddingDiagnosis, entityKey, groups, scoped, totals, ratio, reviewEvidence} from './advertising-metrics.mjs';
 const master={shops:[{sid:'1',currency:'EUR'}],mode:'live'};
 const query={sid:'1',start:'2026-11-01',end:'2026-11-30',basis:'keyword'};
@@ -67,4 +67,23 @@ test('目标 ACOS 情景保留观测口径，三类边际区间按单变量实�
   const noClicks=biddingDiagnosis({...review,metrics:{...review.metrics,clicks:0}},target);
   assert.equal(noClicks.observed.cpc,null);
   assert.equal(noClicks.scenario.targetCvr,null);
+});
+
+test('首页取广告账户总计一次，缺失明细保留待核并隔离币种',async()=>{
+  const calls=[];
+  const client={report:async(tool,{profile_id,page})=>{
+    if(tool==='ad_auth_shops')return {data:[{sid:1,profile_id:8},{sid:2,profile_id:9}]};
+    calls.push([profile_id,page]);
+    const detail={...row,profile_id,ad_id:String(profile_id),sales:null};
+    return profile_id===8
+      ? {recordsFiltered:10,data:[{profile_id:null,spends:23,sales:49},detail]}
+      : {recordsFiltered:1,data:[detail]};
+  }};
+  const shops=[{sid:'1',currency:'EUR'},{sid:'2',currency:'GBP'},{sid:'3',currency:'JPY'}];
+  const summary=await readAdvertisingSummary(client,shops,query.start,query.end);
+  assert.deepEqual(summary,[
+    {sid:'1',currency:'EUR',adSpend:23,adSales:49,records:10},
+    {sid:'2',currency:'GBP',adSpend:3,adSales:null,records:1}
+  ]);
+  assert.deepEqual(calls,[[8,1],[9,1]]);
 });

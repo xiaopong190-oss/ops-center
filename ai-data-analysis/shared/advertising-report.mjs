@@ -13,13 +13,16 @@ function project(row, profile, keyword) {
     keyword:keyword ? String(row.keyword_id) : '', keywordName:row.keyword_text || row.targeting_text,
     match:row.match_type};
 }
-async function report(call, profile, start, end, keyword) {
+function reportPage(call, profile, start, end, keyword, page) {
+  return call(keyword ? 'ad_campaign_keyword_report' : 'ad_campaign_product_report', {
+    ...(keyword ? {profile_ids:[Number(profile)],group_type:'keyword_id'} : {profile_id:Number(profile)}),
+    report_date:start+' - '+end,page,length:100,sort_field:'spends',sort_type:'desc'
+  });
+}
+async function report(call, profile, start, end, keyword, firstPage) {
   const rows = [], seen = new Set();
   for (let page=1; page<=200; page++) {
-    const response = await call(keyword ? 'ad_campaign_keyword_report' : 'ad_campaign_product_report', {
-      ...(keyword ? {profile_ids:[Number(profile)],group_type:'keyword_id'} : {profile_id:Number(profile)}),
-      report_date:start+' - '+end,page,length:100,sort_field:'spends',sort_type:'desc'
-    });
+    const response = page===1 && firstPage ? firstPage : await reportPage(call,profile,start,end,keyword,page);
     if (!Array.isArray(response?.data)) throw Error('广告报表未返回明细');
     const detail = response.data.filter(r => r.profile_id != null);
     for (const row of detail) {
@@ -51,16 +54,55 @@ export async function readAdvertising(master,client,{sid,start,end,basis},now=Da
     }
     return {...result,retrievedAt:new Date(now()).toISOString()};
   }
-  const call=client?.business?.bind(client) ?? client?.report?.bind(client);
-  if (!call) throw Error('全局数据连接未提供广告报表');
-  const auth=await call('ad_auth_shops',{});
-  const accounts=Array.isArray(auth)?auth:auth.data;
-  if (!Array.isArray(accounts)) throw Error('广告账户目录读取失败');
-  const profiles=new Set(accounts.filter(a=>String(a.sid)===sid).map(a=>String(a.profile_id)));
+  const {call, accounts}=await advertisingConnection(client);
+  const profiles=profilesFor(accounts,sid);
   if (!profiles.size) return {...result,notice:'此店铺尚未关联领星广告账户'};
   for (const profile of profiles) {
-    if (!/^\d+$/.test(profile)||!Number.isSafeInteger(Number(profile))) throw Error('广告账户标识无效');
     result.rows.push(...await report(call,profile,start,end,keyword));
   }
   return {...result,retrievedAt:new Date(now()).toISOString()};
+}
+
+
+async function advertisingConnection(client) {
+  const call=client?.business?.bind(client) ?? client?.report?.bind(client);
+  if (!call) throw Error('全局数据连接未提供广告报表');
+  const auth=await call('ad_auth_shops',{});
+  const accounts=Array.isArray(auth)?auth:auth?.data;
+  if (!Array.isArray(accounts)) throw Error('广告账户目录读取失败');
+  return {call,accounts};
+}
+function profilesFor(accounts,sid) {
+  const profiles=new Set(accounts.filter(a=>String(a.sid)===sid).map(a=>String(a.profile_id)));
+  for(const profile of profiles){
+    if (!/^\d+$/.test(profile)||!Number.isSafeInteger(Number(profile))) throw Error('广告账户标识无效');
+  }
+  return profiles;
+}
+
+export async function readAdvertisingSummary(client, shops, from, to) {
+  const {call,accounts}=await advertisingConnection(client);
+  const rows=[];
+  for(const shop of shops){
+    const sid=String(shop.sid),profiles=profilesFor(accounts,sid);
+    if(!profiles.size)continue;
+    const row={sid,currency:shop.currency,adSpend:0,adSales:0,records:0};
+    for(const profile of profiles){
+      const first=await reportPage(call,profile,from,to,false,1);
+      if(!Array.isArray(first?.data))throw Error('广告总计未返回报表');
+      if(first.data.some(r=>r.profile_id!=null && String(r.profile_id)!==profile))throw Error('报表与所选账户不一致');
+      const summary=first.data.find(r=>r.profile_id==null);
+      let spend=number(summary?.spends), sales=number(summary?.sales),count=number(first.recordsFiltered);
+      if(spend===null || sales===null || !Number.isSafeInteger(count) || count<0){
+        const details=await report(call,profile,from,to,false,first);
+        const sum=key=>details.every(r=>r[key]!==null)?details.reduce((n,r)=>n+r[key],0):null;
+        spend??=sum('spend');sales??=sum('sales');count=details.length;
+      }
+      row.adSpend=row.adSpend===null || spend===null?null:row.adSpend+spend;
+      row.adSales=row.adSales===null || sales===null?null:row.adSales+sales;
+      row.records+=count;
+    }
+    rows.push(row);
+  }
+  return rows;
 }

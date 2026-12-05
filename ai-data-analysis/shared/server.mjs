@@ -1,4 +1,4 @@
-import {readAdvertising} from './advertising-report.mjs';
+import {readAdvertising,readAdvertisingSummary} from './advertising-report.mjs';
 import {advertisingManagement} from './advertising-management.mjs';
 import {keywordEvidence} from './advertising-keyword-evidence.mjs';
 import {alertEvidence} from './advertising-alert-evidence.mjs';
@@ -13,7 +13,7 @@ import {hourlyPath,loadTrackerPerformance,loadTrackerDays,loadTrackerWeeks,readT
 import {orderIntegration,orderFee} from './order-monitor-integration.mjs';
 import http from 'node:http';
 import {warehouseProjection} from './warehouse-projection.mjs';
-import {financeProjection} from './finance-projection.mjs';
+import {financeHighlights,financeProjection} from './finance-projection.mjs';
 import {readFile, writeFile, mkdir, rename, readdir} from 'node:fs/promises';
 import {resolve, join} from 'node:path';
 import {homedir} from 'node:os';
@@ -31,7 +31,7 @@ import {openWarehouseBusiness} from '../warehouse-runtime/business-mcp.mjs';
 
 const trackerModuleNames={daily:'日报',weekly:'周报',listingOwners:'负责人',campaignBudgets:'活动预算',campaigns:'广告活动',keywords:'搜索词',reviews:'评论',shipments:'货件',dispatch:'发货单',stockAge:'库龄',warehouses:'分仓库存',afterSales:'售后',fees:'费用',settlement:'结算',logs:'日志'};
 const trackerPage = new URL('../../modules/new-product-tracker/index.html',import.meta.url);
-const systemFiles = new Set(['home.html','home.css','home.js','Main.dc.html','advertising.html','tracker.html','logistics.html','logistics.css','logistics.js','logistics-home.js','connections.html','connections.js','global-navigation.css','global-navigation.js','support.js','vendor/react.js','vendor/react-dom.js','warehouse.html','warehouse-home.js','warehouse-metrics.js','warehouse-table.mjs','warehouse-shared-tabs.mjs','warehouse.css','warehouse.js','warehouse-model.mjs','warehouse-ai.mjs','warehouse-native-review.js','finance-ledger.mjs']);
+const systemFiles = new Set(['home.html','home.css','home.js','home-screen.js','finance.html','finance.css','finance.js','finance-home.js','finance-ai.mjs','finance-scenario.mjs','Main.dc.html','advertising.html','tracker.html','logistics.html','logistics.css','logistics.js','logistics-home.js','connections.html','connections.js','global-navigation.css','global-navigation.js','support.js','vendor/react.js','vendor/react-dom.js','warehouse.html','warehouse-home.js','warehouse-metrics.js','warehouse-table.mjs','warehouse-shared-tabs.mjs','warehouse.css','warehouse.js','warehouse-model.mjs','warehouse-ai.mjs','warehouse-native-review.js','finance-ledger.mjs']);
 for (const asset of ['advertising.css','advertising.js','advertising-metrics.mjs','advertising-write-paths.mjs',
   'advertising-management-ui.mjs','advertising-keyword-ui.mjs','advertising-keyword-analysis.mjs','advertising-negative-ui.mjs','advertising-refresh.mjs',
   'advertising-alert-rules.mjs','advertising-alert-ui.mjs','advertising-diagnosis.mjs','advertising-diagnosis-ui.mjs','advertising-aba-ui.mjs']) systemFiles.add(asset);
@@ -62,6 +62,23 @@ export function service({directory,providers=connections(),client=providers.sour
   const abaSchedule=abaKeywords?createAbaSchedule({store:abaKeywords,read:readJson,write:persist}):null;
   const productDiagnosis=productDiagnosisEvidence({client,providers,demo,xiyou,abaKeywords});
   let published,initializing,syncing,lastError;
+  let adsRefresh,adsCache,adsAttempt=0,adsError=null;
+  async function advertisingSummary(){
+    await initialize();
+    if(!adsCache)adsCache=await readJson('advertising-summary.json').catch(e=>{if(e.code!=='ENOENT')throw e;return null;});
+    const now=Date.now(),day=t=>new Date(t).toISOString().slice(0,10);
+    const from=day(now-6*86400000),to=day(now);
+    if(!demo && !adsRefresh && (!adsCache || adsCache.to!==to || now-Date.parse(adsCache.retrievedAt)>30*60000) && now-adsAttempt>60000){
+      adsAttempt=now;
+      const shops=published.shops;
+      adsRefresh=(async()=>{
+        const rows=await readAdvertisingSummary(client,shops,from,to);
+        const result={from,to,rows,retrievedAt:new Date().toISOString()};
+        await persist('advertising-summary.json',result);adsCache=result;adsError=null;
+      })().catch(e=>{adsError=e.message;}).finally(()=>{adsRefresh=null;});
+    }
+    return {snapshot:adsCache,refreshing:Boolean(adsRefresh),error:adsError};
+  }
   async function collectMaster(){
     const end=Date.now(), day=t=>new Date(t).toISOString().slice(0,10);
     const from=demo?'2026-10-01':day(end-29*86400000),to=demo?'2026-10-31':day(end);
@@ -117,7 +134,19 @@ export function service({directory,providers=connections(),client=providers.sour
     openBusiness:warehouseSource??(process.env.LINGXING_MCP_URL?openWarehouseBusiness:undefined)});
   async function bootstrap(page){
     const master=await workspace();
-    if (page === 'home.html') master.warehouseHighlights = warehouseProjection(master).highlights;
+    if (page === 'home.html' || page === 'finance.html') {
+      const warehouse = warehouseProjection(master);
+      const finance = financeProjection(master,warehouse.facts);
+      if (page === 'home.html') {
+        master.warehouseHighlights = warehouse.highlights;
+        master.financeHighlights = financeHighlights(finance);
+      } else master.finance = finance;
+    }
+    if (page==='warehouse.html') {
+      const {mode,dataset,transport,syncedAt,syncError}=master;
+      const navigation=JSON.stringify({mode,dataset,transport,syncedAt,syncError}).replaceAll('<','\\u003c');
+      return '<script>window.systemNavigationData='+navigation+';</script>';
+    }
     const data=JSON.stringify(page==='tracker.html'?trackerMeta(master):master).replaceAll('<','\\u003c');
     return '<script>window.systemData='+data+';window.trackerSourceMode=window.systemData.mode;</script>';
   }
@@ -242,6 +271,10 @@ export function service({directory,providers=connections(),client=providers.sour
       if(abaSchedule&&await abaSchedule.handle(req,url,send,published))return;
       if(await productDiagnosis.handle(req,url,send,published))return;
       if(await advertising.handle(req,url,send,published,origin))return;
+      if(path==='/api/advertising/summary' && req.method==='GET'){
+        if(req.headers['sec-fetch-site']==='cross-site')return send(403,{error:'需要同源请求'});
+        return send(200,await advertisingSummary());
+      }
       if(path==='/api/advertising/report' && req.method==='GET'){
         if(req.headers['sec-fetch-site']==='cross-site') return send(403,{error:'需要同源请求'});
         try {return send(200,await readAdvertising(published,client,Object.fromEntries(url.searchParams)));}
@@ -344,7 +377,7 @@ export function service({directory,providers=connections(),client=providers.sour
         if (!systemFiles.has(file)) return send(404,{error:'页面不存在'});
         const type=file.endsWith('.css')?'text/css':/\.m?js$/.test(file)?'application/javascript':'text/html';
         let asset=await readFile(new URL('../'+file,import.meta.url));
-        if(file==='home.html' || file==='Main.dc.html' || file==='advertising.html' || file==='tracker.html' || file==='logistics.html'){
+        if(file==='home.html' || file==='warehouse.html' || file==='finance.html' || file==='Main.dc.html' || file==='advertising.html' || file==='tracker.html' || file==='logistics.html'){
           asset=asset.toString().replace('<head>','<head>'+await bootstrap(file));
         }
         return send(200,asset,type+'; charset=utf-8');

@@ -58,7 +58,8 @@ test('三项全局服务独立验证，数据同步复用连接，模型调用�
     OPENAI_MODEL:'test-model',OPENAI_API_KEY:'key-placeholder'};
   const created=[],calls=[];
   const providers=connections(env,{sourceFactory:e=>{
-    created.push(e.LINGXING_TRANSPORT);return {read:async()=>({data:[]})};
+    created.push(e.LINGXING_TRANSPORT);
+    return {appId:e.LINGXING_APP_ID,appSecret:e.LINGXING_APP_SECRET,read:async()=>({data:[]})};
   },fetchImpl:async(path,opts)=>{
     calls.push({path,opts});return Response.json({model:'test-model',status:'completed',output:[{type:'message',content:[{type:'output_text',text:'测试通过'}]}]});
   }});

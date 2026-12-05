@@ -66,7 +66,8 @@ function inventoryFacts(snapshot) {
   });
 }
 
-export function createWarehouseRuntime({directory,getMaster,loadOrders=getMaster,openBusiness,providers,now=Date.now}) {
+export function createWarehouseRuntime({directory,getMaster,loadOrders=getMaster,openBusiness,providers,now=Date.now,
+  projectWorkspace=master=>master,productBootstrap=()=>''}) {
   const source=createWarehouseDataSource({directory,loadOrders,openBusiness,now});
   const reviewFile=join(directory,'warehouse-native-review-state.json');
   const monthFacts=()=>readJson(join(directory,'month-facts.json')).catch(error=>{
@@ -156,15 +157,15 @@ export function createWarehouseRuntime({directory,getMaster,loadOrders=getMaster
     if (requested && requested!==snapshot.version && path!=='/system/warehouse.html') {
       send(409,{error:'页面快照已过期，请重新载入经营概览'});return true;
     }
-    if (path==='/api/workspace') send(200,snapshot.workspace,json);
+    if (path==='/api/workspace') send(200,projectWorkspace(snapshot.workspace,url),json);
     else if(path==='/system/annual-details.json') send(200,snapshot.details,json);
     else if(path==='/system/aged-inventory.json') send(200,await aged(snapshot),json);
     else {
       let page=await readFile(new URL('../warehouse.html',import.meta.url),'utf8');
-      const data=JSON.stringify(snapshot.workspace).replaceAll('<','\\u003c');
-      page=page.replace('<head>','<head><script>window.systemData='+data+'</script>');
+      const data=JSON.stringify(projectWorkspace(snapshot.workspace,url)).replaceAll('<','\\u003c');
+      page=page.replace('<head>','<head>'+productBootstrap(url)+'<script>window.systemData='+data+'</script>');
       if (url.searchParams.get('embedded')==='fast') page=page.replace('</head>','<style>nav{display:none}.wh-shell{min-width:0}</style></head>');
-      else page=page.replace('<div class="wh-shell">',await readFile(new URL('tabs.html',import.meta.url),'utf8'))
+      else if(!url.searchParams.has('productSid')&&!url.searchParams.has('productAsin')&&!url.searchParams.has('productSku')) page=page.replace('<div class="wh-shell">',await readFile(new URL('tabs.html',import.meta.url),'utf8'))
         .replace('<script src="./global-navigation.js"','</div><script src="./global-navigation.js"')
         .replace('<div class="wh-missing-bar" id="missingFieldsBar"', '<details class="wh-missing-bar"><summary>统计范围与数据说明</summary><p>'+note+'</p></details><div class="wh-missing-bar" id="missingFieldsBar"');
       send(200,page,html);

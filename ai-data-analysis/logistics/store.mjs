@@ -1764,10 +1764,14 @@ export class LogisticsStore {
   /**
    * List enriched shipments with legs, pricing, arrival evaluation, and verified/pending defect fee sums.
    */
-  listShipments({ sid, account, planId, batchGroupId, carrierId, status, sourceStatus, search, pendingExpense = false, limit = 500, offset = 0, now = new Date().toISOString() } = {}) {
+  listShipments({ sid, account, planId, batchGroupId, carrierId, status, sourceStatus, fbaShipmentIds, search, pendingExpense = false, limit = 500, offset = 0, now = new Date().toISOString() } = {}) {
     const conds = [];
     const params = [];
     if (sid && sid !== 'all') { conds.push('s.sid = ?'); params.push(String(sid)); }
+    if (fbaShipmentIds) {
+      conds.push('s.fba_shipment_id IN (SELECT value FROM json_each(?))');
+      params.push(JSON.stringify(fbaShipmentIds));
+    }
     if (account && account !== 'all') {
       conds.push("COALESCE((SELECT a.account_id FROM logistics_accounts a WHERE a.sid=s.sid), 'sid-' || s.sid) = ?");
       params.push(account);

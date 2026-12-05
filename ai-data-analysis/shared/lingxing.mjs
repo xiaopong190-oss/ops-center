@@ -4,12 +4,13 @@ import { createHash, createCipheriv } from 'node:crypto';
 const ORIGIN = 'https://openapi.lingxing.com';
 
 const shopsPath='/erp/sc/data/seller/lists';
+const listingPath='/erp/sc/data/mws/listing';
 export const abaTermsPath='/pb/openapi/newad/asinRankReportData';
 const FBA_LIST_PATH='/erp/sc/data/fba_report/shipmentList';
 const FBA_DISPATCH_LIST_PATH='/erp/sc/routing/storage/shipment/getInboundShipmentList';
 const FBA_DETAIL_PATH='/erp/sc/routing/storage/shipment/getInboundShipmentListMwsDetail';
 const LOGISTICS_PATHS = new Set([FBA_LIST_PATH, FBA_DISPATCH_LIST_PATH, FBA_DETAIL_PATH]);
-const READ_PATHS = new Set([hourlyPath, performancePath, abaTermsPath,
+const READ_PATHS = new Set([hourlyPath, performancePath, abaTermsPath, listingPath,
   '/erp/sc/data/mws/orderDetail',
   '/erp/sc/data/mws/orders',
   shopsPath,
@@ -94,6 +95,22 @@ export class LingxingClient {
       throw new Error('领星响应结构变化，已停止同步');
     }
     return result;
+  }
+  async readListing({sids,search_field,search_value,exact_search,offset,length}) {
+    if (!sids) {
+      const shops=await this.read(shopsPath,{});
+      sids=shops.data.map(shop=>String(shop.sid)).join(',');
+    }
+    if(!/^\d+(,\d+)*$/.test(sids))throw Error('领星 Listing 店铺范围无效');
+    const fields={asin:'asin',msku:'seller_sku',seller_sku:'seller_sku',local_sku:'sku',sku:'sku'};
+    if(search_field&&!Object.hasOwn(fields,search_field))throw Error('领星 Listing 缺少同口径查询字段');
+    const body={sid:sids,is_delete:0,offset,length,...(search_field?{
+      search_field:fields[search_field],search_value,exact_search:Number(exact_search??1)
+    }:{})};
+    const {data,total}=await this.read(listingPath,body);
+    if(total==null||!Number.isSafeInteger(Number(total)))throw Error('领星 Listing 分页不完整');
+    return {data:{total,list:data.map(row=>({...row,store_id:row.sid,msku:row.seller_sku,
+      listing_price_currency_code:row.currency_code}))}};
   }
   async writeFreight(order){
     const token=await this.tokenValue();

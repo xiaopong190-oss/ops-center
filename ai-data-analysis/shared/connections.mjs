@@ -1,4 +1,5 @@
-import {reportRequest} from './tracker-reports.mjs';
+import {missingCapability,quotaExceeded} from './mcp-errors.mjs';
+import {hourlyPath,performancePath,reportRequest} from './tracker-reports.mjs';
 import {globalSource} from './source.mjs';
 import {savedModelSettings} from './openai-vault.mjs';
 
@@ -19,7 +20,8 @@ function modelStatus(values){
   return {key,model,missing};
 }
 export function connections(env=process.env,{fetchImpl=fetch,sourceFactory=globalSource,businessMcp}={}){
-  const selected=businessMcp?'mcp':env.LINGXING_TRANSPORT||'api', clients=new Map();
+  const selected=businessMcp || env.LINGXING_MCP_URL?.trim() && env.LINGXING_MCP_SHOPS_TOOL?.trim() ? 'mcp' : env.LINGXING_TRANSPORT||'api';
+  const clients=new Map();
   function modelSettings(){
     const configured=modelStatus(env);
     if(env!==process.env || !configured.missing.length)return configured;
@@ -46,12 +48,44 @@ export function connections(env=process.env,{fetchImpl=fetch,sourceFactory=globa
     if(!clients.has(id))clients.set(id,sourceFactory({...env,LINGXING_TRANSPORT:id}));
     return clients.get(id);
   }
-  async function trackerRead(path,args){
-    if(selected==='mcp'){
-      const {args:params}=reportRequest(path,args);
-      try{return await dataClient('mcp').read(path,params);}catch(error){if(!status('api').configured)throw error;}
+  async function withFallback(primary, backup){
+    if(selected!=='mcp')return backup();
+    try{return await primary();}
+    catch(error){
+      const recoverable=['MCP_UNSUPPORTED','MCP_QUOTA'].includes(error.code) || quotaExceeded(error) ||
+        /fetch failed|terminated|socket hang up|ECONNRESET|ETIMEDOUT|MCP 会话连接失败|timed? ?out|网络请求失败/i.test(error.message);
+      if(!status('api').configured || !recoverable)throw error;
+      return backup(error);
     }
-    return dataClient('api').read(path,args);
+  }
+  async function readApiReport(tool,args,originalError){
+    const api=dataClient('api');
+    if(typeof api.business==='function')return api.business(tool,args);
+    if(tool==='query_product_performance_asin_lists'){
+      const {sids,query_order_profit,...body}=args;
+      return api.read(performancePath,{...body,sid:sids});
+    }
+    if(tool==='analytics_trend_hour_info'){
+      const {...body}=args;
+      delete body[args.summary_field];
+      return api.read(hourlyPath,body);
+    }
+    if(tool==='erp_listing')return api.readListing(args);
+    throw Object.assign(Error('领星 OpenAPI 未提供已验证的同口径报表：'+tool,{cause:originalError}),{code:'API_REPORT_UNSUPPORTED'});
+  }
+  function report(tool,args){
+    return withFallback(()=>{
+      const mcp=dataClient('mcp');
+      if(typeof mcp.business!=='function')throw missingCapability();
+      return mcp.business(tool,args);
+    },error=>readApiReport(tool,args,error));
+  }
+  function trackerRead(path,args){
+    const {args:params,tool}=reportRequest(path,args);
+    return withFallback(()=>{
+      const mcp=dataClient('mcp');
+      return typeof mcp.business==='function'?mcp.business(tool,params):mcp.read(path,params);
+    },()=>dataClient('api').read(path,args));
   }
   function requireModel(){
     const values=modelSettings();
@@ -66,12 +100,13 @@ export function connections(env=process.env,{fetchImpl=fetch,sourceFactory=globa
   }
   return {
     freightApi:()=>dataClient('api'),
-    describe:()=>({selected,providers:Object.keys(settings).map(status)}),
-    source:{...(businessMcp && {report:(...args)=>businessMcp.business(...args)}),
+    describe:()=>({selected,priority:['mcp','api'],providers:Object.keys(settings).map(status)}),
+    source:{...(businessMcp || status('api').configured ? {report} : {}),
       ...(businessMcp?.writeAdvertising && {writeAdvertising:(...args)=>businessMcp.writeAdvertising(...args)}),
       ...(businessMcp?.advertisingApprovalStatus && {advertisingApprovalStatus:ref=>businessMcp.advertisingApprovalStatus(ref)}),
-      trackerTool:(tool,args)=>dataClient('mcp').trackerTool(tool,args),trackerRead,transport:selected.toUpperCase(),
-      read:(...args)=>dataClient().read(...args),orderDetails:(...args)=>dataClient().orderDetails(...args),
+      trackerTool:report,trackerRead,transport:selected.toUpperCase(),
+      read:(...args)=>withFallback(()=>dataClient('mcp').read(...args),()=>dataClient('api').read(...args)),
+      orderDetails:(...args)=>withFallback(()=>dataClient('mcp').orderDetails(...args),()=>dataClient('api').orderDetails(...args)),
       convertServiceFee:(...args)=>dataClient().convertServiceFee(...args)},
     async check(id){
       if(id==='llm'){

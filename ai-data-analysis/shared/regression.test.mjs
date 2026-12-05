@@ -265,8 +265,10 @@ test('相同店铺、商品和实际日期只取一份报表，人民币日报�
   assert.deepEqual(await get(),refreshed);
   const differentDates=await get({from:end});
   assert.equal(calls.length,9);assert.equal(differentDates.modules.daily.rows.length,1);
-  await get({sku:'different'});
-  assert.equal(calls.length,12);
+  const sameAsin=await get({sku:'different'});
+  assert.deepEqual(sameAsin.metrics.report,differentDates.metrics.report);
+  assert.equal(sameAsin.metrics.resolvedSku,'different');
+  assert.equal(calls.length,9);
 });
 
 test('跟踪定时入口只登记指定商品，到时在服务端取数并公开下次重试',async t=>{

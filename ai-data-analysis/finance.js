@@ -1,3 +1,4 @@
+import {productDrillUrl} from './product-scope.mjs';
 /**
  * Finance Command Dashboard Controller (ES Module)
  * Connects shared ledger projection (`summarize` from ./finance-ledger.mjs),
@@ -820,8 +821,9 @@ function prepare3DBars(skuRows, currency) {
           const st = toNum(r.costs.storage, 0) + toNum(r.costs.agedStorage, 0);
           const pa = toNum(r.costs.platform, 0) + toNum(r.costs.ads, 0);
           const selected = state.focusedSkuKey === r.key;
+          const productLink=productDrillUrl('finance.html',r);
           return `<tr class="${selected ? 'is-selected' : ''}" data-select-sku="${escapeHtml(r.key)}">
-            <td class="mono">${escapeHtml(r.sku)}</td>
+            <td class="mono">${escapeHtml(r.sku)} ${productLink?'<a href="'+escapeHtml(productLink)+'">关联模块</a>':''}</td>
             <td>${escapeHtml(r.sid)}</td>
             <td class="num">${escapeHtml(formatCurrency(r.netSales, currency))}</td>
             <td class="num">${escapeHtml(formatCurrency(r.costs.purchase, currency))}</td>
@@ -837,7 +839,8 @@ function prepare3DBars(skuRows, currency) {
   </table>`;
 
   wrap.querySelectorAll('[data-select-sku]').forEach((tr) => {
-    tr.addEventListener('click', () => {
+    tr.addEventListener('click', event => {
+      if(event.target.closest('a'))return;
       toggleFocusSku(tr.dataset.selectSku);
     });
   });

@@ -1,3 +1,4 @@
+import {productDrillUrl,productKeys} from './product-scope.mjs';
 /**
  * Warehouse Operations Dashboard Controller
  *
@@ -144,12 +145,19 @@ function readUrlFilters() {
   }
 }
 
+function warehouseProductParams(params) {
+  const source=new URLSearchParams(location.search);
+  for (const key of productKeys) for (const value of source.getAll(key)) params.append(key,value);
+  return params;
+}
+
 async function loadWorkspaceData() {
   if (window.systemData && typeof window.systemData === 'object') {
     return window.systemData;
   }
   try {
-    const res = await fetch('/api/workspace', { headers: { Accept: 'application/json' } });
+    const params=warehouseProductParams(new URLSearchParams());
+    const res = await fetch('/api/workspace'+(params.size?'?'+params:''), { headers: { Accept: 'application/json' } });
     if (res.ok) {
       const json = await res.json();
       if (json && typeof json === 'object') return json;
@@ -297,9 +305,9 @@ function renderTopStatus() {
 
 function overviewQuery(overrides = {}) {
   const s = state.summary;
-  return new URLSearchParams({month:s.period.month, sid:s.filters.sid,
+  return warehouseProductParams(new URLSearchParams({month:s.period.month, sid:s.filters.sid,
     warehouse:s.filters.warehouseId, age:s.filters.ageBucket, sku:state.filters.skuQuery,
-    ui:document.documentElement.dataset.warehouseUi, ...overrides});
+    ui:document.documentElement.dataset.warehouseUi, ...overrides}));
 }
 
 function metricLink(metric, overrides = {}) {
@@ -750,6 +758,7 @@ function renderRankingList() {
         r.nextPeriodLtsfEstimate.status === 'ok'
           ? formatMoney(r.nextPeriodLtsfEstimate.amount, r.nextPeriodLtsfEstimate.currency)
           : '待补';
+      const productLink = productDrillUrl('warehouse.html',r);
       const dosWarn = r.daysOfSupply.status === 'no_sales_30d' ? 'color:#fca5a5;font-weight:600' : '';
       return `
         <button type="button" class="wh-rank-item ${selected ? 'is-selected' : ''}" data-row-key="${escapeHtml(r.rowKey)}" role="listitem">
@@ -766,7 +775,7 @@ function renderRankingList() {
             <span style="${dosWarn}">可售：${escapeHtml(r.daysOfSupply.display)}</span>
             <span>181天+：${formatInt(r.agedUnits)} 件</span>
           </div>
-        </button><a class="wh-ext-link wh-metric-row-link" href="${escapeHtml(metricLink('fees',{sid:r.sid,warehouse:r.warehouseId,sku:r.sku}))}">核对 ${escapeHtml(r.sku)} 费用 →</a>`;
+        </button><a class="wh-ext-link wh-metric-row-link" href="${escapeHtml(metricLink('fees',{sid:r.sid,warehouse:r.warehouseId,sku:r.sku}))}">核对 ${escapeHtml(r.sku)} 费用 →</a>${productLink?'<a class="wh-ext-link wh-metric-row-link" href="'+escapeHtml(productLink)+'">关联模块</a>':''}`;
     })
     .join('');
 }

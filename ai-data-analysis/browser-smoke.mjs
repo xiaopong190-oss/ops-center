@@ -12,6 +12,7 @@ async function checkGlobalMenu(page) {
   const originalViewport = page.viewportSize();
   const trigger = page.getByRole('button', {name: '全局菜单', exact: true});
   const panel = page.locator('#global-panel');
+  await trigger.waitFor({state: 'visible'});
   assert.equal(await trigger.count(), 1);
   assert.equal(await page.locator('.global-trigger').count(), 0);
   assert.equal(await trigger.textContent(), '');
@@ -105,6 +106,67 @@ try {
       await page.close();
     }
   }
+  const product=demoClient.products.find(item=>item.sid==='101');
+  const focused=await context.newPage();
+  const focusedErrors=[];
+  focused.on('pageerror',error=>focusedErrors.push(error.message));
+  await focused.goto(origin+'/system/');
+  await focused.getByRole('textbox',{name:'完整 ASIN 或 SKU'}).fill(product.sku);
+  await focused.getByRole('button',{name:'查找商品'}).click();
+  const matches=focused.locator('[data-product-candidate]');
+  await matches.first().waitFor();
+  const matchingShop=matches.filter({hasText:shopLabel});
+  assert.equal(await matchingShop.count(),1);
+  await matchingShop.click();
+  const scope=focused.locator('#product-scope');
+  const navigation=scope.getByRole('navigation',{name:'商品关联模块'});
+  await navigation.getByRole('link',{name:'新品跟踪'}).click();
+  const board=focused.frameLocator('iframe');
+  const actions=board.getByRole('navigation',{name:'当前新品的关联模块'});
+  await actions.getByRole('link',{name:'广告投放'}).click();
+  await focused.waitForURL(/advertising\.html/);
+  await focused.waitForFunction(()=>document.querySelector('#status')?.textContent.includes('广告商品报表'));
+  assert.equal(await focused.locator('#shop').inputValue(),product.sid);
+  assert.equal(await focused.locator('#basis').inputValue(),'product');
+  await checkGlobalMenu(focused);
+  await navigation.getByRole('link',{name:'新品跟踪'}).click();
+  await actions.getByRole('link',{name:'运营成本复核'}).click();
+  await focused.waitForURL(/Main\.dc\.html/);
+  await focused.getByText('暂无包含此商品的已登记订单').waitFor();
+  for(const [label,path] of [['仓库经营分析','warehouse.html'],['财务分析','finance.html'],['物流履约与对账','logistics.html']]) {
+    await navigation.getByRole('link',{name:label}).click();
+    const url=new URL(focused.url());
+    assert.ok(url.pathname.endsWith(path));
+    assert.deepEqual(['productSid','productAsin','productSku'].map(key=>url.searchParams.get(key)),[product.sid,product.asin,product.sku]);
+    await checkGlobalMenu(focused);
+  }
+  await focused.getByRole('heading',{name:'关联 FBA 货件'}).waitFor();
+  assert.equal(await focused.locator('#tab-fulfillment').isVisible(),false);
+  await scope.getByRole('link',{name:'退出商品联查'}).click();
+  await focused.locator('#tab-fulfillment').waitFor();
+  assert.deepEqual(focusedErrors,[]);
+  console.log('PASS ASIN / SKU 跨模块联查与退出');
+
+  const scheduleProbe=await context.newPage();
+  let scheduleWrites=0;
+  await scheduleProbe.route('**/api/tracker/schedule',route=>{
+    scheduleWrites++;
+    return route.fulfill({json:{links:[]}});
+  });
+  await scheduleProbe.route('**/system/board?*',async route=>{
+    const response=await route.fetch();
+    const body=(await response.text()).replace('window.trackerSourceMode=window.systemData.mode;', 'window.trackerSourceMode="live";');
+    await route.fulfill({response,body});
+  });
+  await scheduleProbe.addInitScript(()=>{
+    if(location.pathname==='/system/board')localStorage.setItem('ai-tracker-designated-v1-live',localStorage.getItem('ai-tracker-designated-v1-demo')||'{}');
+  });
+  const identity=new URLSearchParams({productSid:product.sid,productAsin:product.asin,productSku:product.sku});
+  await scheduleProbe.goto(origin+'/system/tracker.html?'+identity);
+  await scheduleProbe.frameLocator('iframe').getByRole('navigation',{name:'当前新品的关联模块'}).waitFor();
+  await scheduleProbe.waitForLoadState('networkidle');
+  assert.equal(scheduleWrites,0,'只打开一个新品时不得覆盖完整的定时跟踪名单');
+  console.log('PASS 商品联查不修改新品定时配置');
 } finally {
   await browser?.close();
   await new Promise(resolve => server.close(resolve));

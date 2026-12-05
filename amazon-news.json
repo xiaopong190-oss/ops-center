@@ -1,31 +1,31 @@
 {
-  "updatedAt": "2026-12-04T12:59:38.007Z",
+  "updatedAt": "2026-12-05T06:05:29.036Z",
   "source": "aboutamazon.com/news/feed",
   "sourceLabel": "Amazon 官方新闻",
   "items": [
     {
       "title": "Amazon data center communities: Here’s what’s happening near data centers across the US in 2026",
       "link": "https://www.aboutamazon.com/news/aws/amazon-data-centers-locations-news?utm_source=rss",
-      "pubDate": "Thu, 03 Dec 2026 22:52:00 GMT",
-      "date": "12/3",
+      "pubDate": "Fri, 04 Dec 2026 19:56:00 GMT",
+      "date": "12/4",
       "summary": "Get the latest updates on how Amazon supports small businesses, creates jobs, sets up sustainability initiatives, and develops educational p",
       "category": "AWS"
     },
     {
-      "title": "New AWS research shows that AI systems are the fastest-growing target for threat actors",
-      "link": "https://www.aboutamazon.com/news/aws/aws-madpot-ai-threat-intelligence?utm_source=rss",
-      "pubDate": "Thu, 03 Dec 2026 16:30:28 GMT",
-      "date": "12/3",
-      "summary": "Findings from MadPot, AWS’s global honeypot network, show AI agents being used to automate operations and move at machine speed.",
-      "category": "AWS"
+      "title": "Amazon's water conservation and replenishment efforts around the world",
+      "link": "https://www.aboutamazon.com/news/sustainability/amazon-water-conservation-replenishment-sustainability?utm_source=rss",
+      "pubDate": "Fri, 04 Dec 2026 14:45:00 GMT",
+      "date": "12/4",
+      "summary": "Get the latest updates on how we’re reducing our water footprint and investing in innovations to address water scarcity.",
+      "category": "Sustainability"
     },
     {
-      "title": "Amazon and Blue Origin sign 120-launch contract to deploy more than 5,000 next-generation Leo satellites",
-      "link": "https://www.aboutamazon.com/news/amazon-leo/amazon-leo-blue-origin-launch-deal?utm_source=rss",
-      "pubDate": "Thu, 03 Dec 2026 10:31:03 GMT",
-      "date": "12/3",
-      "summary": "The deal more than doubles Amazon's launch capacity, with dedicated infrastructure to help Amazon Leo deploy satellites faster.",
-      "category": "Amazon Leo"
+      "title": "The ‘closed-loop cooling’ myth: What the label gets wrong about data center water use",
+      "link": "https://www.aboutamazon.com/news/sustainability/closed-loop-cooling-amazon-data-center-water-efficiency?utm_source=rss",
+      "pubDate": "Fri, 04 Dec 2026 14:00:09 GMT",
+      "date": "12/4",
+      "summary": "‘Closed-loop’ systems recirculate coolant to cool chips, but the label doesn‘t actually measure water use. Amazon data centers are seven tim",
+      "category": "Sustainability"
     }
   ]
 }

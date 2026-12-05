@@ -1,3 +1,4 @@
+import {reportRequest} from './tracker-reports.mjs';
 import {globalSource} from './source.mjs';
 
 const settings={
@@ -9,7 +10,7 @@ const labels={api:'领星 API',mcp:'领星 MCP',llm:'OpenAI 模型 API'};
 export function connections(env=process.env,{fetchImpl=fetch,sourceFactory=globalSource,businessMcp}={}){
   const selected=businessMcp?'mcp':env.LINGXING_TRANSPORT||'api', clients=new Map();
   function status(id){
-    if(id==='mcp' && businessMcp)return {id,label:labels[id],configured:true,missing:[]};
+    if(id==='mcp'&&businessMcp)return {id,label:labels[id],configured:true,missing:[],business:true};
     const missing=settings[id].filter(key=>!env[key]?.trim());
     return {id,label:labels[id],configured:!missing.length,missing,model:id==='llm'?env.OPENAI_MODEL:undefined};
   }
@@ -18,11 +19,18 @@ export function connections(env=process.env,{fetchImpl=fetch,sourceFactory=globa
     if(!status(id).configured)throw Error(labels[id]+' 缺少服务端配置');
   }
   function dataClient(id=selected){
-    if(id==='mcp' && businessMcp)return businessMcp;
+    if(id==='mcp'&&businessMcp)return businessMcp;
     if(!['api','mcp'].includes(id))throw Error('未知的数据通道');
     requireSettings(id);
     if(!clients.has(id))clients.set(id,sourceFactory({...env,LINGXING_TRANSPORT:id}));
     return clients.get(id);
+  }
+  async function trackerRead(path,args){
+    if(selected==='mcp'){
+      const {args:params}=reportRequest(path,args);
+      try{return await dataClient('mcp').read(path,params);}catch(error){if(!status('api').configured)throw error;}
+    }
+    return dataClient('api').read(path,args);
   }
   async function openai(path,options){
     requireSettings('llm');
@@ -34,8 +42,9 @@ export function connections(env=process.env,{fetchImpl=fetch,sourceFactory=globa
   return {
     freightApi:()=>dataClient('api'),
     describe:()=>({selected,providers:Object.keys(settings).map(status)}),
-    source:{transport:selected.toUpperCase(),read:(...args)=>dataClient().read(...args),orderDetails:ids=>dataClient().orderDetails(ids),
-      ...(businessMcp && {report:(...args)=>businessMcp.business(...args)})},
+    source:{...(businessMcp && {report:(...args)=>businessMcp.business(...args)}),trackerTool:(tool,args)=>dataClient('mcp').trackerTool(tool,args),trackerRead,transport:selected.toUpperCase(),
+      read:(...args)=>dataClient().read(...args),orderDetails:(...args)=>dataClient().orderDetails(...args),
+      convertServiceFee:(...args)=>dataClient().convertServiceFee(...args)},
     async check(id){
       requireSettings(id);
       if(id==='llm')await openai('models/'+encodeURIComponent(env.OPENAI_MODEL),{method:'GET'});

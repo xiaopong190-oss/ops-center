@@ -1,0 +1,42 @@
+name: Warehouse regression
+on:
+  pull_request:
+    paths:
+      - 'ai-data-analysis/warehouse*'
+      - 'ai-data-analysis/warehouse-runtime/**'
+      - 'ai-data-analysis/shared/**'
+      - '.github/workflows/test-warehouse.yml'
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  warehouse-regression:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-24.04, windows-latest]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+      - run: >-
+          node --test --test-timeout=30000
+          ai-data-analysis/warehouse.test.mjs
+          ai-data-analysis/warehouse-refresh.test.mjs
+          ai-data-analysis/warehouse-native-review.test.mjs
+          ai-data-analysis/warehouse-runtime/regression.test.mjs
+          ai-data-analysis/shared/warehouse-projection.test.mjs
+          ai-data-analysis/shared/regression.test.mjs
+      - name: Install Chromium for warehouse browser regression
+        if: runner.os == 'Linux'
+        run: |
+          npm install --prefix "$RUNNER_TEMP/warehouse-browser" --no-save --no-audit --no-fund playwright@1.57.0
+          node "$RUNNER_TEMP/warehouse-browser/node_modules/playwright/cli.js" install --with-deps chromium
+      - name: Verify the warehouse dashboard and detail tabs in Chromium
+        if: runner.os == 'Linux'
+        run: |
+          PLAYWRIGHT_PATH="$RUNNER_TEMP/warehouse-browser/node_modules/playwright" \
+            node ai-data-analysis/warehouse-runtime/browser-regression.mjs

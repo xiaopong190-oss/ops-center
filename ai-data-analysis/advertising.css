@@ -333,4 +333,7 @@
 .diagnosis-result ol {margin:6px 0;padding-left:22px}
 .diagnosis-result li+li {margin-top:8px}
 .diagnosis-ref {color:var(--mint);white-space:nowrap}
+.aba-history {display:flex;align-items:end;gap:7px;flex-wrap:wrap}
+.aba-history label {display:grid;gap:3px;color:var(--muted);font-size:12px}
+.aba-history input {padding:7px;min-width:0}
 @media(max-width:620px){.diagnosis .section-head{flex-wrap:wrap}}

@@ -2,7 +2,8 @@ import {adFacts,summarizeDiagnosisTerms} from '../advertising-diagnosis.mjs';
 import {ratio,totals} from '../advertising-metrics.mjs';
 import {matureThrough} from '../advertising-alert-rules.mjs';
 import {performancePath,trackerReads} from './tracker-reports.mjs';
-import {abaKeyword,xiyouMarketSites} from './advertising-aba-keywords.mjs';
+import {abaKeyword,fullAbaWeek,xiyouMarketSites} from './advertising-aba-keywords.mjs';
+import {recentAbaWeek} from './advertising-aba-schedule.mjs';
 import {xiyouAbaTool,xiyouTermsTool,xiyouTrendTool} from './xiyou-market-mcp.mjs';
 
 const shopTool='ad_auth_shops',productTool='ad_campaign_product_report',listingTool='erp_listing';
@@ -25,11 +26,7 @@ const range=q=>({start:q.start,end:q.end});
 const xiyouSource=id=>({id,channel:'MCP',provider:'西柚洞察'});
 const fraction=value=>{const n=num(value);return n!==null&&n<=1?n*100:null;};
 
-export function fullAbaWeek(start,end){
-  const before=new Date(end+'T00:00:00Z');
-  const last=before.valueOf()-(before.getUTCDay()+1)%7*day,first=date(last-6*day);
-  return first>=start?{start:first,end:date(last)}:null;
-}
+export {fullAbaWeek} from './advertising-aba-keywords.mjs';
 
 function readScope(params){
   const q=Object.fromEntries(['sid','start','end','basis','profile','campaign','group','keyword','asin','sku']
@@ -197,9 +194,10 @@ export function productDiagnosisEvidence({client,providers,demo,xiyou,abaKeyword
     return result.count?result:null;
   }
   async function market(q,region,terms,paidTerms,refresh){
-    const period=fullAbaWeek(q.start,q.end),site=region==='GB'?'UK':region,source=xiyouSource(xiyouAbaTool);
-    if(!period||!xiyouMarketSites.has(site))return step('7',source,period,'missing',null,
-      !period?'所选期间未覆盖完整的周日至周六':'当前站点未接入西柚 ABA 周报');
+    const site=region==='GB'?'UK':region,source=xiyouSource(xiyouAbaTool),latest=recentAbaWeek(site,now());
+    if(!latest)return step('7',source,null,'missing',null,'当前站点未接入西柚 ABA 周报');
+    const period=fullAbaWeek(q.start,q.end<latest.end?q.end:latest.end);
+    if(!period)return step('7',source,null,'missing',null,'所选期间未覆盖已结束的周日至周六');
     const keywords=[...new Set([...(terms.data?.words??[]),...(paidTerms.data?.words??[])]
       .map(word=>abaKeyword(word.query)).filter(Boolean))].slice(0,5);
     if(!keywords.length)return step('7',source,period,'missing',null,'当前投放范围暂无可同步的买家搜索词');

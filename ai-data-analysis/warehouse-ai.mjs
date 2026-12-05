@@ -627,7 +627,7 @@ export function evaluateRecommendationOutcome(record, actualSummary, options = {
   const minSampleDays = Number(options.minSampleDays ?? 14);
   const intentionalClearance = Boolean(options.intentionalClearance);
 
-  if (record.decision !== 'executed' && record.decision !== 'accepted') {
+  if (record.decision !== 'executed' || !record.executedAt) {
     return {
       status: 'not_executed',
       label: '未执行',

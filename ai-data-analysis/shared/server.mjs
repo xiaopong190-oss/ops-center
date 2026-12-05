@@ -17,13 +17,16 @@ import {demoPerformance} from '../demo-catalog.mjs';
 
 import {nativeGateway} from './native-gateway.mjs';
 import {createLogisticsRouter} from '../logistics/router.mjs';
+import {createWarehouseRuntime} from '../warehouse-runtime/runtime.mjs';
+import {openWarehouseBusiness} from '../warehouse-runtime/business-mcp.mjs';
 
 const trackerModuleNames={daily:'日报',weekly:'周报',listingOwners:'负责人',campaignBudgets:'活动预算',campaigns:'广告活动',keywords:'搜索词',reviews:'评论',shipments:'货件',dispatch:'发货单',stockAge:'库龄',warehouses:'分仓库存',afterSales:'售后',fees:'费用',settlement:'结算',logs:'日志'};
 const trackerPage = new URL('../../modules/new-product-tracker/index.html',import.meta.url);
-const systemFiles = new Set(['home.html','home.css','home.js','Main.dc.html','advertising.html','tracker.html','logistics.html','logistics.css','logistics.js','logistics-home.js','connections.html','connections.js','global-navigation.css','global-navigation.js','support.js','vendor/react.js','vendor/react-dom.js','warehouse.html','warehouse.css','warehouse.js','warehouse-model.mjs','warehouse-ai.mjs','finance-ledger.mjs']);
+const systemFiles = new Set(['home.html','home.css','home.js','Main.dc.html','advertising.html','tracker.html','logistics.html','logistics.css','logistics.js','logistics-home.js','connections.html','connections.js','global-navigation.css','global-navigation.js','support.js','vendor/react.js','vendor/react-dom.js','warehouse.html','warehouse-home.js','warehouse-metrics.js','warehouse-table.mjs','warehouse-shared-tabs.mjs','warehouse.css','warehouse.js','warehouse-model.mjs','warehouse-ai.mjs','warehouse-native-review.js','finance-ledger.mjs']);
 systemFiles.add('tracker-trends.mjs');
 systemFiles.add('tracker-intelligence.mjs');
-export function service({directory,providers=connections(),client=providers.source,demo=false,loadModel,trackerClock}) {
+export function service({directory,providers=connections(),client=providers.source,demo=false,loadModel,trackerClock,
+  warehouseDirectory=process.env.WAREHOUSE_DATA_DIR,warehouseSource,warehouseOrders,warehouseNow,enableWarehouseScheduler=true}) {
   const logistics=createLogisticsRouter({directory,client,providers,demo});
   const readTrackerOnce=trackerReads();
 
@@ -56,7 +59,8 @@ export function service({directory,providers=connections(),client=providers.sour
     }
     try{
       const model=loadModel?await loadModel():await readOrders();
-      const master={...model,syncedAt:new Date().toISOString(),mode:demo?'demo':'live'};
+      const syncedAt=new Date().toISOString();
+      const master={...model,syncedAt,orderSyncedAt:model.orderSyncedAt??syncedAt,mode:demo?'demo':'live'};
       await persist('workspace.json',master);
       published=master;
       lastError=null;
@@ -87,9 +91,13 @@ export function service({directory,providers=connections(),client=providers.sour
     const operatorNames=[...new Set([...(master.products||[]),...(master.rows||[])].map(row=>row.operatorName).filter(Boolean))];
     return {shops,mode,dataset,transport,from,to,syncedAt,error,syncError,operatorNames,trackerScoped:true};
   }
-  async function bootstrap(scoped=false){
+  const warehouseRuntime=warehouseDirectory&&createWarehouseRuntime({directory:warehouseDirectory,getMaster:workspace,
+    providers,loadOrders:warehouseOrders,now:warehouseNow,
+    openBusiness:warehouseSource??(process.env.LINGXING_MCP_URL?openWarehouseBusiness:undefined)});
+  async function bootstrap(page){
     const master=await workspace();
-    const data=JSON.stringify(scoped?trackerMeta(master):master).replaceAll('<','\\u003c');
+    if (page === 'home.html') master.warehouseHighlights = warehouseProjection(master).highlights;
+    const data=JSON.stringify(page==='tracker.html'?trackerMeta(master):master).replaceAll('<','\\u003c');
     return '<script>window.systemData='+data+';window.trackerSourceMode=window.systemData.mode;</script>';
   }
   async function savedRanges(){
@@ -208,6 +216,7 @@ export function service({directory,providers=connections(),client=providers.sour
         catch(e){return send(502,{error:provider.label+' 请求失败，请检查连接、权限和服务配置'+(/^OpenAI HTTP \d{3}$/.test(e.message)?' · '+e.message:'')});}
       }
       await initialize();
+      if(warehouseRuntime && await warehouseRuntime.handle(req,url,send))return;
       if(await logistics.handle(req,res,url,send))return;
       if(await nativeGateway(req,res,url,published,synchronize))return;
       if(path==='/api/workspace/sync' && req.method==='POST'){
@@ -293,7 +302,7 @@ export function service({directory,providers=connections(),client=providers.sour
       }
       if (req.method==='GET' && path==='/system/board') {
         const page=await readFile(trackerPage,'utf8');
-        return send(200,'<!doctype html><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">'+await bootstrap(true)+page,'text/html; charset=utf-8');
+        return send(200,'<!doctype html><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">'+await bootstrap('tracker.html')+page,'text/html; charset=utf-8');
       }
       if (req.method==='GET' && path==='/system/growth.html') {
         res.writeHead(302,{Location:'/system/tracker.html'});return res.end();
@@ -304,7 +313,7 @@ export function service({directory,providers=connections(),client=providers.sour
         const type=file.endsWith('.css')?'text/css':/\.m?js$/.test(file)?'application/javascript':'text/html';
         let asset=await readFile(new URL('../'+file,import.meta.url));
         if(file==='home.html' || file==='Main.dc.html' || file==='advertising.html' || file==='tracker.html' || file==='logistics.html'){
-          asset=asset.toString().replace('<head>','<head>'+await bootstrap(file==='tracker.html'));
+          asset=asset.toString().replace('<head>','<head>'+await bootstrap(file));
         }
         return send(200,asset,type+'; charset=utf-8');
       }
@@ -360,6 +369,11 @@ export function service({directory,providers=connections(),client=providers.sour
     const startup=setTimeout(tickTracker,0);
     server.once('close',()=>{clearInterval(timer);clearTimeout(startup);});
   });
+  if(warehouseRuntime && enableWarehouseScheduler){
+    server.once('listening',()=>warehouseRuntime.start().catch(()=>console.error('仓库运行目录初始化失败')));
+    server.once('close',()=>warehouseRuntime.close());
+  }
+  server.warehouseRuntime=warehouseRuntime;
   return server;
 }
 if (process.argv[1] && resolve(process.argv[1])===fileURLToPath(import.meta.url)) {

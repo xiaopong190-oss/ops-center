@@ -3,6 +3,7 @@ import {advertisingManagement} from './advertising-management.mjs';
 import {keywordEvidence} from './advertising-keyword-evidence.mjs';
 import {alertEvidence} from './advertising-alert-evidence.mjs';
 import {productDiagnosisEvidence} from './advertising-diagnosis-evidence.mjs';
+import {localXiyouMarket} from './xiyou-market-mcp.mjs';
 import {loadTrackerModules,loadTrackerShipments} from './tracker-modules.mjs';
 import {createTrackerSchedule} from './tracker-schedule.mjs';
 import {addTrackerModelSummary,summarizeTrackerCycle} from '../tracker-intelligence.mjs';
@@ -40,7 +41,7 @@ export function service({directory,providers=connections(),client=providers.sour
   const advertising=advertisingManagement({directory,providers,client,demo});
   const keywords=keywordEvidence({client,demo});
   const alerts=alertEvidence({client,demo});
-  const productDiagnosis=productDiagnosisEvidence({client,providers,demo});
+  const productDiagnosis=productDiagnosisEvidence({client,providers,demo,xiyou:demo?null:localXiyouMarket(directory)});
   const readTrackerOnce=trackerReads();
 
   let writingFees = false;

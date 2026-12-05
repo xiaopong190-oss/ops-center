@@ -60,7 +60,7 @@ test('AI can prioritize verified claims and actions, and cannot supply unsupport
   assert.throws(()=>parseDiagnosisDecision('{"findings":["term-difference"],"actions":["rank-context"]}',options),/无法核对/);
 });
 
-function fixture({abaFailure=false,crossGroup=false,fallback=false}={}){
+function fixture({abaFailure=false,crossGroup=false,fallback=false,xiyou}={}){
   const asin='B000000001',sku='example-one',calls=[];
   const identity={profile_id:36,campaign_id:'52',ad_group_id:'68'};
   const metric={impressions:100,clicks:10,orders:2,spends:'7',sales:'20'};
@@ -92,7 +92,7 @@ function fixture({abaFailure=false,crossGroup=false,fallback=false}={}){
     return {data:[{country:'US',report_period:'WEEK',data_start_time:'2026-11-08',data_end_time:'2026-11-14',
       search_term:'blue mug',search_rank:200,asins:[{asin,click_share:'12.5',cvr_share:'18.1'}]}]};
   }})};
-  const evidence=productDiagnosisEvidence({client,providers,now:()=>Date.parse('2026-11-30T10:00:00Z')});
+  const evidence=productDiagnosisEvidence({client,providers,xiyou,now:()=>Date.parse('2026-11-30T10:00:00Z')});
   async function get(params={},method='GET'){
     const url=new URL('http://localhost/api/advertising/product-diagnosis?'+new URLSearchParams({...scope,profile:'36',campaign:'52',group:'68',keyword:'70',...params}));
     let result;
@@ -149,4 +149,42 @@ test('partial failures preserve MCP evidence and expose fallback API provenance'
   assert.equal(cards[7].status,'unavailable');
   assert.equal(cards[7].data,null);
   assert.equal(cards[5].status,'ok');
+});
+
+test('Xiyou fallback preserves ABA coverage and the natural score denominator in the same ad scope',async()=>{
+  const selected='B000000001';
+  async function xiyou(tool,args){
+    assert.equal(args.country,'US');
+    if(tool==='get_keyword_aba_trends'){
+      assert.equal(args.start_week,'2026-11-08');
+      assert.equal(args.end_week,'2026-11-14');
+      assert.ok(args.keywords.includes('blue mug'));
+      return {entities:[{country:'US',searchTerm:'blue mug',trends:[{reportFromDate:'2026-11-08',reportToDate:'2026-11-14',
+        searchFrequencyRank:90,weeklySearchVolume:1000,topAsins:[{asin:'B000000002',clickShare:'0.125',conversionShare:'0.15'}]}]}]};
+    }
+    assert.equal(args.asin,selected);
+    assert.equal(args.start_date,'2026-11-01');
+    assert.equal(args.end_date,'2026-11-20');
+    if(tool==='get_asin_keywords_daily')return {queryPeriod:{startDate:args.start_date,endDate:args.end_date},
+      searchTermCount:[{type:'organic',count:4}],list:[{country:'US',searchTerm:'blue mug',
+        trafficSummary:{traffic:{organic:50},trafficRatio:{organic:0.25}}}]};
+    assert.equal(tool,'get_asin_traffic_trends');
+    return {country:'US',asin:selected,trends:Array.from({length:20},(_,i)=>({date:'2026-11-'+String(i+1).padStart(2,'0'),summaryTraffic:{organic:10}}))};
+  }
+  const {get,asin,sku}=fixture({abaFailure:true,xiyou});
+  const {code,body}=await get({asin,sku});
+  assert.equal(code,200);
+  const cards=Object.fromEntries(body.steps.map(c=>[c.id,c]));
+  assert.equal(cards[7].source.provider,'西柚洞察');
+  assert.equal(cards[7].upstream.status,'unavailable');
+  assert.equal(cards[7].data.rows[0].clickShare,null);
+  assert.equal(cards[7].data.rows[0].reportedAsin,false);
+  assert.equal(cards[7].data.rows[0].leaders[0].clickShare,12.5);
+  assert.equal(cards['8a'].data.organicScore,200);
+  assert.equal(cards['8a'].data.rows[0].share,25);
+  assert.equal(cards[8].status,'missing');
+  const options=diagnosisOptions({breakdown:[],cards:body.steps,scope:body.context,matureThrough:body.matureThrough});
+  assert.throws(()=>parseDiagnosisDecision('{"findings":["market-coverage"],"actions":["market-coverage"]}',options),/无法核对/);
+  assert.equal(parseDiagnosisDecision('{"findings":["market-benchmark","organic-benchmark"],"actions":["market-coverage"]}',options)
+    .findings[1].steps[0],'8a');
 });

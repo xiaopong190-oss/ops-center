@@ -8,7 +8,7 @@ const money=(v,c)=>Number.isFinite(v)?number(v,2)+(c?' '+esc(c):''):'—';
 const time=new Intl.DateTimeFormat('zh-CN',{dateStyle:'medium',timeStyle:'medium'});
 const readTime=v=>Number.isFinite(Date.parse(v))?time.format(new Date(v)):'—';
 const names={'1':'投放商品关联','2':'Listing 基本属性','3':'链接全量流量与转化','4':'类目与 BSR 快照',
-  '5':'当前广告搜索词','6':'链接关联 SP 搜索词','7':'ABA 市场搜索词份额','8':'类目转化与自然词覆盖'};
+  '5':'当前广告搜索词','6':'链接关联 SP 搜索词','7':'ABA 市场搜索词份额','8':'类目转化与来源覆盖','8a':'链接自然词流量得分'};
 const status={ok:'已取证',missing:'暂无证据',unavailable:'读取失败'};
 const entries=items=>'<dl class="diagnosis-facts">'+items.map(([label,value])=>'<div><dt>'+label+'</dt><dd>'+value+'</dd></div>').join('')+'</dl>';
 const table=(head,rows)=>'<div class="scroll"><table><thead><tr>'+head.map(label=>'<th scope="col">'+label+'</th>').join('')+
@@ -26,7 +26,7 @@ function terms(data,note){
 function showStep(card,dataHtml=''){
   const date=card.period?card.period.start+' 至 '+card.period.end:card.id==='4'?'来源 BSR 快照时间见下方':'领星当前快照';
   return '<article class="card diagnosis-step" id="diagnosis-step-'+card.id+'"><div class="section-head"><h3><small>'+card.id+'</small> '+names[card.id]+'</h3><span class="diagnosis-state" data-state="'+card.status+'">'+status[card.status]+'</span></div>'+
-    '<p class="sub diagnosis-source">领星 '+esc(card.source.channel)+' · <code>'+esc(card.source.id)+'</code> · '+esc(date)+' · 读取 '+esc(readTime(card.retrievedAt))+'</p>'+
+    '<p class="sub diagnosis-source">'+esc(card.source.provider??'领星')+' '+esc(card.source.channel)+' · <code>'+esc([card.source.id,...(card.source.related??[])].join(' / '))+'</code> · '+esc(date)+' · 读取 '+esc(readTime(card.retrievedAt))+'</p>'+
     (card.reason?'<p class="diagnosis-note">'+esc(card.reason)+'</p>':'')+dataHtml+'</article>';
 }
 
@@ -70,8 +70,16 @@ function stepBody(card,currency,product,context){
     '<p class="sub">领星 BSR 更新时间 '+pv(d.rankedAt)+'。排名是时点快照，广告指标按所选期间汇总。</p>';
   if(card.id==='5')return terms(d,context.keyword?'按已选关键词或投放对象 ID 筛选，同名文本汇总':'按已选投放层级和报告日期汇总文本搜索词');
   if(card.id==='6')return terms(d,'领星按 ASIN 查找关联广告组并汇总 SP 搜索词，可能包含组内其他商品的流量');
+  if(card.id==='7'&&d.coverage==='top-asins')return '<p class="sub">西柚转取 Amazon ABA 周报。市场点击份额以该查询全部点击为分母，购买份额以该查询全部购买为分母。周搜索量单独列示。'+
+    '已匹配 '+number(d.rows.length)+' / '+number(d.requested)+' 个候选买家搜索词。所选 ASIN 未出现在返回的前三商品时，份额显示为未知。</p>'+
+    table(['市场查询','ABA 排名','周搜索量','所选 ASIN 点击份额','所选 ASIN 购买份额','头部 ASIN（点击 / 购买）'],d.rows.map(r=>[
+      esc(r.query),number(r.rank),number(r.searchVolume),r.reportedAsin?percent(r.clickShare):'未知',r.reportedAsin?percent(r.conversionShare):'未知',
+      r.leaders.length?r.leaders.map(leader=>esc(leader.asin)+' '+percent(leader.clickShare)+' / '+percent(leader.conversionShare)).join('<br>'):'—']));
   if(card.id==='7')return '<p class="sub">站点热门查询里 ASIN '+esc(product.asin)+' 的份额，分母是各查询的全市场点击或转化。展示前 30 条中的匹配项。</p>'+
     table(['市场搜索词','搜索排名','ASIN 点击份额','ASIN 转化份额'],d.rows.map(r=>[esc(r.query),number(r.rank),percent(r.clickShare),percent(r.conversionShare)]));
+  if(card.id==='8a')return '<p class="sub">ASIN '+esc(product.asin)+' · 西柚观测自然词 '+number(d.organicCount)+' 个 · 同期 ASIN 自然流量总得分 '+number(d.organicScore)+'。'+
+    '词占比 = 该词自然流量得分 ÷ ASIN 同期自然流量总得分。得分以搜索结果展示估算，单位与点击、Sessions 各自独立。</p>'+
+    table(['搜索词','自然流量得分','ASIN 自然得分分母','自然得分占比'],d.rows.map(r=>[esc(r.query),number(r.score),number(d.organicScore),percent(r.share)]));
   return '';
 }
 

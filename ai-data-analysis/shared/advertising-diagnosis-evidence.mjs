@@ -3,6 +3,7 @@ import {ratio,totals} from '../advertising-metrics.mjs';
 import {matureThrough} from '../advertising-alert-rules.mjs';
 import {performancePath,trackerReads} from './tracker-reports.mjs';
 import {abaTermsPath} from './lingxing.mjs';
+import {xiyouAbaTool,xiyouTermsTool,xiyouTrendTool} from './xiyou-market-mcp.mjs';
 
 const shopTool='ad_auth_shops',productTool='ad_campaign_product_report',listingTool='erp_listing';
 const performanceTool='query_product_performance_asin_lists',termTool='ad_campaign_search_term_report';
@@ -21,6 +22,9 @@ const activeRow=(row,q)=>String(row.profile_id)===q.profile&&String(row.campaign
   (!q.group||String(row.ad_group_id)===q.group);
 const sourceTool=(id,channel='MCP')=>({id,channel});
 const range=q=>({start:q.start,end:q.end});
+const xiyouSource=id=>({id,channel:'MCP',provider:'西柚洞察'});
+const fraction=value=>{const n=num(value);return n!==null&&n<=1?n*100:null;};
+const wordKey=value=>text(value,500).normalize('NFKC').toLowerCase().replace(/\s+/g,' ');
 
 export function fullAbaWeek(start,end){
   const before=new Date(end+'T00:00:00Z');
@@ -94,7 +98,7 @@ function performanceRow(reply,q){
   return matches[0];
 }
 
-export function productDiagnosisEvidence({client,providers,demo,now=Date.now}){
+export function productDiagnosisEvidence({client,providers,demo,xiyou,now=Date.now}){
   const call=client?.business?.bind(client)??client?.report?.bind(client);
   const cache=trackerReads();
   const memo=async(key,refresh,read)=>(await cache(JSON.stringify(key),refresh,async()=>({status:200,value:await read()}))).value;
@@ -108,7 +112,7 @@ export function productDiagnosisEvidence({client,providers,demo,now=Date.now}){
     }catch(error){
       // Local connector status codes and our scoped messages are safe to display, not raw provider replies.
       const message=error.message??'';
-      const explained=/^领星(?:授权|业务) (?:HTTP \d{3}|返回错误码 [\w-]+)$|^(?:领星授权网络请求失败|领星业务网络请求失败|领星授权失败，请检查应用权限及 IP 白名单|领星报表分页或对象范围不一致|领星报表分页存在重复明细|领星报表返回的明细超过统计条数|领星未完整返回报表，请缩短日期或下钻广告组|产品表现未返回唯一的同店铺 ASIN 汇总)$/.test(message);
+      const explained=/^领星(?:授权|业务) (?:HTTP \d{3}|返回错误码 [\w-]+)$|^(?:领星授权网络请求失败|领星业务网络请求失败|领星授权失败，请检查应用权限及 IP 白名单|领星报表分页或对象范围不一致|领星报表分页存在重复明细|领星报表返回的明细超过统计条数|领星未完整返回报表，请缩短日期或下钻广告组|产品表现未返回唯一的同店铺 ASIN 汇总|西柚 MCP 查询失败，请检查本机连接、额度或可用日期)$/.test(message);
       return step(id,source,period,'unavailable',null,explained?message:'数据源暂不可用或响应范围无法验证');
     }
   }
@@ -211,6 +215,61 @@ export function productDiagnosisEvidence({client,providers,demo,now=Date.now}){
       return rows.length?{rows,total:num(reply.total)}:null;
     });
   }
+  async function marketFallback(q,region,primary,terms,paidTerms,refresh){
+    if(!xiyou||primary.status!=='unavailable'||!primary.period)return primary;
+    const period=primary.period,site=region==='GB'?'UK':region;
+    const keywords=[...new Set([...(terms.data?.words??[]),...(paidTerms.data?.words??[])]
+      .map(word=>wordKey(word.query)).filter(Boolean))].slice(0,5);
+    if(!keywords.length)return primary;
+    const source=xiyouSource(xiyouAbaTool);
+    const fallback=await readStep('7',source,period,async()=>{
+      const raw=await memo([xiyouAbaTool,site,period,[...keywords].sort()],refresh,()=>xiyou(xiyouAbaTool,
+        {country:site,keywords,start_week:period.start,end_week:period.end}));
+      if(!Array.isArray(raw.entities))throw Error('西柚周份额报告格式有变');
+      const rows=[];
+      for(const entity of raw.entities){
+        const query=wordKey(entity.searchTerm);
+        if(entity.country!==site||!keywords.includes(query))continue;
+        const matches=entity.trends?.filter(item=>item.reportFromDate===period.start&&item.reportToDate===period.end)??[];
+        if(matches.length!==1)continue;
+        const record=matches[0],leaders=(record.topAsins??[]).filter(item=>asinFormat.test(item.asin)).map(item=>({
+          asin:item.asin,clickShare:fraction(item.clickShare),conversionShare:fraction(item.conversionShare)}));
+        const selected=leaders.find(item=>item.asin===q.asin);
+        rows.push({query,rank:num(record.searchFrequencyRank),searchVolume:num(record.weeklySearchVolume),
+          clickShare:selected?.clickShare??null,conversionShare:selected?.conversionShare??null,
+          reportedAsin:Boolean(selected),leaders});
+      }
+      return rows.length?{rows,requested:keywords.length,coverage:'top-asins'}:null;
+    });
+    if(fallback.status==='ok')fallback.reason='领星 ABA API '+primary.reason+'。已采用西柚 ABA 周报的头部 ASIN 数据。';
+    fallback.upstream=primary;
+    return fallback;
+  }
+  async function organic(q,region,refresh){
+    const available=['US','CA','MX','BR','UK','GB','DE','FR','IT','ES','JP','AU','AE','SA'];
+    if(!xiyou||!available.includes(region))return null;
+    const source={...xiyouSource(xiyouTermsTool),related:[xiyouTrendTool]};
+    const period=range(q),site=region==='GB'?'UK':region;
+    return readStep('8a',source,period,()=>memo([xiyouTermsTool,site,q.asin,period],refresh,async()=>{
+      const params={country:site,asin:q.asin,start_date:q.start,end_date:q.end};
+      const [terms,trend]=await Promise.all([
+        xiyou(xiyouTermsTool,{...params,page:1,page_size:12,sort_field:'organicTraffic',sort_order:'desc'}),xiyou(xiyouTrendTool,params)]);
+      const dates=new Set(trend.trends?.map(row=>row.date));
+      if(terms.queryPeriod?.startDate!==q.start||terms.queryPeriod?.endDate!==q.end||trend.asin!==q.asin||trend.country!==site||
+        !Array.isArray(terms.list)||!Array.isArray(trend.trends)||dates.size!==trend.trends.length||
+        dates.size!==(Date.parse(q.end)-Date.parse(q.start))/day+1||
+        trend.trends.some(row=>!validDate(row.date)||row.date<q.start||row.date>q.end||num(row.summaryTraffic?.organic)===null))
+        throw Error('西柚自然流量日期或商品范围无法验证');
+      const organicScore=trend.trends.reduce((sum,row)=>sum+num(row.summaryTraffic.organic),0);
+      const rows=terms.list.filter(row=>row.country===site&&text(row.searchTerm)).map(row=>{
+        const score=num(row.trafficSummary?.traffic?.organic);
+        const expected=fraction(row.trafficSummary?.trafficRatio?.organic);
+        const share=ratio(score,organicScore,100);
+        return {query:text(row.searchTerm,500),score,share:share!==null&&expected!==null&&Math.abs(share-expected)<0.01?share:null};
+      }).filter(row=>row.score>0);
+      return rows.length?{organicScore,organicCount:num(terms.searchTermCount?.find(item=>item.type==='organic')?.count),rows}:null;
+    }));
+  }
   return {async handle(req,url,send,master){
     if(url.pathname!=='/api/advertising/product-diagnosis')return false;
     const respond=(status,body)=>{send(status,body);return true;};
@@ -248,14 +307,15 @@ export function productDiagnosisEvidence({client,providers,demo,now=Date.now}){
       if(!candidates)throw failure(409,'投放商品证据暂不可用，请重新读取当前范围');
       const product=candidates.find(item=>item.asin===q.asin&&item.sku===q.sku);
       if(!product)throw failure(409,'该商品不属于当前报告的活动或广告组');
-      const [attribute,productSteps,terms,paidTerms,aba]=await Promise.all([
+      const [attribute,productSteps,terms,paidTerms,primary,natural]=await Promise.all([
         readStep('2',sourceTool(listingTool),null,()=>listing(q)),performance(q,shop.currency,region),
         readStep('5',sourceTool(termTool),range(q),()=>activeTerms(q)),
-        readStep('6',sourceTool(linkTermTool),range(q),()=>linkTerms(q)),market(q,region)
+        readStep('6',sourceTool(linkTermTool),range(q),()=>linkTerms(q)),market(q,region),organic(q,region,refresh)
       ]);
+      const aba=await marketFallback(q,region,primary,terms,paidTerms,refresh);
       return respond(200,{...response,product,steps:[attribute,...productSteps,terms,paidTerms,aba,
         step('8',{id:'整类目转化与自然词分布',channel:'待接入'},range(q),'missing',null,
-          '整类目缺少同站点、同期间的点击及成交分母；领星已接入的付费报告未覆盖链接自然搜索词分布。')]});
+          '整类目缺少同站点、同期间的点击与购买总量。领星已接入的报表未提供按词拆分的真实自然点击。'),...(natural?[natural]:[])]});
     }catch(error){return respond(error.status||502,{error:error.status?error.message:'领星广告诊断暂不可用，请重试'});}
   }};
 }

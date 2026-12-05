@@ -14,10 +14,13 @@ import {demoPerformance} from '../demo-catalog.mjs';
 
 import {nativeGateway} from './native-gateway.mjs';
 import {createLogisticsRouter} from '../logistics/router.mjs';
+import {createWarehouseRuntime} from '../warehouse-runtime/runtime.mjs';
+import {openWarehouseBusiness} from '../warehouse-runtime/business-mcp.mjs';
 
 const trackerPage = new URL('../../modules/new-product-tracker/index.html',import.meta.url);
-const systemFiles = new Set(['home.html','home.css','home.js','Main.dc.html','advertising.html','tracker.html','logistics.html','logistics.css','logistics.js','logistics-home.js','connections.html','connections.js','global-navigation.css','global-navigation.js','support.js','vendor/react.js','vendor/react-dom.js','warehouse.html','warehouse.css','warehouse.js','warehouse-model.mjs','warehouse-ai.mjs','finance-ledger.mjs']);
-export function service({directory,providers=connections(),client=providers.source,demo=false,loadModel,orderClock,orderPause}) {
+const systemFiles = new Set(['home.html','home.css','home.js','Main.dc.html','advertising.html','tracker.html','logistics.html','logistics.css','logistics.js','logistics-home.js','connections.html','connections.js','global-navigation.css','global-navigation.js','support.js','vendor/react.js','vendor/react-dom.js','warehouse.html','warehouse-home.js','warehouse-metrics.js','warehouse-table.mjs','warehouse-shared-tabs.mjs','warehouse.css','warehouse.js','warehouse-model.mjs','warehouse-ai.mjs','warehouse-native-review.js','finance-ledger.mjs']);
+export function service({directory,providers=connections(),client=providers.source,demo=false,loadModel,orderClock,orderPause,
+  warehouseDirectory=process.env.WAREHOUSE_DATA_DIR,warehouseSource,warehouseOrders,warehouseNow,enableWarehouseScheduler=true}) {
   const logistics=createLogisticsRouter({directory,client,providers,demo});
 
   let writingFees = false;
@@ -49,7 +52,8 @@ export function service({directory,providers=connections(),client=providers.sour
     }
     try{
       const model=loadModel?await loadModel():await readOrders();
-      const master={...model,syncedAt:new Date().toISOString(),mode:demo?'demo':'live'};
+      const syncedAt=new Date().toISOString();
+      const master={...model,syncedAt,orderSyncedAt:model.orderSyncedAt??syncedAt,mode:demo?'demo':'live'};
       await persist('workspace.json',master);
       published=master;
       lastError=null;
@@ -76,8 +80,12 @@ export function service({directory,providers=connections(),client=providers.sour
     publicData.logistics=logistics.store.getStats();
     return orders.project({...publicData,...(lastError?{syncError:lastError,...(!published.syncedAt?{error:lastError}:{})}:{})},await fees());
   }
-  async function bootstrap(){
+  const warehouseRuntime=warehouseDirectory&&createWarehouseRuntime({directory:warehouseDirectory,getMaster:workspace,
+    providers,loadOrders:warehouseOrders,now:warehouseNow,
+    openBusiness:warehouseSource??(process.env.LINGXING_MCP_URL?openWarehouseBusiness:undefined)});
+  async function bootstrap(page){
     const master=await workspace();
+    if (page === 'home.html') master.warehouseHighlights = warehouseProjection(master).highlights;
     const data=JSON.stringify(master).replaceAll('<','\\u003c');
     return '<script>window.systemData='+data+';window.trackerSourceMode=window.systemData.mode;</script>';
   }
@@ -126,6 +134,7 @@ export function service({directory,providers=connections(),client=providers.sour
       }
       await initialize();
       if(await orders.handle(req,path,send))return;
+      if(warehouseRuntime && await warehouseRuntime.handle(req,url,send))return;
       if(await logistics.handle(req,res,url,send))return;
       if(await nativeGateway(req,res,url,published,synchronize))return;
       if(path==='/api/workspace/sync' && req.method==='POST'){
@@ -156,7 +165,7 @@ export function service({directory,providers=connections(),client=providers.sour
         const type=file.endsWith('.css')?'text/css':/\.m?js$/.test(file)?'application/javascript':'text/html';
         let asset=await readFile(new URL('../'+file,import.meta.url));
         if(file==='home.html' || file==='Main.dc.html' || file==='advertising.html' || file==='tracker.html' || file==='logistics.html'){
-          asset=asset.toString().replace('<head>','<head>'+await bootstrap());
+          asset=asset.toString().replace('<head>','<head>'+await bootstrap(file));
         }
         return send(200,asset,type+'; charset=utf-8');
       }
@@ -204,6 +213,11 @@ export function service({directory,providers=connections(),client=providers.sour
   });
   server.once('listening',()=>initialize().then(()=>orders.start()).catch(error=>console.error('共享数据初始化失败',error.message)));
   server.once('close',()=>{orders.close();logistics.close();});
+  if(warehouseRuntime && enableWarehouseScheduler){
+    server.once('listening',()=>warehouseRuntime.start().catch(()=>console.error('仓库运行目录初始化失败')));
+    server.once('close',()=>warehouseRuntime.close());
+  }
+  server.warehouseRuntime=warehouseRuntime;
   return server;
 }
 if (process.argv[1] && resolve(process.argv[1])===fileURLToPath(import.meta.url)) {

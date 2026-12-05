@@ -22,7 +22,7 @@
 
 ```sh
 npm ci --prefix ai-data-analysis --ignore-scripts --no-audit --no-fund
-node --test ai-data-analysis/*.test.mjs ai-data-analysis/shared/*.test.mjs ai-data-analysis/logistics/*.test.mjs
+node --test ai-data-analysis/*.test.mjs ai-data-analysis/shared/*.test.mjs ai-data-analysis/logistics/*.test.mjs ai-data-analysis/warehouse-runtime/*.test.mjs
 ```
 
 全部测试使用模拟连接或合成数据，不读取真实凭据。CI 为 `.github/workflows/test-ai-data-analysis.yml`，对 AI 系统目标分支 PR 自动执行相同命令。
@@ -47,3 +47,5 @@ GitNexus CLI/MCP 本环境未提供，未声称图索引或 PDG 审查覆盖；�
 
 
 真实只读验收：指定订单的店铺/单号和下单日期可以精确匹配。本次领星财务查询返回空交易列表，适配器保留金额缺失，不将空列表转成零成本或零利润；完整真实核算结果取决于上游是否提供可核对交易。该检查不写入真实账本，也未全量导入订单。
+
+合并主系统新增仓库模块后，再次执行联合回归：133 项通过、0 失败、0 跳过。共享服务同时保留订单路由、订单监测生命周期、仓库路由、仓库调度与新增仓库资源。

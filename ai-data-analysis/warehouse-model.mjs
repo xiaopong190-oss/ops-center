@@ -115,8 +115,11 @@ export function formatDateInTimeZone(dateInput, timeZone = 'UTC') {
   if (!dateInput) return null;
   if (typeof dateInput === 'string') {
     const trimmed = dateInput.trim();
-    if (/^\d{4}-\d{2}-\d{2}$/.test(trimmed)) {
-      return trimmed;
+    // Lingxing purchase_date_local already uses the marketplace clock.
+    const local=trimmed.match(/^(\d{4}-\d{2}-\d{2})(?:[ T](?:[01]\d|2[0-3]):[0-5]\d(?::[0-5]\d(?:\.\d+)?)?)?$/);
+    if (local) {
+      const utc=new Date(local[1]+'T00:00:00Z');
+      return Number.isFinite(utc.getTime())&&utc.toISOString().slice(0,10)===local[1]?local[1]:null;
     }
   }
   const dt = dateInput instanceof Date ? dateInput : new Date(dateInput);
@@ -150,6 +153,11 @@ export function shiftMonth(ym, deltaMonths) {
   const ny = dt.getUTCFullYear();
   const nm = String(dt.getUTCMonth() + 1).padStart(2, '0');
   return `${ny}-${nm}`;
+}
+
+export function recentWarehouseMonths(date) {
+  const month = String(date).slice(0, 7);
+  return Array.from({length:6}, (_, index) => shiftMonth(month, -index));
 }
 
 export function addDays(dateStr, deltaDays) {
@@ -1317,6 +1325,70 @@ function summarizeSingleMonthMetrics(facts, filters, targetMonth) {
   };
 }
 
+export function warehouseMetricInputs(facts, filters) {
+  return summarizeSingleMonthMetrics(facts, filters, filters.month);
+}
+
+const storagePressureFeeTypes=['regular_storage','long_term_storage'];
+
+export function warehousePressureHasInputs(facts, month) {
+  const start=month+'-01';
+  const end=addDays(shiftMonth(month,1)+'-01',-1);
+  const covered=facts.orderCoverage?.from<=start && facts.orderCoverage?.to>=end && Array.isArray(facts.orders);
+  return covered && Boolean(facts.feeEntries?.some(row=>row.period===month&&storagePressureFeeTypes.includes(row.feeType)));
+}
+
+export function warehouseStoragePressure(facts, month) {
+  if (!warehousePressureHasInputs(facts,month)) {
+    return {covered:false,comparisons:[],pending:0};
+  }
+
+  const {periodOrders,periodFees}=warehouseMetricInputs(facts,{month,sid:'ALL',warehouseId:'ALL',sku:'ALL',ageBucket:'ALL'});
+  const productKey=row=>JSON.stringify([String(row.sid),row.sku]);
+  const byProduct=Map.groupBy(periodOrders,productKey);
+  const feeGroups=Map.groupBy(periodFees.filter(row=>row.sku && storagePressureFeeTypes.includes(row.feeType)),
+    row=>JSON.stringify([String(row.sid),row.sku,row.currency]));
+  const comparisons=[];
+  let pending=0;
+  for (const fees of feeGroups.values()) {
+    const {sid,sku,currency}=fees[0];
+    const orders=byProduct.get(productKey(fees[0]))??[];
+    const sameCurrency=orders.filter(row=>row.currency===currency);
+    const amountsKnown=rows=>rows.every(amount=>amount!=null&&String(amount).trim()!==''&&Number.isFinite(Number(amount)));
+    const regular=fees.filter(row=>row.feeType==='regular_storage').map(row=>row.amount);
+    const aged=fees.filter(row=>row.feeType==='long_term_storage').map(row=>row.amount);
+    if (!/^[A-Z]{3}$/.test(currency) || !regular.length || !aged.length || !amountsKnown([...regular,...aged]) ||
+        (orders.length&&!sameCurrency.length) || orders.some(row=>!/^[A-Z]{3}$/.test(row.currency)) ||
+        !amountsKnown(sameCurrency.map(row=>row.netSales))) {
+      pending++;
+      continue;
+    }
+    const minor=10**new Intl.NumberFormat('en',{style:'currency',currency}).resolvedOptions().maximumFractionDigits;
+    const sum=items=>items.reduce((total,amount)=>total+Math.round(Number(amount)*minor),0);
+    const regularMinor=sum(regular), agedMinor=sum(aged), netMinor=sum(sameCurrency.map(row=>row.netSales));
+    const totalMinor=regularMinor+agedMinor;
+    comparisons.push({sid:String(sid),sku,currency,month,regular:regularMinor/minor,aged:agedMinor/minor,
+      total:totalMinor/minor,netSales:netMinor/minor,excess:(totalMinor-netMinor)/minor,
+      triggered:totalMinor>0 && totalMinor>netMinor,orders:sameCurrency.length});
+  }
+  return {covered:true,comparisons,pending};
+}
+
+export function compareClearanceAndDisposal({quantity,sold,netPerUnit,disposalPerUnit,clearanceStorage,disposalStorage},currency) {
+  const amounts=[netPerUnit,disposalPerUnit,clearanceStorage,disposalStorage];
+  if (!/^[A-Z]{3}$/.test(currency) || !Number.isSafeInteger(quantity) || quantity<=0 ||
+      !Number.isSafeInteger(sold) || sold<0 || sold>quantity ||
+      !amounts.every(Number.isFinite) || [disposalPerUnit,clearanceStorage,disposalStorage].some(amount=>amount<0)) return null;
+  const digits=new Intl.NumberFormat('en',{style:'currency',currency}).resolvedOptions().maximumFractionDigits;
+  const scale=10**digits;
+  const [unit,disposalFee,clearanceHold,disposalHold]=amounts.map(amount=>Math.round(amount*scale));
+  const clearance=sold*unit-clearanceHold-(quantity-sold)*disposalFee;
+  const disposal=-quantity*disposalFee-disposalHold;
+  if (![clearance,disposal,clearance-disposal].every(Number.isSafeInteger)) return null;
+  return {clearance:clearance/scale,disposal:disposal/scale,difference:(clearance-disposal)/scale,
+    floor:sold>0?Math.ceil((clearanceHold-disposalHold-sold*disposalFee)/sold)/scale:null};
+}
+
 /**
  * Computes complete warehouse operational metrics, 3D warehouse blocks, trends, metricIndex & homepage highlight.
  */
@@ -1833,7 +1905,7 @@ export function summarizeWarehouse(workspaceOrFacts, options = {}) {
     if (snap.date) availableMonthsSet.add(snap.date.slice(0, 7));
   }
   availableMonthsSet.add(period.month);
-  const availableMonths = Array.from(availableMonthsSet).sort();
+  const availableMonths = (facts.reportingMonths || Array.from(availableMonthsSet)).slice().sort();
 
   const monthlyTrend = availableMonths.map((ym) => {
     const tm = summarizeSingleMonthMetrics(facts, filters, ym);
@@ -2244,16 +2316,20 @@ export function buildReturnOrders(workspace) {
 }
 
 /** A listing may sell several units in one order. Screen by orders, forecast with units. */
-export function fastSellerCoverage(facts, {sid='ALL', skuQuery=''}={}) {
-  const end=facts.dataAsOf, start7=addDays(end,-6), start14=addDays(end,-13);
-  const covered=start=>Array.isArray(facts.orders) && facts.orderCoverage?.from<=start && facts.orderCoverage?.to>=end;
+export function fastSellerCoverage(facts, {sid='ALL', skuQuery='', warehouseId='ALL'}={}) {
+  const end=facts.fastOrderAsOf ?? facts.dataAsOf, start7=addDays(end,-6), start14=addDays(end,-13);
+  const orders=facts.fastOrders ?? facts.orders;
+  const coverage=facts.fastOrderCoverage ?? facts.orderCoverage;
+  const inventoryAsOf=facts.currentInventoryAsOf ?? end;
+  const covered=start=>Array.isArray(orders) && coverage?.from<=start && coverage?.to>=end;
   const has7=covered(start7), has14=covered(start14);
   const id=(s,k)=>JSON.stringify([String(s),k]);
   const products=new Map((facts.products||[]).map(p=>[id(p.sid,p.sku),p]));
   const stores=new Map((facts.stores||[]).map(s=>[String(s.sid),s]));
   const sales=new Map(), seen=new Set();
-  for (const o of facts.orders||[]) {
+  for (const o of orders||[]) {
     if (!o.orderId || !o.sku || (sid!=='ALL' && String(o.sid)!==sid) || VALID_ORDER_EXCLUDE_STATUSES.has(String(o.status).toLowerCase())) continue;
+    if (warehouseId!=='ALL' && (o.warehouseId || UNASSIGNED_WAREHOUSE_ID)!==warehouseId) continue;
     const date=formatDateInTimeZone(o.orderDate,stores.get(String(o.sid))?.timezone||'UTC');
     if (!date || date<start14 || date>end) continue;
     const key=id(o.sid,o.sku), line=JSON.stringify([key,o.orderId,o.lineId]);
@@ -2261,13 +2337,16 @@ export function fastSellerCoverage(facts, {sid='ALL', skuQuery=''}={}) {
     seen.add(line);
     if (!sales.has(key)) sales.set(key,{sid:o.sid,sku:o.sku,seven:new Set(),fourteen:new Set(),units7:0,units14:0});
     const s=sales.get(key), qty=o.quantity==null||o.quantity===''?NaN:Number(o.quantity);
+    s.asin ||= o.asin;
     s.fourteen.add(o.orderId);s.units14+=qty;
     if (date>=start7) {s.seven.add(o.orderId);s.units7+=qty;}
   }
   const stock=new Map();
   for (const s of facts.inventorySnapshots||[]) {
+    if (warehouseId!=='ALL' && s.warehouseId!==warehouseId) continue;
     const key=id(s.sid,s.sku);
-    if (!sales.has(key)||!s.date||s.date>end) continue;
+    if (!sales.has(key)||!s.date||s.date>inventoryAsOf) continue;
+    sales.get(key).asin ||= s.asin;
     if (!stock.has(key)) stock.set(key,new Map());
     const warehouses=stock.get(key), prev=warehouses.get(s.warehouseId);
     const units=s.availableQty==null||s.availableQty===''?NaN:Number(s.availableQty);
@@ -2277,22 +2356,24 @@ export function fastSellerCoverage(facts, {sid='ALL', skuQuery=''}={}) {
   const rows=[];
   for (const [key,s] of sales) {
     const p=products.get(key)||{};
-    if (![s.sku,p.asin,p.title].some(v=>String(v||'').toLowerCase().includes(skuQuery.trim().toLowerCase()))) continue;
+    const asin=p.asin||s.asin;
+    if (![s.sku,asin,p.title].some(v=>String(v||'').toLowerCase().includes(skuQuery.trim().toLowerCase()))) continue;
     const orders7=has7?s.seven.size:null, orders14=has14?s.fourteen.size:null;
     if (!(orders7>21||orders14>42)) continue;
     const snapshots=[...(stock.get(key)?.values()||[])];
-    const fresh=snapshots.length>0 && snapshots.every(r=>r.date===end&&Number.isFinite(r.units)&&r.units>=0);
+    const fresh=inventoryAsOf>=end && snapshots.length>0 &&
+      snapshots.every(r=>r.date===inventoryAsOf&&Number.isFinite(r.units)&&r.units>=0);
     const units=fresh?snapshots.reduce((n,r)=>n+r.units,0):null;
     const days=(window,qty,valid)=>valid&&units!=null&&qty>0 ? units*window/qty : null;
     const days7=days(7,s.units7,has7),days14=days(14,s.units14,has14);
     const valid=[days7,days14].filter(d=>d!=null);
     const riskDays=valid.length?Math.min(...valid):null;
     const priority=riskDays==null?'待核':riskDays<30?'P0':riskDays<60?'P1':'P2';
-    rows.push({sid:s.sid,store:stores.get(String(s.sid))?.name||s.sid,sku:s.sku,asin:p.asin,title:p.title,
+    rows.push({sid:s.sid,store:stores.get(String(s.sid))?.name||s.sid,sku:s.sku,asin,title:p.title,
       orders7,orders14,units7:has7?s.units7:null,units14:has14?s.units14:null,units,days7,days14,riskDays,priority});
   }
   rows.sort((a,b)=>(a.riskDays??Infinity)-(b.riskDays??Infinity)||String(a.sku).localeCompare(String(b.sku)));
-  return {rows,end,start7,start14,has7,has14};
+  return {rows,end,start7,start14,has7,has14,inventoryAsOf};
 }
 
 

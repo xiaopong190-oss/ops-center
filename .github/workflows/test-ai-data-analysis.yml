@@ -24,4 +24,4 @@ jobs:
           cache-dependency-path: ai-data-analysis/package-lock.json
       - run: npm ci --prefix ai-data-analysis --ignore-scripts --no-audit --no-fund
       - name: Test shared data, order monitor, UI projections and module boundaries
-        run: node --test ai-data-analysis/*.test.mjs ai-data-analysis/shared/*.test.mjs ai-data-analysis/logistics/*.test.mjs
+        run: node --test ai-data-analysis/*.test.mjs ai-data-analysis/shared/*.test.mjs ai-data-analysis/logistics/*.test.mjs ai-data-analysis/warehouse-runtime/*.test.mjs

@@ -1,0 +1,211 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>详细数据 · 仓库经营分析</title>
+<script>document.documentElement.dataset.warehouseUi = new URLSearchParams(location.search).get('ui') === 'v1' ? 'v1' : 'v2';</script>
+<link rel="stylesheet" href="./warehouse.css">
+<style>
+.detail-shell{max-width:1500px;width:100%;margin:auto}
+.detail-shell .wh-filter-bar{grid-template-columns:repeat(auto-fit,minmax(145px,1fr));margin:12px 0}
+.detail-shell .wh-input,.detail-shell .wh-select{width:100%;min-width:0}
+.detail-shell .wh-table-scroll{max-height:60vh;overflow:auto}
+.detail-shell .wh-table th{position:sticky;top:0;background:var(--wh-surface)}
+.detail-shell .wh-card{padding:16px}
+.detail-shell [hidden]{display:none}
+.detail-pager{display:flex;align-items:center;gap:10px;margin-top:8px}
+</style>
+</head>
+<body class="wh-body">
+<main class="wh-shell detail-shell fee-review age-detail">
+  <nav><a href="./warehouse.html">仓库经营大屏</a></nav>
+  <h1 class="wh-title" id="title">详细数据</h1>
+  <p class="wh-card__desc" id="stamp" role="status">正在读取领星数据…</p>
+  <div class="wh-filter-bar" id="filters" role="group" aria-label="数据筛选">
+    <label class="wh-field"><span class="wh-field__label">店铺</span><select class="wh-select" id="shop"><option value="">全部店铺</option></select></label>
+    <label class="wh-field"><span class="wh-field__label">仓库</span><select class="wh-select" id="warehouse"><option value="">全部仓库</option></select></label>
+    <label class="wh-field" data-for="stock"><span class="wh-field__label">库存范围</span><select class="wh-select" id="scope"><option value="on">有在库数量</option><option value="avail">可售大于零</option><option value="all">全部记录（含在途及零库存）</option></select></label>
+    <label class="wh-field" data-for="stock"><span class="wh-field__label">SKU / ASIN 搜索</span><input class="wh-input" id="find" type="search" placeholder="SKU、ASIN、FNSKU 或品名" autocomplete="off"></label>
+    <label class="wh-field" data-for="monthly vouchers"><span class="wh-field__label">入账月份</span><select class="wh-select" id="month"><option value="">最近六个月</option></select></label>
+    <label class="wh-field" data-for="monthly vouchers"><span class="wh-field__label">币种</span><select class="wh-select" id="currency"><option value="">全部币种</option></select></label>
+    <label class="wh-field" data-for="vouchers"><span class="wh-field__label">收费类型</span><select class="wh-select" id="feeType"><option value="">全部类型</option><option value="FBAStorageFee">常规仓储费</option><option value="FBALongTermStorageFee">长期库存费</option></select></label>
+    <div class="wh-field wh-field--actions"><button class="wh-btn wh-btn--ghost" id="reset" type="button">重置筛选与排序</button></div>
+  </div>
+  <p class="wh-card__desc">点击表头切换升降序，Shift + 点击可追加排序。金额按原币分组比较。</p>
+  <section class="wh-card" id="stock"><h2 class="wh-card__title">当前 FBA 库存</h2><p class="wh-card__desc" id="stockN"></p></section>
+  <section class="wh-card" id="monthly"><h2 class="wh-card__title">逐月实际仓储费用</h2><p class="wh-card__desc">按结算中心入账月份与原币汇总。已结算扣费为正数，返还冲减；未结算净额单列。</p></section>
+  <section class="wh-card" id="vouchers"><h2 class="wh-card__title">扣费凭证</h2><p class="wh-card__desc">交易金额保留结算流水的原始正负号。</p></section>
+</main>
+<script type="module">
+import {drawSortHeaders, sortWarehouseTableRows} from './warehouse-table.mjs';
+import {closedLedgerBuckets} from './warehouse-shared-tabs.mjs';
+
+const $ = id => document.getElementById(id);
+const params = new URLSearchParams(location.search);
+const sections = ['stock','monthly','vouchers'];
+const section = sections.includes(params.get('section')) ? params.get('section') : null;
+const show = name => !section || section === name;
+if (window.parent !== window) document.querySelector('nav').hidden = true;
+if (section) {
+  document.title = $(section).querySelector('h2').textContent + ' · 仓库经营分析';
+  $('title').hidden = true;
+  for (const name of sections) $(name).hidden = !show(name);
+  for (const field of document.querySelectorAll('[data-for]')) field.hidden = !field.dataset.for.split(' ').includes(section);
+}
+
+const inventoryColumns = [
+  ['shop','店铺'], ['seller_sku','MSKU'], ['asin','ASIN'], ['fnsku','FNSKU'], ['product_name','品名'],
+  ['afn_fulfillable_quantity','可售'], ['afn_reserved_quantity','预留'], ['afn_unsellable_quantity','不可售'],
+  ['afn_inbound_shipped_quantity','在途（已发运）'], ['inv_age_0_to_90_days','0–90 天'], ['inv_age_91_to_180_days','91–180 天'],
+  ['inv_age_181_to_270_days','181–270 天'], ['inv_age_271_to_365_days','271–365 天'], ['inv_age_365_plus_days','365 天以上']
+];
+const monthlyColumns = [['period','入账月份'],['currency','币种'],['regular','常规仓储费'],['aged','长期库存费'],
+  ['settled','已结算净扣费'],['unsettled','未结算净额'],['count','流水数']];
+const voucherColumns = [['date','入账日'],['shop','店铺'],['fee','收费类型'],['currency','币种'],
+  ['amount','原始发生额'],['status','结算状态'],['settlement','结算编号'],['id','流水 ID']];
+
+function createTable(section, columns, defaultKey, money = []) {
+  const mount = $(section);
+  const scroll = document.createElement('div');
+  scroll.className = 'wh-table-scroll';
+  scroll.tabIndex = 0;
+  scroll.setAttribute('aria-label',mount.querySelector('h2').textContent);
+  const table = document.createElement('table');
+  table.className = 'wh-table';
+  const head = table.createTHead().insertRow(), body = table.createTBody();
+  scroll.append(table);
+  const toolbar = document.createElement('div');
+  toolbar.className = 'detail-pager';
+  toolbar.innerHTML = '<button class="wh-btn wh-btn--ghost" type="button">上一页</button><span aria-live="polite"></span><button class="wh-btn wh-btn--ghost" type="button">下一页</button>';
+  const [previous,status,next] = toolbar.children;
+  mount.append(scroll,toolbar);
+  const defaults = () => [{key:defaultKey,descending:true}];
+  const levels = defaults();
+  const size = 100;
+  let page = 0, rows = [];
+  function render() {
+    const data = sortWarehouseTableRows(rows,levels,money);
+    const pages = Math.max(1,Math.ceil(data.length/size));
+    page = Math.min(page,pages-1);
+    drawSortHeaders(head,columns,levels,()=>{page=0;render()});
+    body.replaceChildren();
+    for (const row of data.slice(page*size,page*size+size)) {
+      const tr = body.insertRow();
+      for (const [key] of columns) {
+        const cell = tr.insertCell();
+        const value = row[key];
+        cell.textContent = value == null || value === '' ? '—' : money.includes(key) ? value.toFixed(2) : value;
+        if (typeof value === 'number') cell.className = 'num';
+      }
+    }
+    if (!data.length) {
+      const cell = body.insertRow().insertCell();
+      cell.colSpan = columns.length;
+      cell.textContent = '当前筛选无记录';
+    }
+    toolbar.hidden = pages < 2;
+    status.textContent = (page+1)+' / '+pages+' 页 · '+rows.length+' 条';
+    previous.disabled = page === 0;
+    next.disabled = page === pages-1;
+  }
+  previous.onclick = () => {page--;render()};
+  next.onclick = () => {page++;render()};
+  return (filtered,resetSort) => {
+    rows = filtered;
+    page = 0;
+    if (resetSort) levels.splice(0,levels.length,...defaults());
+    render();
+  };
+}
+
+async function start() {
+  const endpoint=new URL('./annual-details.json',location.href);
+  if(params.has('snapshot'))endpoint.searchParams.set('snapshot',params.get('snapshot'));
+  const response = await fetch(endpoint);
+  if(response.status===409 && window.parent!==window){window.parent.location.reload();return;}
+  if (!response.ok) throw Error('数据不可用');
+  const data = await response.json();
+  const names = new Map(data.shops.map(shop=>[String(shop.sid),shop.name]));
+  for (const [sid,name] of names) {
+    $('shop').add(new Option(name,sid));
+    $('warehouse').add(new Option(name+' · FBA','FBA-'+sid));
+  }
+  const months=data.reportingMonths ?? data.counts.map(row=>row.period).reverse();
+  for (const month of months) $('month').add(new Option(month,month));
+  for (const currency of [...new Set(data.bills.map(b=>b.currencyCode))].sort()) $('currency').add(new Option(currency,currency));
+
+  const scope = ['领星 MCP',data.shops.length+' 家店铺'];
+  if (show('stock')) scope.push('库存提取时间 '+new Date(data.retrieved).toLocaleString('zh-CN',{timeZone:'America/Los_Angeles',hour12:false})+'（洛杉矶时间）');
+  if (show('monthly') || show('vouchers')) scope.push('账单截至 '+data.counts.at(-1)?.end+' · 结算流水 '+data.bills.length+' 条');
+  $('stamp').textContent = scope.join(' · ');
+
+  const warehouse=params.get('warehouse');
+  const sid = params.get('sid'), month = params.get('month');
+  if (sid && names.has(sid)) $('shop').value = sid;
+  if (warehouse && warehouse!=='ALL') {
+    if (![...$('warehouse').options].some(option=>option.value===warehouse)) {
+      $('warehouse').add(new Option(warehouse+'（无对应记录）',warehouse));
+    }
+    $('warehouse').value = warehouse;
+  }
+  $('find').value = params.get('sku') || '';
+  if (months.includes(month)) $('month').value = month;
+  else if (section === 'vouchers') $('month').value = data.counts.filter(x=>x.count>0).at(-1)?.period || '';
+
+  const amount = value=>value == null || String(value).trim() === '' || !Number.isFinite(Number(value)) ? null : Number(value);
+  const inventory = data.inventory.map(row=>({...row,shop:names.get(String(row.sid))||row.seller_name,
+    ...Object.fromEntries(inventoryColumns.slice(5).map(([key])=>[key,amount(row[key])]))}));
+  const stockTable = show('stock') && createTable('stock',inventoryColumns,'afn_fulfillable_quantity');
+  const monthlyTable = show('monthly') && createTable('monthly',monthlyColumns,'period',['regular','aged','settled','unsettled']);
+  const voucherTable = show('vouchers') && createTable('vouchers',voucherColumns,'date',['amount']);
+  const matchesShop = row=>(!$('shop').value || String(row.sid)===$('shop').value) &&
+    (!$('warehouse').value || $('warehouse').value==='FBA-'+row.sid);
+  const matchesPeriod = date=>date.startsWith($('month').value);
+  const matchesCurrency = currency=>!$('currency').value || currency===$('currency').value;
+
+  function render(resetSort=false) {
+    if (stockTable) {
+      const q = $('find').value.trim().toLowerCase(), warehouseScope = $('scope').value;
+      const filtered = inventory.filter(row=>matchesShop(row) &&
+        (warehouseScope==='all' || (warehouseScope==='avail' ? row.afn_fulfillable_quantity>0 :
+          [row.afn_fulfillable_quantity,row.afn_reserved_quantity,row.afn_unsellable_quantity].some(n=>n>0))) &&
+        [row.seller_sku,row.asin,row.fnsku,row.product_name].some(v=>String(v??'').toLowerCase().includes(q)));
+      const units = filtered.reduce((n,row)=>n+(row.afn_fulfillable_quantity??0),0);
+      $('stockN').textContent = '显示 '+filtered.length+' 条 / 源表 '+inventory.length+' 条 · '+(filtered.some(row=>row.afn_fulfillable_quantity==null)?'已知可售 ':'可售数量 ')+units.toLocaleString('zh-CN')+' 件。共享仓按领星原始记录展示。';
+      stockTable(filtered,resetSort);
+    }
+    if (!(monthlyTable || voucherTable)) return;
+    const bills = data.bills.filter(b=>matchesShop(b)&&matchesPeriod(b.postedDateLocale)&&matchesCurrency(b.currencyCode));
+    if (monthlyTable) {
+      const rows = [];
+      for (const {period} of data.counts.filter(x=>matchesPeriod(x.period))) {
+        const groups = Map.groupBy(bills.filter(b=>b.postedDateLocale.startsWith(period)), b=>b.currencyCode);
+        if (!groups.size) rows.push({period,currency:$('currency').value,count:0});
+        for (const [currency, group] of groups) {
+          const settled=closedLedgerBuckets(group);
+          const cents=type=>settled.filter(row=>row.type===type).reduce((sum,row)=>sum+row.cents,0);
+          const regular=cents('FBAStorageFee'), aged=cents('FBALongTermStorageFee');
+          const unsettled=group.filter(b=>b.processingStatus!=='Closed').reduce((sum,b)=>sum-Math.round(Number(b.currencyAmount)*100),0);
+          rows.push({period,currency,regular:regular/100,aged:aged/100,settled:(regular+aged)/100,unsettled:unsettled/100,count:group.length});
+        }
+      }
+      monthlyTable(rows,resetSort);
+    }
+    if (voucherTable) voucherTable(bills.filter(b=>!$('feeType').value||b.type===$('feeType').value).map(b=>({
+      date:b.postedDateLocale.slice(0,10),shop:b.storeName,fee:b.type==='FBAStorageFee'?'常规仓储费':'长期库存费',
+      currency:b.currencyCode,amount:amount(b.currencyAmount),status:b.processingStatus,settlement:b.settlementId,id:b.id
+    })),resetSort);
+  }
+  $('filters').addEventListener('input',()=>render());
+  $('reset').onclick=()=>{
+    for (const select of $('filters').querySelectorAll('select')) select.selectedIndex=0;
+    $('find').value='';
+    render(true);
+  };
+  render();
+}
+start().catch(()=>{$('stamp').textContent='数据读取失败，请刷新重试。'});
+</script>
+</body>
+</html>

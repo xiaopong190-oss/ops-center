@@ -1,0 +1,167 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>超龄库存 · 仓库经营分析</title>
+<link rel="stylesheet" href="./warehouse.css">
+<script>document.documentElement.dataset.warehouseUi = new URLSearchParams(location.search).get('ui') === 'v1' ? 'v1' : 'v2';</script>
+<style>
+.aged-shell{max-width:1500px;width:100%;margin:auto}
+.aged-shell .wh-filter-bar{grid-template-columns:repeat(auto-fit,minmax(145px,1fr))}
+.aged-shell .wh-input,.aged-shell .wh-select{width:100%;min-width:0}
+.aged-shell .wh-table-scroll{max-height:65vh;overflow:auto}
+.aged-shell .wh-table th{position:sticky;top:0;background:var(--wh-surface)}
+.aged-shell .wh-card{padding:16px}
+</style>
+</head>
+<body class="wh-body">
+<main class="wh-shell aged-shell fee-review age-detail">
+<h1 class="wh-title">超龄库存明细</h1>
+<p class="wh-card__desc" id="source" role="status">正在读取超龄库存与费用…</p>
+<p>按店铺和 ASIN 汇总领星 181 天及以上库龄数量。费用取最近完整月的 MSKU 利润报表，按 ASIN 的全部关联 MSKU 汇总并保留原币。结算中心的店铺级实扣见「扣费凭证」。</p>
+<div class="wh-filter-bar" aria-label="超龄库存筛选" role="group">
+  <label class="wh-field"><span class="wh-field__label">店铺</span><select class="wh-select" id="shop"><option value="">全部店铺</option></select></label>
+  <label class="wh-field"><span class="wh-field__label">仓库</span><select class="wh-select" id="warehouse"><option value="">全部仓库</option></select></label>
+  <label class="wh-field"><span class="wh-field__label">库龄段</span><select class="wh-select" id="age"><option value="">全部超龄段</option><option value="0">181–270 天</option><option value="1">271–365 天</option><option value="2">365 天以上</option></select></label>
+  <label class="wh-field"><span class="wh-field__label">币种</span><select class="wh-select" id="currency"><option value="">全部币种</option></select></label>
+  <label class="wh-field"><span class="wh-field__label">SKU / ASIN 搜索</span><input class="wh-input" id="find" type="search" placeholder="ASIN、MSKU、FNSKU 或品名" autocomplete="off"></label>
+  <div class="wh-field wh-field--actions"><button class="wh-btn wh-btn--ghost" id="reset" type="button">重置筛选与排序</button></div>
+</div>
+<p class="wh-card__desc">点击表头切换升降序，Shift + 点击可追加排序。</p>
+<p id="count" aria-live="polite"></p>
+<div class="wh-card wh-table-scroll" tabindex="0" aria-label="超龄库存明细表">
+<table class="wh-table">
+<thead><tr id="headers"></tr></thead>
+<tbody id="rows"></tbody>
+</table>
+</div>
+<p class="wh-card__desc">「待补」表示来源缺字段。费用正数表示扣费，负数表示冲回。共享仓库存采用领星原始店铺归属。金额按原币分组比较。筛选库龄段后，仍展示所列 ASIN 的完整超龄分布。</p>
+</main>
+<script type="module">
+import {drawSortHeaders, sortWarehouseTableRows} from './warehouse-table.mjs';
+const columns = [['shop','店铺'],['asin','ASIN / 商品'],['age0','181–270 天'],['age1','271–365 天'],['age2','365 天以上'],
+  ['agedQty','超龄合计'],['aged','长期库存费'],['regular','常规仓储费'],['itemSku','MSKU 明细']];
+const defaultLevel = () => ({key:'agedQty',descending:true});
+const levels = [defaultLevel()];
+const byId = id => document.getElementById(id);
+const formatQty = value => value == null ? '待补' : value.toLocaleString('zh-CN');
+const formatFee = (cents, currency) => cents == null ? currency + ' 待补'
+  : currency + ' ' + (cents / 100).toLocaleString('zh-CN', {minimumFractionDigits: 2, maximumFractionDigits: 2});
+
+function addCell(row, value, className) {
+  const cell = row.insertCell();
+  cell.textContent = value;
+  if (className) cell.className = className;
+  return cell;
+}
+function render(data) {
+  const selectedShop = byId('shop').value;
+  const warehouse = byId('warehouse').value;
+  const query = byId('find').value.trim().toLowerCase();
+  const bucket = byId('age').value, currencyFilter = byId('currency').value;
+  const rows = data.rows.filter(row => (!selectedShop || selectedShop === row.sid) &&
+    (!warehouse || warehouse === 'FBA-' + row.sid) &&
+    (!bucket || row.ages[Number(bucket)] > 0) &&
+    (!currencyFilter || row.feeTotals.some(fee => fee.currency === currencyFilter)) &&
+    [row.asin, ...row.items.flatMap(item => [item.name, item.sku, item.fnsku]), ...row.fees.map(fee => fee.sku)]
+      .some(value => String(value ?? '').toLowerCase().includes(query)));
+  drawSortHeaders(byId('headers'),columns,levels,()=>render(data));
+  const sorted = sortWarehouseTableRows(rows.map(row=>{
+    const fees = currencyFilter ? row.feeTotals.filter(fee=>fee.currency===currencyFilter) : row.feeTotals;
+    const fee = fees.length===1 ? fees[0] : null;
+    const [age0,age1,age2] = row.ages;
+    return {...row,age0,age1,age2,itemSku:row.items[0]?.sku,currency:fee?.currency,aged:fee?.aged,regular:fee?.regular};
+  }),levels,['aged','regular']);
+  const units = rows.reduce((sum, row) => sum + row.agedQty, 0);
+  const mismatches = rows.flatMap(row => row.items).filter(item => item.zeroOnHand).length;
+  byId('count').textContent = rows.length
+    ? rows.length + ' 组店铺 × ASIN · ' + new Set(rows.map(row => row.asin)).size +
+      ' 个不同 ASIN · 领星库龄记录 ' + formatQty(units) + ' 件' +
+      (mismatches ? ' · ' + mismatches + ' 条库龄有数量、在库为零，待核' : '')
+    : '当前筛选下暂无超龄库存';
+  const body = byId('rows');
+  body.replaceChildren();
+  for (const row of sorted) {
+    const tr = body.insertRow();
+    addCell(tr, row.shop);
+    const product = addCell(tr, row.asin, 'asin');
+    const name = row.items.find(item => item.name)?.name;
+    if (name) {
+      const description = document.createElement('small');
+      description.textContent = name;
+      product.append(document.createElement('br'), description);
+    }
+    for (const qty of row.ages) addCell(tr, formatQty(qty), 'num');
+    addCell(tr, formatQty(row.agedQty), 'num qty');
+    const displayedFees=currencyFilter?row.feeTotals.filter(fee=>fee.currency===currencyFilter):row.feeTotals;
+    for (const field of ['aged', 'regular']) {
+      addCell(tr, displayedFees.map(fee => formatFee(fee[field], fee.currency)).join(' / ') || '无匹配记录', 'num fee');
+    }
+
+    const detail = document.createElement('details');
+    const summary = document.createElement('summary');
+    summary.textContent = '查看库存与费用';
+    detail.append(summary);
+    for (const item of row.items) {
+      const line = document.createElement('div');
+      line.textContent = [item.sku, item.fnsku, '超龄 ' + formatQty(item.agedQty) + ' 件',
+        '可售 ' + formatQty(item.available) + ' 件', item.shared ? '共享仓' : null,
+        item.zeroOnHand ? '在库为零，库龄数量待核' : null].filter(Boolean).join(' · ');
+      detail.append(line);
+    }
+    for (const fee of row.fees) {
+      if(currencyFilter && fee.currency!==currencyFilter)continue;
+      const line = document.createElement('div');
+      line.textContent = fee.sku + ' · 长期 ' + formatFee(fee.aged, fee.currency) +
+        ' · 常规 ' + formatFee(fee.regular, fee.currency);
+      detail.append(line);
+    }
+    tr.insertCell().append(detail);
+  }
+}
+
+try {
+  const params = new URLSearchParams(location.search);
+  const endpoint=new URL('./aged-inventory.json',location.href);
+  if(params.has('snapshot'))endpoint.searchParams.set('snapshot',params.get('snapshot'));
+  const response = await fetch(endpoint);
+  if(response.status===409 && window.parent!==window)window.parent.location.reload();
+  if (!response.ok) throw Error('数据读取失败');
+  const data = await response.json();
+  const date = data.retrieved?new Date(data.retrieved).toLocaleString('zh-CN', {timeZone:'America/Los_Angeles', hour12:false}):'待补';
+  const pending = data.unresolvedStockRows || data.unresolvedFeeRows
+    ? ' · 待核归属：库存 ' + data.unresolvedStockRows + ' 条，费用 ' + data.unresolvedFeeRows + ' 条' : '';
+  byId('source').textContent = '库存提取于 ' + date + '（洛杉矶时间） · 费用月份 ' + (data.period??'待补') + pending;
+  const shops = new Map(data.rows.map(({sid, shop}) => [sid, shop]));
+  for (const [sid, shop] of [...shops].sort((a, b) => a[1].localeCompare(b[1]))) {
+    byId('shop').add(new Option(shop, sid));
+    byId('warehouse').add(new Option(shop+' · FBA', 'FBA-'+sid));
+  }
+  const sid = params.get('sid');
+  const warehouse = params.get('warehouse');
+  if (warehouse && ![...byId('warehouse').options].some(option=>option.value===warehouse)) {
+    byId('warehouse').add(new Option(warehouse+'（无对应超龄记录）',warehouse));
+  }
+  if (warehouse) byId('warehouse').value = warehouse;
+  if (sid && !shops.has(sid)) byId('shop').add(new Option('店铺 ' + sid + '（无对应超龄记录）', sid));
+  if (sid) byId('shop').value = sid;
+  const ageIndex=['181-270','271-365','365+'].indexOf(params.get('age'));
+  if(ageIndex>=0)byId('age').value=String(ageIndex);
+  byId('find').value = params.get('sku') || '';
+  const currencies = new Set(data.rows.flatMap(row=>row.feeTotals.map(fee=>fee.currency)));
+  for (const currency of [...currencies].sort()) byId('currency').add(new Option(currency,currency));
+  for (const id of ['shop','warehouse','age','currency']) byId(id).addEventListener('change', () => render(data));
+  byId('reset').onclick = () => {
+    for (const id of ['shop','warehouse','age','currency','find']) byId(id).value='';
+    levels.splice(0,levels.length,defaultLevel());
+    render(data);
+  };
+  byId('find').addEventListener('input', () => render(data));
+  render(data);
+} catch {
+  byId('source').textContent = '超龄库存数据暂不可用，请刷新重试。';
+}
+</script>
+</body>
+</html>

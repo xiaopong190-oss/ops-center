@@ -1,5 +1,43 @@
 import {AGE_BUCKETS, AGE_BUCKET_META, aggregateMoneyByCurrency, computeStorageFeeRatio, shiftMonth} from './warehouse-model.mjs';
 
+// Settlement codes are kept separate from voucher display categories.
+const voucherCategories = [
+  ['FBAStorageFee', '常规仓储费', ['FBAStorageFee']],
+  ['FBALongTermStorageFee', '长期库存费', ['FBALongTermStorageFee']],
+  ['LowInventoryLevelFee', '低库存水平费', [
+    'LowInventoryLevelFee', 'FBALowInventoryLevelFee', 'Low-inventory-level fee',
+    'LowInventoryLevelFeeReimbursement', 'LowInventoryLevelFeeAdjustment'
+  ]],
+  ['FBAStorageUtilizationSurcharge', '库存利用率附加费', ['FBAStorageUtilizationSurcharge', 'StorageUtilizationSurcharge']],
+  ['FBAOverageFee', '超量仓储费', ['FBAOverageFee', 'FBAStorageOverageFee']],
+  ['FBARemovalFee', 'FBA 移除费', ['FBARemovalFee']],
+  ['FBADisposalFee', 'FBA 弃置费', ['FBADisposalFee']],
+  ['FBALiquidationFee', '移除货件费用（含清算）', ['FBALiquidationFee', 'LiquidationProcessingFee', 'LiquidationReferralFee']],
+  ['FBAInboundConvenienceFee', 'FBA 入库配置费', ['FBAInboundConvenienceFee', 'FBAInventoryPlacementServiceFee']],
+  ['FBAInboundTransportationFee', 'FBA 合作承运费', ['FBAInboundTransportationFee', 'AmazonPartneredCarrierShipmentFee']],
+  ['FBAInboundDefectFee', 'FBA 入库缺陷费', ['FBAInboundDefectFee']],
+  ['FBAInboundTransportationProgramFee', 'FBA 入仓手续费', ['FBAInboundTransportationProgramFee']],
+  ['AWDStorageFee', 'AWD 仓储费', ['AWDStorageFee']],
+  ['AmazonUpstreamProcessingFee', 'AWD 处理费', ['AmazonUpstreamProcessingFee', 'AWDProcessingFee']],
+  ['AmazonUpstreamStorageTransportationFee', 'AWD 运输费', ['AmazonUpstreamStorageTransportationFee', 'AWDTransportationFee']],
+  ['STARStorageFee', 'STAR 卫星仓仓储费', ['STARStorageFee', 'STARStorageBilling']],
+  ['CapacityReservationBilling', '仓容预留费', ['CapacityReservationBilling']],
+  ['FBACustomerReturnPerUnitFee', 'FBA 退货处理费', ['FBACustomerReturnPerUnitFee', 'CustomerReturnHRRUnitFee']],
+  ['ReCommerceGradingAndListingFee', '退货分级与重新上架费', ['ReCommerceGradingAndListingFee']],
+];
+export const voucherLabels = new Map(voucherCategories.map(([id,label])=>[id,label]));
+const voucherByCode = new Map(voucherCategories.flatMap(([id,,codes])=>codes.map(code=>[code.toLowerCase(),id])));
+export const storageVoucherTypes = new Set(['FBAStorageFee','FBALongTermStorageFee']);
+export const removalFeeAmountCodes = new Set(['FeeAmount','feeAmount']);
+const removalEvents = new Set(['RemovalShipment','RemovalShipmentAdjustment','RemovalShipmentEventList','RemovalShipmentAdjustmentEventList']);
+
+export function voucherCategory(type, eventType) {
+  if (removalFeeAmountCodes.has(type)) {
+    return removalEvents.has(eventType) ? 'FBALiquidationFee' : undefined;
+  }
+  return voucherByCode.get(String(type??'').toLowerCase());
+}
+
 export const lingxingAgeFields = ['inv_age_0_to_90_days','inv_age_91_to_180_days','inv_age_181_to_270_days',
   'inv_age_271_to_365_days','inv_age_365_plus_days'];
 export const inventoryQuantity = value => (typeof value==='number' || typeof value==='string' && /^\d+$/.test(value.trim())) &&
@@ -60,7 +98,7 @@ export function currentInventoryView(snapshot, {sid='ALL',warehouseId='ALL',ageB
 export function closedLedgerBuckets(bills) {
   const groups=new Map();
   for (const bill of bills) {
-    if (bill.processingStatus!=='Closed'||!['FBAStorageFee','FBALongTermStorageFee'].includes(bill.type)) continue;
+    if (bill.processingStatus!=='Closed'||!storageVoucherTypes.has(bill.type)) continue;
     const period=bill.postedDateLocale.slice(0,7), sid=String(bill.sid), currency=bill.currencyCode;
     const key=JSON.stringify([period,sid,currency,bill.type]);
     const item=groups.get(key)||{period,sid,currency,type:bill.type,cents:0};

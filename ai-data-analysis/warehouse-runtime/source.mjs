@@ -2,12 +2,12 @@ import {randomUUID} from 'node:crypto';
 import {readFile, rename, stat, unlink, writeFile} from 'node:fs/promises';
 import {join} from 'node:path';
 import {createWarehouseRefresh, inventorySlot, mskuSlot, refreshDelay, settlementSlot} from '../warehouse-refresh.mjs';
-import {inventoryQuantity,lingxingAgeFields} from '../warehouse-shared-tabs.mjs';
+import {inventoryQuantity,lingxingAgeFields,removalFeeAmountCodes,storageVoucherTypes,voucherCategory} from '../warehouse-shared-tabs.mjs';
+import {recentWarehouseMonths,shiftMonth,addDays} from '../warehouse-model.mjs';
 
 export const readJson = async path => JSON.parse(await readFile(path, 'utf8'));
 const businessDay = time => new Intl.DateTimeFormat('sv-SE', {timeZone:'America/Los_Angeles'}).format(time);
 const previousMonth = day => new Date(Date.parse(day.slice(0, 7) + '-01') - 86_400_000).toISOString().slice(0, 7);
-const storageTypes = ['FBAStorageFee', 'FBALongTermStorageFee'];
 const pick = (row, fields) => Object.fromEntries(fields.map(field => [field, row[field] ?? null]));
 
 export async function atomicJson(path, value) {
@@ -80,6 +80,22 @@ export async function inventory(client, snapshot, _slot, _checkpoint, now=Date.n
 }
 
 const ledgerId = row => JSON.stringify([String(row.sid), String(row.id)]);
+async function readSettlementRows(client, {startDate,endDate,...filters}, match) {
+  const batch = await pages(client, 'settlement_sc_transaction_list', {
+    startDate,endDate,currencyCode:'',...filters
+  }, 200, response=>response?.data);
+  const seen = new Set();
+  return batch.map(row=>{
+    const id=ledgerId(row), posted=row.postedDateLocale?.slice(0,10);
+    if (!row.id || !row.sid || seen.has(id) || !match(row) ||
+        !/^[A-Z]{3}$/.test(row.currencyCode) || !/^[+-]?\d+(\.\d{1,2})?$/.test(String(row.currencyAmount)) ||
+        !validDate(posted) || posted<startDate || posted>endDate) throw Error('结算流水未通过核对');
+    seen.add(id);
+    return pick(row,['postedDateLocale','sid','storeName','countryCode','type','eventType','currencyAmount',
+      'currencyCode','processingStatus','settlementId','id','sellerSku','fnsku','amazonOrderId','localSku']);
+  });
+}
+
 export async function settlement(client, snapshot, slot, checkpoint, now=Date.now) {
   const cut = businessDay(slot + refreshDelay);
   const period = cut.slice(0, 7);
@@ -96,22 +112,9 @@ export async function settlement(client, snapshot, slot, checkpoint, now=Date.no
   const bills = new Map(snapshot.bills.map(row => [ledgerId(row), row]));
   for (const entry of recent) {
     const startDate = entry.period + '-01';
-    const rows = await checkpoint(entry.period, () => pages(client, 'settlement_sc_transaction_list', {
-      startDate, endDate:entry.end, type:storageTypes.join(','), currencyCode:''
-    }, 200, response => response?.data).then(batch => {
-      const seen = new Set();
-      return batch.map(row => {
-        const id = ledgerId(row);
-        if (!row.id || !row.sid || seen.has(id) || !storageTypes.includes(row.type) ||
-          !/^[A-Z]{3}$/.test(row.currencyCode) || !/^[+-]?\d+(\.\d{1,2})?$/.test(String(row.currencyAmount)) ||
-          !validDate(row.postedDateLocale?.slice(0,10)) ||
-          row.postedDateLocale?.slice(0, 10) < startDate || row.postedDateLocale?.slice(0, 10) > entry.end ||
-          row.postedDateLocale?.slice(0, 7) !== entry.period) throw Error('结算流水未通过核对');
-        seen.add(id);
-        return pick(row, ['postedDateLocale','sid','storeName','countryCode','type','currencyAmount',
-          'currencyCode','processingStatus','settlementId','id','sellerSku','fnsku']);
-      });
-    }));
+    const rows = await checkpoint(entry.period, () => readSettlementRows(client, {
+      startDate,endDate:entry.end,type:[...storageVoucherTypes].join(',')
+    },row=>storageVoucherTypes.has(row.type)));
     for (const [id,row] of bills) {
       const posted=row.postedDateLocale.slice(0,10);
       if (posted>=startDate && posted<=entry.end) bills.delete(id);
@@ -128,6 +131,63 @@ export async function settlement(client, snapshot, slot, checkpoint, now=Date.no
     counts:[...counts.values()].sort((a,b) => a.period.localeCompare(b.period)).map(entry => ({
       ...entry, count:totals.get(entry.period) ?? 0
     }))};
+}
+
+export async function inventoryVouchers(client, snapshot, slot, checkpoint) {
+  const cut=businessDay(slot+refreshDelay);
+  const months=recentWarehouseMonths(cut);
+  const catalog=await checkpoint('types',async()=>{
+    const result=await client.business('settlement_sc_transaction_types',{});
+    if (!Array.isArray(result?.data?.type) || !result.data.type.length) throw Error('结算费用类型未通过核对');
+    return result.data;
+  });
+  const advertised=[...new Set(catalog.type)].sort();
+  const extra=advertised.filter(code=>{
+    const category=voucherCategory(code);
+    return category&&!storageVoucherTypes.has(category);
+  });
+  const checkpoints=[];
+  if (extra.length) {
+    checkpoints.push({type:extra.join(','),includes:row=>extra.includes(row.type)});
+  }
+  const removalCodes=advertised.filter(code=>removalFeeAmountCodes.has(code));
+  const eventMap=['RemovalShipment','RemovalShipmentAdjustment']
+    .filter(event=>typeof catalog.eventType?.[event]==='string')
+    .map(event=>[event,catalog.eventType[event]]);
+  if (removalCodes.length&&eventMap.length) {
+    const events=new Set(eventMap.flat());
+    checkpoints.push({type:removalCodes.join(','),eventType:eventMap.map(([,value])=>value).join(','),
+      includes:row=>removalCodes.includes(row.type)&&events.has(row.eventType)&&Boolean(voucherCategory(row.type,row.eventType))});
+  }
+  const queryKey=JSON.stringify(checkpoints.map(({type,eventType})=>[type,eventType]));
+  const coveredTypes=[...new Set([...extra.map(code=>voucherCategory(code)),
+    ...(removalCodes.length&&eventMap.length?['FBALiquidationFee']:[])])];
+  const eligibleMonths=new Set(months);
+  const voucherCoverage=Object.fromEntries(Object.entries(snapshot.voucherCoverage??{}).filter(([month])=>eligibleMonths.has(month)));
+  const existing=(snapshot.voucherBills??[]).filter(row=>eligibleMonths.has(row.postedDateLocale.slice(0,7)));
+  const bills=new Map(existing.map(row=>[ledgerId(row),row]));
+  for (const [index,month] of months.entries()) {
+    const startDate=month+'-01';
+    const endDate=index===0?cut:addDays(shiftMonth(month,1)+'-01',-1);
+    const saved=voucherCoverage[month];
+    if (index>1&&saved?.through===endDate&&saved.queryKey===queryKey) continue;
+
+    const rows=[];
+    for (const [group,{includes,...filters}] of checkpoints.entries()) {
+      rows.push(...await checkpoint(month+':'+group,()=>readSettlementRows(client,{startDate,endDate,...filters},includes)));
+    }
+    for (const [id,row] of bills) {
+      const posted=row.postedDateLocale.slice(0,10);
+      if (posted>=startDate&&posted<=endDate&&checkpoints.some(({includes})=>includes(row))) bills.delete(id);
+    }
+    for (const row of rows) {
+      const id=ledgerId(row);
+      if (bills.has(id)) throw Error('扩展凭证出现重复流水');
+      bills.set(id,row);
+    }
+    voucherCoverage[month]={through:endDate,types:coveredTypes,queryKey};
+  }
+  return {voucherBills:[...bills.values()],voucherCoverage};
 }
 
 export async function mskuReports(client, snapshot, slot, checkpoint) {
@@ -206,6 +266,7 @@ export function createWarehouseDataSource({directory,loadOrders,openBusiness,now
     inventory:{slot:(time,snapshot) => inventorySlot(time,snapshot.shops),baseline:snapshot=>snapshot.retrieved,
       collect:withLingxing(inventory,openBusiness,now)},
     ledger:{slot:settlementSlot,collect:withLingxing(settlement,openBusiness,now)},
+    vouchers:{slot:settlementSlot,collect:withLingxing(inventoryVouchers,openBusiness,now)},
     msku:{slot:mskuSlot,collect:withLingxing(mskuReports,openBusiness,now)}
   }:{};
   const runner=createWarehouseRefresh({

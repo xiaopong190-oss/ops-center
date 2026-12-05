@@ -29,17 +29,23 @@
     <label class="wh-field" data-for="stock"><span class="wh-field__label">SKU / ASIN 搜索</span><input class="wh-input" id="find" type="search" placeholder="SKU、ASIN、FNSKU 或品名" autocomplete="off"></label>
     <label class="wh-field" data-for="monthly vouchers"><span class="wh-field__label">入账月份</span><select class="wh-select" id="month"><option value="">最近六个月</option></select></label>
     <label class="wh-field" data-for="monthly vouchers"><span class="wh-field__label">币种</span><select class="wh-select" id="currency"><option value="">全部币种</option></select></label>
-    <label class="wh-field" data-for="vouchers"><span class="wh-field__label">收费类型</span><select class="wh-select" id="feeType"><option value="">全部类型</option><option value="FBAStorageFee">常规仓储费</option><option value="FBALongTermStorageFee">长期库存费</option></select></label>
+    <label class="wh-field" data-for="vouchers"><span class="wh-field__label">收费类型</span><select class="wh-select" id="feeType"><option value="">全部类型</option></select></label>
+    <label class="wh-field" data-for="vouchers"><span class="wh-field__label">结算状态</span><select class="wh-select" id="voucherStatus"><option value="">全部状态</option></select></label>
+    <label class="wh-field" data-for="vouchers"><span class="wh-field__label">凭证 / SKU 搜索</span><input class="wh-input" id="voucherFind" type="search" placeholder="结算编号、关联单号、SKU、FNSKU 或流水 ID" autocomplete="off"></label>
     <div class="wh-field wh-field--actions"><button class="wh-btn wh-btn--ghost" id="reset" type="button">重置筛选与排序</button></div>
   </div>
   <p class="wh-card__desc">点击表头切换升降序，Shift + 点击可追加排序。金额按原币分组比较。</p>
   <section class="wh-card" id="stock"><h2 class="wh-card__title">当前 FBA 库存</h2><p class="wh-card__desc" id="stockN"></p></section>
   <section class="wh-card" id="monthly"><h2 class="wh-card__title">逐月实际仓储费用</h2><p class="wh-card__desc">按结算中心入账月份与原币汇总。已结算扣费为正数，返还冲减；未结算净额单列。</p></section>
-  <section class="wh-card" id="vouchers"><h2 class="wh-card__title">扣费凭证</h2><p class="wh-card__desc">交易金额保留结算流水的原始正负号。</p></section>
+  <section class="wh-card" id="vouchers">
+    <h2 class="wh-card__title">扣费凭证</h2>
+    <p class="wh-card__desc">交易金额保留原币及原始正负号。SKU 和 FNSKU 按凭证原始字段展示。</p>
+    <p class="wh-card__desc" id="voucherCount" role="status"></p>
+  </section>
 </main>
 <script type="module">
 import {drawSortHeaders, sortWarehouseTableRows} from './warehouse-table.mjs';
-import {closedLedgerBuckets} from './warehouse-shared-tabs.mjs';
+import {closedLedgerBuckets,storageVoucherTypes,voucherCategory,voucherLabels} from './warehouse-shared-tabs.mjs';
 
 const $ = id => document.getElementById(id);
 const params = new URLSearchParams(location.search);
@@ -63,7 +69,9 @@ const inventoryColumns = [
 const monthlyColumns = [['period','入账月份'],['currency','币种'],['regular','常规仓储费'],['aged','长期库存费'],
   ['settled','已结算净扣费'],['unsettled','未结算净额'],['count','流水数']];
 const voucherColumns = [['date','入账日'],['shop','店铺'],['fee','收费类型'],['currency','币种'],
-  ['amount','原始发生额'],['status','结算状态'],['settlement','结算编号'],['id','流水 ID']];
+  ['amount','原始发生额'],['status','结算状态'],['sku','MSKU'],['fnsku','FNSKU'],['order','关联单号'],
+  ['settlement','结算编号'],['id','流水 ID'],['sourceType','账单类型代码']];
+const voucherStatusNames = new Map([['Closed','已结算'],['Open','未结算'],['Pending','待处理'],['Reconciled','已对账']]);
 
 function createTable(section, columns, defaultKey, money = []) {
   const mount = $(section);
@@ -127,6 +135,12 @@ async function start() {
   if (!response.ok) throw Error('数据不可用');
   const data = await response.json();
   const names = new Map(data.shops.map(shop=>[String(shop.sid),shop.name]));
+  if (show('vouchers')) {
+    for (const bill of data.bills) {
+      const sid=String(bill.sid);
+      if (!names.has(sid)) names.set(sid,bill.storeName||'店铺 '+sid);
+    }
+  }
   for (const [sid,name] of names) {
     $('shop').add(new Option(name,sid));
     $('warehouse').add(new Option(name+' · FBA','FBA-'+sid));
@@ -137,7 +151,11 @@ async function start() {
 
   const scope = ['领星 MCP',data.shops.length+' 家店铺'];
   if (show('stock')) scope.push('库存提取时间 '+new Date(data.retrieved).toLocaleString('zh-CN',{timeZone:'America/Los_Angeles',hour12:false})+'（洛杉矶时间）');
-  if (show('monthly') || show('vouchers')) scope.push('账单截至 '+data.counts.at(-1)?.end+' · 结算流水 '+data.bills.length+' 条');
+  if (show('monthly') || show('vouchers')) scope.push('仓储账单截至 '+(data.counts.at(-1)?.end??'待补'));
+  if (show('vouchers')) {
+    const through=Object.values(data.voucherCoverage??{}).map(row=>row.through).sort().at(-1);
+    scope.push('其他凭证截至 '+(through??'待补'));
+  }
   $('stamp').textContent = scope.join(' · ');
 
   const warehouse=params.get('warehouse');
@@ -151,7 +169,17 @@ async function start() {
   }
   $('find').value = params.get('sku') || '';
   if (months.includes(month)) $('month').value = month;
-  else if (section === 'vouchers') $('month').value = data.counts.filter(x=>x.count>0).at(-1)?.period || '';
+  else if (section === 'vouchers') $('month').value = data.bills.map(row=>row.postedDateLocale.slice(0,7)).sort().at(-1) || '';
+  if (show('vouchers')) {
+    for (const [value,label] of voucherLabels) $('feeType').add(new Option(label,value));
+    for (const status of [...new Set(data.bills.map(row=>row.processingStatus).filter(Boolean))].sort()) {
+      $('voucherStatus').add(new Option(voucherStatusNames.get(status)??status,status));
+    }
+    if (voucherLabels.has(params.get('feeType'))) $('feeType').value = params.get('feeType');
+    $('voucherFind').value = params.get('voucher') || '';
+  }
+  const currency=params.get('currency');
+  if ([...$('currency').options].some(option=>option.value===currency)) $('currency').value=currency;
 
   const amount = value=>value == null || String(value).trim() === '' || !Number.isFinite(Number(value)) ? null : Number(value);
   const inventory = data.inventory.map(row=>({...row,shop:names.get(String(row.sid))||row.seller_name,
@@ -180,7 +208,7 @@ async function start() {
     if (monthlyTable) {
       const rows = [];
       for (const {period} of data.counts.filter(x=>matchesPeriod(x.period))) {
-        const groups = Map.groupBy(bills.filter(b=>b.postedDateLocale.startsWith(period)), b=>b.currencyCode);
+        const groups = Map.groupBy(bills.filter(b=>b.postedDateLocale.startsWith(period)&&storageVoucherTypes.has(b.type)), b=>b.currencyCode);
         if (!groups.size) rows.push({period,currency:$('currency').value,count:0});
         for (const [currency, group] of groups) {
           const settled=closedLedgerBuckets(group);
@@ -192,15 +220,32 @@ async function start() {
       }
       monthlyTable(rows,resetSort);
     }
-    if (voucherTable) voucherTable(bills.filter(b=>!$('feeType').value||b.type===$('feeType').value).map(b=>({
-      date:b.postedDateLocale.slice(0,10),shop:b.storeName,fee:b.type==='FBAStorageFee'?'常规仓储费':'长期库存费',
-      currency:b.currencyCode,amount:amount(b.currencyAmount),status:b.processingStatus,settlement:b.settlementId,id:b.id
-    })),resetSort);
+    if (voucherTable) {
+      const type=$('feeType').value, status=$('voucherStatus').value, term=$('voucherFind').value.trim().toLowerCase();
+      const filtered=bills.filter(row=>(!type||voucherCategory(row.type,row.eventType)===type) &&
+        (!status||row.processingStatus===status) &&
+        (!term||[row.sellerSku,row.fnsku,row.localSku,row.amazonOrderId,row.settlementId,row.id]
+          .some(value=>String(value??'').toLowerCase().includes(term))));
+      const covered=months.filter(matchesPeriod).some(month=>data.voucherCoverage?.[month]?.types?.includes(type));
+      const missing=type==='LowInventoryLevelFee'
+        ? '低库存水平费待核。当前快照无符合筛选的独立凭证，实扣可与亚马逊 SKU Economics 报表核对。'
+        : type&&!storageVoucherTypes.has(type)&&!covered
+          ? '当前快照暂无此费用的独立结算数据。'
+          : '当前筛选无匹配凭证。';
+      $('voucherCount').textContent=filtered.length?'共 '+filtered.length+' 条凭证':missing;
+      voucherTable(filtered.map(b=>({
+        date:b.postedDateLocale.slice(0,10),shop:b.storeName||names.get(String(b.sid)),
+        fee:voucherLabels.get(voucherCategory(b.type,b.eventType))??b.type,currency:b.currencyCode,
+        amount:amount(b.currencyAmount),status:voucherStatusNames.get(b.processingStatus)??b.processingStatus,
+        sku:b.sellerSku,fnsku:b.fnsku,order:b.amazonOrderId,settlement:b.settlementId,id:b.id,sourceType:b.type
+      })),resetSort);
+    }
   }
   $('filters').addEventListener('input',()=>render());
   $('reset').onclick=()=>{
     for (const select of $('filters').querySelectorAll('select')) select.selectedIndex=0;
     $('find').value='';
+    $('voucherFind').value='';
     render(true);
   };
   render();

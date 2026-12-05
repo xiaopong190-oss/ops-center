@@ -4,14 +4,15 @@ import {openCampaignGroups,openManagement} from './advertising-management-ui.mjs
 import {openKeywordInsights} from './advertising-keyword-ui.mjs';
 import {loadNegativeSuggestions,openNegativeEditor} from './advertising-negative-ui.mjs';
 import {alertOverview,mountAlerts} from './advertising-alert-ui.mjs';
+import {mountDiagnosis} from './advertising-diagnosis-ui.mjs';
 import {createAdvertisingRefresh} from './advertising-refresh.mjs';
 const $=id=>document.getElementById(id);
 const escape=s=>String(s??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
-const names={home:'投放大盘',alerts:'预警中心',campaign:'广告活动',group:'广告组',keyword:'关键词',review:'AI 复盘',write:'接口说明'};
+const names={home:'投放大盘',alerts:'预警中心',campaign:'广告活动',group:'广告组',keyword:'关键词',diagnosis:'商品与类目诊断',review:'AI 复盘',write:'接口说明'};
 const source=window.systemData||{}, shops=source.shops||[], params=new URLSearchParams(location.search);
 const filters={campaign:'',group:'',keyword:''};
 const isSp=row=>['sp','sponsoredproducts'].includes(String(row.type).toLowerCase().replace(/[^a-z]/g,''));
-const linkableViews=['alerts','campaign','group','keyword','review','write'];
+const linkableViews=['alerts','campaign','group','keyword','diagnosis','review','write'];
 let tab=linkableViews.includes(params.get('view'))?params.get('view'):'home';
 let writeLevel=Object.hasOwn(writeLevels,params.get('writeLevel'))?params.get('writeLevel'):'all';
 let data=null, scope=null, reviewVersion=0, reviewText='', working=false, error='', loading=false;
@@ -129,10 +130,11 @@ function detail(rows,t){
   const cells=r=>[money(r.spend),money(r.sales),pct(ratio(r.spend,r.sales,100)),number(r.clicks),number(r.orders)].map(v=>'<td>'+v+'</td>').join('');
   const actions=(row,i)=>{
     if(!isSp(row))return '<td><small>SP 投放可操作</small></td>';
+    const diagnosis='<button type="button" data-diagnose-row="'+i+'">商品诊断</button>';
     if(tab==='keyword')return '<td><div class="manage-row-actions keyword-actions">'+
       '<button type="button" data-negative-suggestions="'+i+'" aria-expanded="false" aria-controls="keyword-negatives-'+i+'">否词建议</button>'+
       '<button type="button" data-keyword-negative="'+i+'" title="为当前广告组或活动添加 SP 否定关键词">添加否定关键词</button>'+
-      '<button type="button" data-keyword-insight="'+i+'">搜索词与时段</button></div></td>';
+      '<button type="button" data-keyword-insight="'+i+'">搜索词与时段</button>'+diagnosis+'</div></td>';
     const button=([field,label,tip])=>'<button type="button" data-manage-row="'+i+'" data-manage-field="'+field+
       '"'+(tip?' title="'+tip+'"':'')+'>'+label+'</button>';
     if(campaignView){
@@ -144,9 +146,9 @@ function detail(rows,t){
       return '<td class="campaign-actions"><div class="manage-row-actions" aria-label="广告位加价">'+
         placements.map(button).join('')+'</div><div class="manage-row-actions" aria-label="活动设置">'+
         settings.map(button).join('')+'<button type="button" class="campaign-group-toggle" data-inline-groups="'+i+
-        '" aria-controls="campaign-group-'+i+'" aria-expanded="false">广告组调整</button></div></td>';
+        '" aria-controls="campaign-group-'+i+'" aria-expanded="false">广告组调整</button>'+diagnosis+'</div></td>';
     }
-    return '<td><div class="manage-row-actions">'+[['bid','默认出价'],['state','状态'],['name','组名称'],['history','历史与 AI']].map(button).join('')+'</div></td>';
+    return '<td><div class="manage-row-actions">'+[['bid','默认出价'],['state','状态'],['name','组名称'],['history','历史与 AI']].map(button).join('')+diagnosis+'</div></td>';
   };
   const records=list.map((g,i)=>'<tr>'+line('<button data-deep="'+i+'">'+escape(g.name)+' ↗</button>',escape(g.row[tab]))+
     (campaignView?actions(g.row,i):'')+
@@ -297,6 +299,10 @@ function render(){
   if(!data){panel.textContent='';return;}
   const rows=scoped(data.rows,filters), t=totals(rows);
   const reviewScope={scope,filters,shop:shop?.name,currency:data.currency,rows,metrics:t,retrievedAt:data.retrievedAt};
+  if(tab==='diagnosis'){
+    mountDiagnosis(panel,{...reviewScope,allRows:data.rows,demo:source.mode==='demo',go:openTab,loading,reportError:error});
+    return;
+  }
   if(tab==='alerts'){
     mountAlerts(panel,{...reviewScope,allRows:data.rows,demo:source.mode==='demo',go(row,level,review){
       selectLevel(level,entityKey(row,level),row);
@@ -309,6 +315,11 @@ function render(){
   if($('open-alerts'))$('open-alerts').onclick=()=>openTab('alerts');
   panel.querySelectorAll('[data-rank]').forEach(b=>b.onclick=()=>{const g=groups(rows,'campaign')[+b.dataset.rank];selectLevel('campaign',g.key,g.row);openTab('group');});
   panel.querySelectorAll('[data-deep]').forEach(b=>b.onclick=()=>{const g=groups(rows,tab)[+b.dataset.deep];selectLevel(tab,g.key,g.row);openTab(({campaign:'group',group:'keyword',keyword:'review'})[tab]);});
+  panel.querySelectorAll('[data-diagnose-row]').forEach(button=>button.onclick=()=>{
+    const target=groups(rows,tab)[Number(button.dataset.diagnoseRow)];
+    selectLevel(tab,target.key,target.row);
+    openTab('diagnosis');
+  });
   panel.querySelectorAll('[data-manage-row]').forEach(button=>button.onclick=()=>{
     const row=groups(rows,tab)[Number(button.dataset.manageRow)].row;
     openManagement({...scope,profile:String(row.profile),campaign:String(row.campaign),

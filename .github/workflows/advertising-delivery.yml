@@ -1,0 +1,33 @@
+name: Advertising delivery integration
+on:
+  pull_request:
+    branches: [feature/ai-data-analysis-system]
+    types: [opened, synchronize, reopened, ready_for_review]
+permissions:
+  contents: read
+jobs:
+  regression:
+    if: github.event.pull_request.head.repo.full_name == github.repository && github.head_ref == 'feature/advertising-delivery'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+      - run: npm ci --prefix ai-data-analysis --ignore-scripts
+      - name: Test advertising accounts, snapshots and shared system integrations
+        run: node --test ai-data-analysis/*.test.mjs ai-data-analysis/shared/*.test.mjs ai-data-analysis/logistics/*.test.mjs ai-data-analysis/warehouse-runtime/*.test.mjs
+  merge:
+    needs: regression
+    if: github.event.pull_request.draft == false
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+      pull-requests: write
+    steps:
+      - name: Merge tested advertising revision
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PR: ${{ github.event.pull_request.number }}
+          SHA: ${{ github.event.pull_request.head.sha }}
+        run: gh pr merge "$PR" --repo "$GITHUB_REPOSITORY" --merge --match-head-commit "$SHA"

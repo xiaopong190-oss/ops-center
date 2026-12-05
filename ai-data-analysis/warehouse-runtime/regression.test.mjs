@@ -7,7 +7,8 @@ import {join} from 'node:path';
 import {tmpdir} from 'node:os';
 import {createWarehouseRefresh,refreshDelay} from '../warehouse-refresh.mjs';
 import {buildWarehouseFacts,formatDateInTimeZone,summarizeWarehouse} from '../warehouse-model.mjs';
-import {closedLedgerBuckets,currentInventoryView,inventoryQuantity,overviewSettledFees,settledFeesInBase,voucherCategory} from '../warehouse-shared-tabs.mjs';
+import {closedLedgerBuckets,currentInventoryView,inventoryQuantity,overviewSettledFees,settledFeesInBase,
+  summarizeVoucherFees,voucherCategory} from '../warehouse-shared-tabs.mjs';
 import {service} from '../shared/server.mjs';
 import {createWarehouseDataSource,atomicJson,inventory,inventoryVouchers,pages,settlement,validateOrderSnapshot} from './source.mjs';
 import {buildAgedInventory} from './aged-inventory.mjs';
@@ -36,6 +37,32 @@ const temp=async t=>{
   t.after(()=>rm(path,{recursive:true,force:true}));
   return path;
 };
+
+test('费用大盘按凭证账期及原币净额汇总，未结算、缺失金额和零分开',()=>{
+  const ledger = (id,amount,currency='USD',type='FBAStorageFee')=>bill(id,'2026-11-20',currency,amount,type);
+  const details = {reportingMonths:['2026-12','2026-11','2026-10'],inventory:[{...stock,fnsku:'FN-1'}],bills:[
+    ledger('charge','-10.26'),ledger('credit','2.08'),ledger('missing',''),
+    {...ledger('open','-99'),processingStatus:'Open'},
+    {...ledger('low','-0.30','USD','FBALowInventoryLevelFee'),fnsku:'FN-1'},
+    {...ledger('wrong-shop','-0.70','GBP','FBALowInventoryLevelFee'),sid:'2',fnsku:'FN-1'},
+    ledger('zero','0','JPY','FBADisposalFee'),ledger('net-credit','1.24','EUR','FBARemovalFee')
+  ]};
+  const {months,currencies}=summarizeVoucherFees(details);
+  assert.deepEqual(currencies,['EUR','GBP','JPY','USD']);
+  const november=months.get('2026-11'), usd=november.get('USD');
+  assert.equal(usd.closedCents,848);
+  assert.equal(usd.closedCount,4);
+  assert.equal(usd.unsettledCount,1);
+  assert.equal(usd.missingAmountCount,1);
+  assert.deepEqual([...usd.byType],[['FBAStorageFee',818],['LowInventoryLevelFee',30]]);
+  assert.equal(november.get('EUR').closedCents,-124);
+  assert.equal(november.get('JPY').closedCents,0);
+  assert.equal(months.get('2026-12').size,0);
+  const product=summarizeVoucherFees(details,{skuQuery:asin.toLowerCase()});
+  assert.deepEqual(product.currencies,['USD']);
+  assert.equal(product.months.get('2026-11').get('USD').closedCents,30);
+  assert.deepEqual(summarizeVoucherFees(details,{sid:'1',warehouseId:'FBA-2'}).currencies,[]);
+});
 
 test('站点本地日期不受运行电脑影响，UTC 时间仍按站点换算',()=>{
   const code="import {formatDateInTimeZone as f} from './ai-data-analysis/warehouse-model.mjs';console.log(f('2026-11-30 23:30:00','Europe/London'));";

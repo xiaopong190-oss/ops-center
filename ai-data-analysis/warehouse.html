@@ -129,6 +129,34 @@
           <div class="wh-risk-counts" id="whHeroReviewCounts"></div>
         </article>
       </section>
+      <section class="wh-section wh-card wh-fee-overview wh-v2-only" id="whFeeOverview" aria-labelledby="whFeeOverviewTitle" hidden>
+        <header class="wh-fee-overview__header">
+          <div>
+            <h2 id="whFeeOverviewTitle">库存费用</h2>
+            <p id="whFeeCoverage" role="status">正在读取扣费凭证…</p>
+          </div>
+          <div class="wh-fee-overview__actions">
+            <label class="wh-field" id="whFeeCurrencyField" hidden>
+              <span class="wh-field__label">原币</span><select id="whFeeCurrency" class="wh-select wh-select--sm"></select>
+            </label>
+            <a class="wh-ops-link" id="whFeeAllVouchers" data-panel-shortcut="vouchers" data-voucher-drilldown href="?panel=vouchers">查看扣费凭证 <span aria-hidden="true">→</span></a>
+          </div>
+        </header>
+        <div id="whFeeContent" hidden>
+          <div class="wh-fee-totals" id="whFeeTotals"></div>
+          <div class="wh-fee-overview__charts">
+            <section aria-labelledby="whFeeBreakdownTitle">
+              <h3 id="whFeeBreakdownTitle">费用构成</h3>
+              <div id="whFeeBreakdown" class="wh-fee-bars"></div>
+            </section>
+            <section aria-labelledby="whFeeTrendTitle">
+              <h3 id="whFeeTrendTitle">近六个月已结算净扣费</h3>
+              <div id="whFeeTrend" class="wh-fee-bars"></div>
+            </section>
+          </div>
+          <p id="whFeeScope" class="wh-fee-scope"></p>
+        </div>
+      </section>
       <section id="warehouseNativeReview" class="wh-section wh-card wh-native-review" aria-labelledby="whReviewTitle" hidden>
         <div class="wh-review-head">
           <div>

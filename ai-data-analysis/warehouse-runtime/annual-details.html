@@ -26,7 +26,7 @@
     <label class="wh-field"><span class="wh-field__label">店铺</span><select class="wh-select" id="shop"><option value="">全部店铺</option></select></label>
     <label class="wh-field"><span class="wh-field__label">仓库</span><select class="wh-select" id="warehouse"><option value="">全部仓库</option></select></label>
     <label class="wh-field" data-for="stock"><span class="wh-field__label">库存范围</span><select class="wh-select" id="scope"><option value="on">有在库数量</option><option value="avail">可售大于零</option><option value="all">全部记录（含在途及零库存）</option></select></label>
-    <label class="wh-field" data-for="stock"><span class="wh-field__label">SKU / ASIN 搜索</span><input class="wh-input" id="find" type="search" placeholder="SKU、ASIN、FNSKU 或品名" autocomplete="off"></label>
+    <label class="wh-field" data-for="stock vouchers"><span class="wh-field__label">SKU / ASIN 搜索</span><input class="wh-input" id="find" type="search" placeholder="SKU、ASIN、FNSKU 或品名" autocomplete="off"></label>
     <label class="wh-field" data-for="monthly vouchers"><span class="wh-field__label">入账月份</span><select class="wh-select" id="month"><option value="">最近六个月</option></select></label>
     <label class="wh-field" data-for="monthly vouchers"><span class="wh-field__label">币种</span><select class="wh-select" id="currency"><option value="">全部币种</option></select></label>
     <label class="wh-field" data-for="vouchers"><span class="wh-field__label">收费类型</span><select class="wh-select" id="feeType"><option value="">全部类型</option></select></label>
@@ -45,7 +45,8 @@
 </main>
 <script type="module">
 import {drawSortHeaders, sortWarehouseTableRows} from './warehouse-table.mjs';
-import {closedLedgerBuckets,storageVoucherTypes,voucherCategory,voucherLabels} from './warehouse-shared-tabs.mjs';
+import {closedLedgerBuckets,filterWarehouseBills,otherInventoryVoucherType,readWarehouseDetails,storageVoucherTypes,
+  voucherAmount,voucherBillType,voucherLabels,voucherProductMatch} from './warehouse-shared-tabs.mjs';
 
 const $ = id => document.getElementById(id);
 const params = new URLSearchParams(location.search);
@@ -128,12 +129,9 @@ function createTable(section, columns, defaultKey, money = []) {
 }
 
 async function start() {
-  const endpoint=new URL('./annual-details.json',location.href);
-  if(params.has('snapshot'))endpoint.searchParams.set('snapshot',params.get('snapshot'));
-  const response = await fetch(endpoint);
-  if(response.status===409 && window.parent!==window){window.parent.location.reload();return;}
-  if (!response.ok) throw Error('数据不可用');
-  const data = await response.json();
+  let load = readWarehouseDetails;
+  try { load = window.parent.loadWarehouseDetails ?? load; } catch { /* 外部嵌入使用本页请求 */ }
+  const data = await load(params.get('snapshot'));
   const names = new Map(data.shops.map(shop=>[String(shop.sid),shop.name]));
   if (show('vouchers')) {
     for (const bill of data.bills) {
@@ -171,26 +169,32 @@ async function start() {
   if (months.includes(month)) $('month').value = month;
   else if (section === 'vouchers') $('month').value = data.bills.map(row=>row.postedDateLocale.slice(0,7)).sort().at(-1) || '';
   if (show('vouchers')) {
-    for (const [value,label] of voucherLabels) $('feeType').add(new Option(label,value));
-    for (const status of [...new Set(data.bills.map(row=>row.processingStatus).filter(Boolean))].sort()) {
+    const types = new Map([[otherInventoryVoucherType,'其他库存费用（汇总）'],...voucherLabels]);
+    for (const bill of data.bills) {
+      const type = voucherBillType(bill);
+      if (type && !types.has(type)) types.set(type,type);
+    }
+    for (const [value,label] of types) $('feeType').add(new Option(label,value));
+    for (const status of [...new Set(['Closed',...data.bills.map(row=>row.processingStatus).filter(Boolean)])].sort()) {
       $('voucherStatus').add(new Option(voucherStatusNames.get(status)??status,status));
     }
-    if (voucherLabels.has(params.get('feeType'))) $('feeType').value = params.get('feeType');
+    if (types.has(params.get('feeType'))) $('feeType').value = params.get('feeType');
+    if ([...$('voucherStatus').options].some(option=>option.value===params.get('voucherStatus'))) {
+      $('voucherStatus').value = params.get('voucherStatus');
+    }
     $('voucherFind').value = params.get('voucher') || '';
   }
   const currency=params.get('currency');
   if ([...$('currency').options].some(option=>option.value===currency)) $('currency').value=currency;
 
-  const amount = value=>value == null || String(value).trim() === '' || !Number.isFinite(Number(value)) ? null : Number(value);
   const inventory = data.inventory.map(row=>({...row,shop:names.get(String(row.sid))||row.seller_name,
-    ...Object.fromEntries(inventoryColumns.slice(5).map(([key])=>[key,amount(row[key])]))}));
+    ...Object.fromEntries(inventoryColumns.slice(5).map(([key])=>[key,voucherAmount(row[key])]))}));
   const stockTable = show('stock') && createTable('stock',inventoryColumns,'afn_fulfillable_quantity');
   const monthlyTable = show('monthly') && createTable('monthly',monthlyColumns,'period',['regular','aged','settled','unsettled']);
   const voucherTable = show('vouchers') && createTable('vouchers',voucherColumns,'date',['amount']);
   const matchesShop = row=>(!$('shop').value || String(row.sid)===$('shop').value) &&
     (!$('warehouse').value || $('warehouse').value==='FBA-'+row.sid);
   const matchesPeriod = date=>date.startsWith($('month').value);
-  const matchesCurrency = currency=>!$('currency').value || currency===$('currency').value;
 
   function render(resetSort=false) {
     if (stockTable) {
@@ -204,7 +208,9 @@ async function start() {
       stockTable(filtered,resetSort);
     }
     if (!(monthlyTable || voucherTable)) return;
-    const bills = data.bills.filter(b=>matchesShop(b)&&matchesPeriod(b.postedDateLocale)&&matchesCurrency(b.currencyCode));
+    const bills = filterWarehouseBills(data.bills,{
+      sid:$('shop').value,warehouseId:$('warehouse').value,month:$('month').value,currency:$('currency').value
+    });
     if (monthlyTable) {
       const rows = [];
       for (const {period} of data.counts.filter(x=>matchesPeriod(x.period))) {
@@ -222,21 +228,25 @@ async function start() {
     }
     if (voucherTable) {
       const type=$('feeType').value, status=$('voucherStatus').value, term=$('voucherFind').value.trim().toLowerCase();
-      const filtered=bills.filter(row=>(!type||voucherCategory(row.type,row.eventType)===type) &&
+      const matchesProduct=voucherProductMatch(data.inventory,$('find').value);
+      const matchesType=row=>!type || (type===otherInventoryVoucherType
+        ? !storageVoucherTypes.has(voucherBillType(row)) : voucherBillType(row)===type);
+      const filtered=bills.filter(row=>matchesType(row) &&
         (!status||row.processingStatus===status) &&
+        matchesProduct(row) &&
         (!term||[row.sellerSku,row.fnsku,row.localSku,row.amazonOrderId,row.settlementId,row.id]
           .some(value=>String(value??'').toLowerCase().includes(term))));
       const covered=months.filter(matchesPeriod).some(month=>data.voucherCoverage?.[month]?.types?.includes(type));
       const missing=type==='LowInventoryLevelFee'
         ? '低库存水平费待核。当前快照无符合筛选的独立凭证，实扣可与亚马逊 SKU Economics 报表核对。'
-        : type&&!storageVoucherTypes.has(type)&&!covered
+        : type&&type!==otherInventoryVoucherType&&!storageVoucherTypes.has(type)&&!covered
           ? '当前快照暂无此费用的独立结算数据。'
           : '当前筛选无匹配凭证。';
       $('voucherCount').textContent=filtered.length?'共 '+filtered.length+' 条凭证':missing;
       voucherTable(filtered.map(b=>({
         date:b.postedDateLocale.slice(0,10),shop:b.storeName||names.get(String(b.sid)),
-        fee:voucherLabels.get(voucherCategory(b.type,b.eventType))??b.type,currency:b.currencyCode,
-        amount:amount(b.currencyAmount),status:voucherStatusNames.get(b.processingStatus)??b.processingStatus,
+        fee:voucherLabels.get(voucherBillType(b))??b.type,currency:b.currencyCode,
+        amount:voucherAmount(b.currencyAmount),status:voucherStatusNames.get(b.processingStatus)??b.processingStatus,
         sku:b.sellerSku,fnsku:b.fnsku,order:b.amazonOrderId,settlement:b.settlementId,id:b.id,sourceType:b.type
       })),resetSort);
     }
@@ -250,7 +260,10 @@ async function start() {
   };
   render();
 }
-start().catch(()=>{$('stamp').textContent='数据读取失败，请刷新重试。'});
+start().catch(error=>{
+  if (error.status===409 && window.parent!==window) window.parent.location.reload();
+  else $('stamp').textContent='数据读取失败，请刷新重试。';
+});
 </script>
 </body>
 </html>

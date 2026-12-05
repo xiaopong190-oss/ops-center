@@ -28,6 +28,7 @@ const voucherCategories = [
 export const voucherLabels = new Map(voucherCategories.map(([id,label])=>[id,label]));
 const voucherByCode = new Map(voucherCategories.flatMap(([id,,codes])=>codes.map(code=>[code.toLowerCase(),id])));
 export const storageVoucherTypes = new Set(['FBAStorageFee','FBALongTermStorageFee']);
+export const otherInventoryVoucherType = 'otherInventory';
 export const removalFeeAmountCodes = new Set(['FeeAmount','feeAmount']);
 const removalEvents = new Set(['RemovalShipment','RemovalShipmentAdjustment','RemovalShipmentEventList','RemovalShipmentAdjustmentEventList']);
 
@@ -36,6 +37,79 @@ export function voucherCategory(type, eventType) {
     return removalEvents.has(eventType) ? 'FBALiquidationFee' : undefined;
   }
   return voucherByCode.get(String(type??'').toLowerCase());
+}
+
+export const voucherBillType = row => voucherCategory(row.type,row.eventType) ?? row.type;
+export const voucherAmount = value => value == null || String(value).trim() === '' || !Number.isFinite(Number(value))
+  ? null : Number(value);
+
+const detailRequests = new Map();
+export async function readWarehouseDetails(snapshot) {
+  if (!detailRequests.has(snapshot)) {
+    const endpoint = new URL('./annual-details.json',import.meta.url);
+    if (snapshot) endpoint.searchParams.set('snapshot',snapshot);
+    detailRequests.set(snapshot,fetch(endpoint).then(async response=>{
+      if (!response.ok) throw Object.assign(new Error('仓库明细读取失败'),{status:response.status});
+      return response.json();
+    }).catch(error=>{
+      detailRequests.delete(snapshot);
+      throw error;
+    }));
+  }
+  return detailRequests.get(snapshot);
+}
+
+export function filterWarehouseBills(bills, {sid='ALL',warehouseId='ALL',month='',currency=''}={}) {
+  return bills.filter(row=>(!sid || sid==='ALL' || String(row.sid)===sid) &&
+    (!warehouseId || warehouseId==='ALL' || warehouseId==='FBA-'+row.sid) &&
+    row.postedDateLocale.startsWith(month) && (!currency || row.currencyCode===currency));
+}
+
+export function voucherProductMatch(inventory, query='') {
+  const term = query.trim().toLowerCase();
+  if (!term) return () => true;
+  const identity = (sid,value) => JSON.stringify([String(sid),String(value).toLowerCase()]);
+  const matched = new Set();
+  for (const row of inventory) {
+    if (!matchesStockProduct([row.asin,row.seller_sku,row.fnsku,row.product_name],term)) continue;
+    for (const value of [row.seller_sku,row.fnsku]) {
+      if (value) matched.add(identity(row.sid,value));
+    }
+  }
+  return row => [row.sellerSku,row.fnsku,row.localSku].some(value=>
+    value && (String(value).toLowerCase().includes(term) || matched.has(identity(row.sid,value))));
+}
+
+export function summarizeVoucherFees(details, {sid,warehouseId,skuQuery}={}) {
+  const productMatch = voucherProductMatch(details.inventory,skuQuery);
+  const months = new Map(details.reportingMonths.map(month=>[month,new Map()]));
+  const currencies = new Set();
+  for (const bill of filterWarehouseBills(details.bills,{sid,warehouseId}).filter(productMatch)) {
+    const currenciesInMonth = months.get(bill.postedDateLocale.slice(0,7));
+    if (!currenciesInMonth || !bill.currencyCode) continue;
+    const currency = bill.currencyCode;
+    currencies.add(currency);
+    if (!currenciesInMonth.has(currency)) currenciesInMonth.set(currency,{
+      closedCents:null,closedCount:0,unsettledCount:0,missingAmountCount:0,byType:new Map()
+    });
+    const totals = currenciesInMonth.get(currency);
+    if (bill.processingStatus!=='Closed') {
+      totals.unsettledCount++;
+      continue;
+    }
+    totals.closedCount++;
+    const type = voucherBillType(bill);
+    if (!totals.byType.has(type)) totals.byType.set(type,null);
+    const amount = voucherAmount(bill.currencyAmount);
+    if (amount == null) {
+      totals.missingAmountCount++;
+      continue;
+    }
+    const cents = -Math.round(amount*100);
+    totals.closedCents = (totals.closedCents ?? 0) + cents;
+    totals.byType.set(type,(totals.byType.get(type) ?? 0) + cents);
+  }
+  return {months,currencies:[...currencies].sort()};
 }
 
 export const lingxingAgeFields = ['inv_age_0_to_90_days','inv_age_91_to_180_days','inv_age_181_to_270_days',

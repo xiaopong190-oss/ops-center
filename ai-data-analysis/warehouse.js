@@ -31,7 +31,8 @@ import {
   createStrategyRegistry,
 } from './warehouse-ai.mjs';
 import {showWarehouseMetricData, warehouseScopeFacts} from './warehouse-metrics.js';
-import {currentInventoryView, overviewSettledFees, settledFeesInBase} from './warehouse-shared-tabs.mjs';
+import {currentInventoryView,otherInventoryVoucherType,overviewSettledFees,readWarehouseDetails,settledFeesInBase,
+  storageVoucherTypes,summarizeVoucherFees,voucherLabels} from './warehouse-shared-tabs.mjs';
 import {drawSortHeaders, sortWarehouseTableRows} from './warehouse-table.mjs';
 
 const STORAGE_KEYS = {
@@ -58,6 +59,9 @@ const state = {
   hasDetailTabs: false,
   currentInventory: null,
   warehouseTabs: null,
+  feeDetails: undefined,
+  feeDetailsLoading: false,
+  feeCurrency: '',
   settledFees: null,
   summary: null,
   filters: {
@@ -362,6 +366,95 @@ function renderOverviewHero() {
       <i style="background:${band.color}" aria-hidden="true"></i><span>${escapeHtml(band.label)}</span>
       <strong>${known(band) ? (band.partial ? '已知 ' : '') + formatInt(band.units) : '待补'}</strong>
     </button>`).join('');
+}
+
+function renderFeeOverview() {
+  const root = document.getElementById('whFeeOverview');
+  if (!state.hasDetailTabs || document.documentElement.dataset.warehouseUi!=='v2' ||
+      document.getElementById('overview-panel')?.hidden) return;
+  root.hidden = false;
+  const status = document.getElementById('whFeeCoverage');
+  const version = window.systemData?.warehouseVersion;
+  const href = filters=>'./warehouse.html?'+overviewQuery({panel:'vouchers',...(version?{snapshot:version}:{}),...filters});
+  const allLink = document.getElementById('whFeeAllVouchers');
+  allLink.href = href({});
+  if (state.feeDetails === undefined) {
+    if (!state.feeDetailsLoading) {
+      state.feeDetailsLoading = true;
+      void readWarehouseDetails(version).then(details=>{state.feeDetails=details;})
+        .catch(()=>{state.feeDetails=null;}).finally(renderFeeOverview);
+    }
+    return;
+  }
+  if (!state.feeDetails) {
+    status.textContent = '扣费凭证暂时无法读取，请刷新后重试。';
+    return;
+  }
+  const details = state.feeDetails;
+  const month = state.summary.period.month;
+  const {months,currencies} = summarizeVoucherFees(details,{...state.summary.filters,skuQuery:state.filters.skuQuery});
+  const preferred = state.feeCurrency || state.summary.primaryCurrency;
+  const currency = currencies.includes(preferred) ? preferred : currencies.includes('USD') ? 'USD' : currencies[0] ?? '';
+  const currencySelect = document.getElementById('whFeeCurrency');
+  if ([...currencySelect.options].map(option=>option.value).join(',')!==currencies.join(',')) {
+    currencySelect.replaceChildren(...currencies.map(code=>new Option(code,code)));
+  }
+  currencySelect.value = currency;
+  document.getElementById('whFeeCurrencyField').hidden = !currency;
+  allLink.href = href(currency?{currency}:{});
+
+  const storageThrough = details.counts.find(row=>row.period===month)?.end;
+  const otherThrough = details.voucherCoverage[month]?.through;
+  const through = storageThrough && storageThrough===otherThrough ? '凭证截至 '+storageThrough
+    : '仓储账单截至 '+(storageThrough ?? '待核')+' · 其他凭证截至 '+(otherThrough ?? '待核');
+  const openMonth = month===details.reportingMonths[0];
+  status.textContent = month+' 入账'+(openMonth?'（本月进行中）':'')+' · '+through;
+
+  const totals = months.get(month)?.get(currency);
+  const byType = totals?.byType ?? new Map();
+  const otherValues = [...byType].filter(([type,cents])=>!storageVoucherTypes.has(type)&&cents!=null).map(([,cents])=>cents);
+  const otherCents = otherValues.length ? otherValues.reduce((sum,cents)=>sum+cents,0) : null;
+  const amount = cents=>cents==null?'—':(cents/100).toLocaleString('en-US',{minimumFractionDigits:2,maximumFractionDigits:2});
+  const drill = type=>escapeHtml(href({voucherStatus:'Closed',...(currency?{currency}:{}),...(type?{feeType:type}:{})}));
+  const shortcut = 'data-panel-shortcut="vouchers" data-voucher-drilldown';
+  const headline = [
+    ['', '已结算净扣费', totals?.closedCents],
+    ...[...storageVoucherTypes].map(type=>[type,voucherLabels.get(type),byType.get(type)]),
+    [otherInventoryVoucherType,'其他库存费用',otherCents]
+  ];
+  document.getElementById('whFeeTotals').innerHTML = headline.map(([type,label,cents])=>
+    `<a ${shortcut} href="${drill(type)}"><span>${label} <span aria-hidden="true">↗</span></span>`+
+    `<strong>${amount(cents)}${cents==null?'':` <small>${escapeHtml(currency)}</small>`}</strong></a>`).join('');
+
+  const coreTypes = [...storageVoucherTypes,'LowInventoryLevelFee'];
+  const types = [...new Set([...byType.keys(),...coreTypes])].sort((a,b)=>
+    Math.abs(byType.get(b) ?? 0)-Math.abs(byType.get(a) ?? 0));
+  const peak = items=>Math.max(1,...items.map(cents=>Math.abs(cents ?? 0)));
+  const bar = (cents,max)=>`<span class="wh-fee-bar__track" aria-hidden="true"><i${cents<0?' class="wh-fee-bar__credit"':''}`+
+    ` style="--fee-width:${Math.abs(cents ?? 0)/max*100}%;"${cents?'':' hidden'}></i></span>`;
+  const breakdownMax = peak([...byType.values()]);
+  document.getElementById('whFeeBreakdown').innerHTML = types.map(type=>{
+    const cents = byType.get(type);
+    const value = cents==null ? type==='LowInventoryLevelFee'?'待核':'—' : amount(cents);
+    return `<a class="wh-fee-bar" ${shortcut} href="${drill(type)}"><span>${escapeHtml(voucherLabels.get(type) ?? type)}</span>`+
+      `${bar(cents,breakdownMax)}<strong>${value}</strong></a>`;
+  }).join('');
+
+  const trend = [...months].reverse().map(([period,entries])=>[period,entries.get(currency)?.closedCents]);
+  const trendMax = peak(trend.map(([,cents])=>cents));
+  document.getElementById('whFeeTrend').innerHTML = trend.map(([period,cents])=>
+    `<button class="wh-fee-bar" type="button" data-fee-month="${period}" aria-pressed="${month===period}">`+
+    `<span>${period}${period===details.reportingMonths[0]?' <small>月内</small>':''}</span>`+
+    `${bar(cents,trendMax)}<strong>${amount(cents)}</strong></button>`).join('');
+  document.getElementById('whFeeScope').textContent = [
+    '已结算净扣费＝扣款 − 冲回，负数表示净冲回。',
+    totals?.closedCount ? `已结算 ${totals.closedCount} 条，未结算 ${totals.unsettledCount} 条。` :
+      totals?.unsettledCount ? `暂无已结算凭证，有 ${totals.unsettledCount} 条未结算。` : '当前筛选无匹配凭证。',
+    totals?.missingAmountCount?`${totals.missingAmountCount} 条已结算凭证缺少有效金额，合计仅含已知金额。`:'',
+    state.filters.ageBucket!=='ALL'?'费用凭证无库龄字段，库龄筛选仅用于库存数据。':'',
+    state.filters.skuQuery.trim()?'商品筛选只含能关联到 SKU 的凭证。':''
+  ].filter(Boolean).join(' ');
+  document.getElementById('whFeeContent').hidden = false;
 }
 
 function renderKpis() {
@@ -1059,6 +1152,7 @@ function renderAll() {
   ].filter(Boolean).join(' · ');
   renderKpis();
   renderOverviewHero();
+  renderFeeOverview();
   updateVersionLinks();
   renderLegend();
   renderWarehouseAgeChart();
@@ -1085,6 +1179,19 @@ function toggleFullscreen() {
 // ---------- Event Binding ----------
 
 function bindEvents() {
+  window.addEventListener('warehouse:overview',renderFeeOverview);
+  document.getElementById('whFeeCurrency').addEventListener('change',event=>{
+    state.feeCurrency = event.target.value;
+    renderFeeOverview();
+  });
+  document.getElementById('whFeeTrend').addEventListener('click',event=>{
+    const month = event.target.closest('[data-fee-month]')?.dataset.feeMonth;
+    if (!month || month===state.filters.month) return;
+    const control = document.getElementById('filterMonth');
+    control.value = month;
+    control.dispatchEvent(new Event('change'));
+    document.querySelector(`[data-fee-month="${month}"]`)?.focus();
+  });
   // Filters
   document.getElementById('filterMonth').addEventListener('change', (e) => {
     state.filters.month = e.target.value;

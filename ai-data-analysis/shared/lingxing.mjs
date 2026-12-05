@@ -4,11 +4,12 @@ import { createHash, createCipheriv } from 'node:crypto';
 const ORIGIN = 'https://openapi.lingxing.com';
 
 const shopsPath='/erp/sc/data/seller/lists';
+export const abaTermsPath='/pb/openapi/newad/asinRankReportData';
 const FBA_LIST_PATH='/erp/sc/data/fba_report/shipmentList';
 const FBA_DISPATCH_LIST_PATH='/erp/sc/routing/storage/shipment/getInboundShipmentList';
 const FBA_DETAIL_PATH='/erp/sc/routing/storage/shipment/getInboundShipmentListMwsDetail';
 const LOGISTICS_PATHS = new Set([FBA_LIST_PATH, FBA_DISPATCH_LIST_PATH, FBA_DETAIL_PATH]);
-const READ_PATHS = new Set([hourlyPath, performancePath,
+const READ_PATHS = new Set([hourlyPath, performancePath, abaTermsPath,
   '/erp/sc/data/mws/orderDetail',
   '/erp/sc/data/mws/orders',
   shopsPath,

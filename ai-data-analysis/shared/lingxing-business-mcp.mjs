@@ -15,10 +15,15 @@ export async function configuredLingxingMcp() {
     return config;
   }catch{throw Error('无法读取已有领星 MCP 连接配置，请在本机配置该服务');}
 }
-export function parseMcpReply(result) {
-  if(result.isError)throw mcpFailure({message:result.content?.find(c=>c.type==='text')?.text},'领星 MCP 调用失败');
+function mcpPayload(result){
   let value=result.structuredContent;
   if(!value){try{value=JSON.parse((result.content||[]).find(c=>c.type==='text')?.text||'null');}catch{throw Error('领星 MCP 返回格式异常');}}
+  return value;
+}
+const approvalRefFormat=/^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/i;
+export function parseMcpReply(result) {
+  if(result.isError)throw mcpFailure({message:result.content?.find(c=>c.type==='text')?.text},'领星 MCP 调用失败');
+  const value=mcpPayload(result);
   if(!value || value.success===false || (value.code!=null&&!['0','1','200'].includes(String(value.code))))throw mcpFailure(value,'领星 MCP 业务查询失败');
   return value;
 }
@@ -52,13 +57,29 @@ export class BusinessLingxingMcp {
   async session(){
     this.pending??=(async()=>{
       const client=await this.connect();const {tools}=await client.listTools();
-      const choose=suffix=>{const matches=tools.filter(t=>t.name===suffix||t.name.endsWith('__'+suffix));if(matches.length!==1)throw Error('领星 MCP 缺少 '+suffix+' 协议能力');return matches[0].name;};
-      return {client,help:choose('help'),search:choose('search'),action:choose('action')};
+      const choose=(suffix,required=true)=>{const matches=tools.filter(t=>t.name===suffix||t.name.endsWith('__'+suffix));if(matches.length!==1&&required)throw Error('领星 MCP 缺少 '+suffix+' 协议能力');return matches.length===1?matches[0].name:undefined;};
+      return {client,help:choose('help'),search:choose('search'),action:choose('action'),approval:choose('approval_status',false)};
     })().catch(()=>{this.pending=null;throw Error('领星 MCP 会话连接失败，请检查连接配置和网络');});return this.pending;
   }
   async business(toolId,params){
+    return this.#invoke(toolId,params,'read');
+  }
+  async writeAdvertising(toolId,params){
+    if(!['put_campaigns_sp','put_adGroups_sp','advertising_add_negative_keywords'].includes(toolId))
+      throw Error('未开放此广告写入工具');
+    return this.#invoke(toolId,params,'write');
+  }
+  async advertisingApprovalStatus(ref){
+    if(typeof ref!=='string'||!approvalRefFormat.test(ref))throw Error('领星审批凭证无效');
     const session=await this.session();
-    if(!this.schemas.has(toolId)){
+    if(!session.approval)throw missingCapability();
+    const value=parseMcpReply(await session.client.callTool({name:session.approval,arguments:{approval_ref:ref}}));
+    return value.data??value;
+  }
+  async #invoke(toolId,params,type){
+    const session=await this.session();
+    const cacheKey=type+':'+toolId;
+    if(!this.schemas.has(cacheKey)){
       let tool;
       for(let offset=0;offset<1000&&!tool;offset+=50){
         const help=parseMcpReply(await session.client.callTool({name:session.help,arguments:{query:toolId,limit:50,offset}}));
@@ -66,14 +87,21 @@ export class BusinessLingxingMcp {
         if(offset+(help.data?.tools?.length||0)>=Number(help.data?.total||0))break;
       }
       if(!tool)throw missingCapability();
-      if(tool.toolType!=='read')throw Error('仅允许已确认的领星只读工具');
+      if(tool.toolType!==type)throw Error('领星工具操作权限不符');
       const schema=parseMcpReply(await session.client.callTool({name:session.search,arguments:{toolId}}));
-      if(schema.data?.toolType!=='read')throw Error('领星工具权限不符');this.schemas.set(toolId,schema.data.inputSchema);
+      if(schema.data?.toolType!==type)throw Error('领星工具权限不符');this.schemas.set(cacheKey,schema.data.inputSchema);
     }
-    const schema=this.schemas.get(toolId);
+    const schema=this.schemas.get(cacheKey);
     for(const key of schema.required||[])if(!(key in params))throw Error('领星参数缺少 '+key);
     if(schema.additionalProperties===false&&Object.keys(params).some(k=>!schema.properties?.[k]))throw Error('领星参数契约发生变化');
-    let value=parseMcpReply(await session.client.callTool({name:session.action,arguments:{toolId,params}}));
+    const response=await session.client.callTool({name:session.action,arguments:{toolId,params}});
+    if(type==='write'){
+      let payload;
+      try{payload=mcpPayload(response);}catch{}
+      const ref=payload?.data?.approval_ref??payload?.approval_ref;
+      if(typeof ref==='string'&&approvalRefFormat.test(ref))return {approval_ref:ref};
+    }
+    let value=parseMcpReply(response);
     // This server wraps the business response in an outer success envelope.
     value=value.data;
     if(value?.success===false || (value?.code!=null&&!['0','1','200'].includes(String(value.code))))throw mcpFailure(value,'领星业务查询返回失败');

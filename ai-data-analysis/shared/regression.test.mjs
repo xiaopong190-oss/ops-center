@@ -94,7 +94,7 @@ test('两站点跟踪与订单按同一商品、币种及单位成本关联',asy
     assert.equal(master.performance.filter(r=>r.linkId===item.id).reduce((n,r)=>n+r.adOrders,0),1);
   }
   const html=await(await fetch(base+'/system/advertising.html')).text();
-  assert.ok(html.includes('src="/system/ad-console?view=overview"'));
+  assert.doesNotMatch(html,/\/system\/ad-console|id="native"/);
   assert.doesNotMatch(html,/demo-ads|window.adData/);
   assert.equal((await fetch(base+'/system/demo-ads.html')).status,404);
 });
@@ -175,7 +175,7 @@ test('经营首页作为统一入口，三个模块均可独立打开并返回�
     const html=await(await fetch(base+'/system/'+file)).text();
     assert.match(html,/<a href="\.\/">经营首页<\/a>/);
   }
-  for(const file of ['home.js','home.css']){
+  for(const file of ['home.js','home.css','advertising-write-paths.mjs','advertising-keyword-ui.mjs','advertising-keyword-analysis.mjs']){
     assert.equal((await fetch(base+'/system/'+file)).status,200);
   }
 });

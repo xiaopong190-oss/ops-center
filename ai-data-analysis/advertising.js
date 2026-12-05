@@ -1,10 +1,22 @@
-import {entityKey,groups,levels,ratio,reviewEvidence,scoped,totals} from './advertising-metrics.mjs';
+import {biddingDiagnosis,biddingZones,entityKey,groups,levels,ratio,reviewEvidence,scoped,totals} from './advertising-metrics.mjs';
+import {writeLevels,writePaths} from './advertising-write-paths.mjs';
+import {openCampaignGroups,openManagement} from './advertising-management-ui.mjs';
+import {openKeywordInsights} from './advertising-keyword-ui.mjs';
+import {loadNegativeSuggestions,openNegativeEditor} from './advertising-negative-ui.mjs';
+import {alertOverview,mountAlerts} from './advertising-alert-ui.mjs';
+import {mountDiagnosis} from './advertising-diagnosis-ui.mjs';
+import {createAdvertisingRefresh} from './advertising-refresh.mjs';
 const $=id=>document.getElementById(id);
 const escape=s=>String(s??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
-const names={home:'投放大盘',campaign:'广告活动',group:'广告组',keyword:'关键词',review:'AI 复盘',native:'原生工作区'};
+const names={home:'投放大盘',alerts:'预警中心',campaign:'广告活动',group:'广告组',keyword:'关键词',diagnosis:'商品与类目诊断',review:'AI 复盘',write:'接口说明'};
 const source=window.systemData||{}, shops=source.shops||[], params=new URLSearchParams(location.search);
 const filters={campaign:'',group:'',keyword:''};
-let tab='home', data=null, scope=null, request=0, reviewVersion=0, reviewText='', working=false, error='', loading=false;
+const isSp=row=>['sp','sponsoredproducts'].includes(String(row.type).toLowerCase().replace(/[^a-z]/g,''));
+const linkableViews=['alerts','campaign','group','keyword','diagnosis','review','write'];
+let tab=linkableViews.includes(params.get('view'))?params.get('view'):'home';
+let writeLevel=Object.hasOwn(writeLevels,params.get('writeLevel'))?params.get('writeLevel'):'all';
+let data=null, scope=null, reviewVersion=0, reviewText='', working=false, error='', loading=false;
+let biddingInput={};
 const labels={product:'广告商品报表',keyword:'关键词报表'};
 const number=(v,d=0)=>Number.isFinite(v)?v.toLocaleString('zh-CN',{maximumFractionDigits:d}):'—';
 const money=v=>{
@@ -12,7 +24,21 @@ const money=v=>{
   return data.currency?new Intl.NumberFormat('zh-CN',{style:'currency',currency:data.currency,currencyDisplay:'narrowSymbol'}).format(v):number(v,2);
 };
 const pct=v=>Number.isFinite(v)?number(v,2)+'%':'—';
-function resetReview(){reviewVersion++;reviewText='';working=false;}
+const readingTime=new Intl.DateTimeFormat('zh-CN',{year:'numeric',month:'2-digit',day:'2-digit',
+  hour:'2-digit',minute:'2-digit',second:'2-digit',timeZoneName:'short',hourCycle:'h23'});
+const refreshReport=createAdvertisingRefresh(async next=>{
+  const response=await fetch('/api/advertising/report?'+new URLSearchParams(next));
+  const body=await response.json().catch(()=>null);
+  if(!response.ok)throw Object.assign(Error(body?.error||'广告报表读取失败'),{status:response.status});
+  return body;
+},state=>{
+  ({data,loading,error}=state);
+  render();
+});
+function resetReview({keepBiddingInput=false}={}){
+  reviewVersion++;reviewText='';working=false;
+  if(!keepBiddingInput)biddingInput={};
+}
 function saveFilters(){const url=new URL(location.href);for(const k of levels){if(filters[k])url.searchParams.set(k,filters[k]);else url.searchParams.delete(k);}history.replaceState(null,'',url);}
 function clearFilters(){for(const level of levels) filters[level]='';}
 function selectLevel(level,key,row) {
@@ -41,29 +67,28 @@ function tabButtons(){
     b.onclick=()=>openTab(id);$('tabs').append(b);
   }
 }
-function openTab(id){
+function openTab(id,level='all'){
   tab=id;
+  const url=new URL(location.href);
+  if(linkableViews.includes(id))url.searchParams.set('view',id);
+  else url.searchParams.delete('view');
+  if(id==='write'){
+    writeLevel=level;
+    url.searchParams.set('writeLevel',level);
+  }else url.searchParams.delete('writeLevel');
+  if(url.href!==location.href)history.replaceState(null,'',url);
   render();
 }
-async function load(next){
-  const seq=++request;
+function load(next){
   $('basis').value=next.basis;
   if(scope && scope.sid!==next.sid)clearFilters();
   if(next.basis==='product'){filters.keyword='';}
-  scope=next;resetReview();data=null;error='';loading=true;
+  scope=next;resetReview();
   const url=new URL(location.href);
   for(const [k,v] of Object.entries(scope))url.searchParams.set(k,v);
   for(const level of levels){if(filters[level])url.searchParams.set(level,filters[level]);else url.searchParams.delete(level);}
-  history.replaceState(null,'',url);render();
-  try{
-    const r=await fetch('/api/advertising/report?'+new URLSearchParams(next));const body=await r.json();
-    if(!r.ok)throw Error(body.error||'广告报表读取失败');
-    if(seq!==request)return;
-    data=body;
-    const latest=new URLSearchParams(location.search);
-    for(const level of levels) if(latest.has(level))filters[level]=latest.get(level);
-  }catch(e){if(seq!==request)return;error=e.message;}
-  loading=false;render();
+  history.replaceState(null,'',url);
+  return refreshReport(next);
 }
 function scopeForm(){return Object.fromEntries([['sid',$('shop').value],...['start','end','basis'].map(k=>[k,$(k).value])]);}
 $('scope').onsubmit=e=>{e.preventDefault();load(scopeForm());};
@@ -98,14 +123,48 @@ function overview(rows,t){
     '<small>点击率 '+pct(ratio(t.clicks,t.impressions,100))+'　·　转化率 '+pct(ratio(t.orders,t.clicks,100))+'</small></article></div>';
 }
 function detail(rows,t){
-  if(tab==='keyword' && scope.basis==='product')return '<article class="card"><h2>关键词表现</h2><p>广告商品报表按商品归因。查看关键词归因时，大盘、明细和复盘将一起切换，并保留当前活动和广告组。</p><button class="primary" id="keyword-basis">切换为关键词报表</button></article>';
+  if(tab==='keyword' && scope.basis==='product')return '<article class="card"><h2>关键词表现</h2><p>广告商品报表按商品归因。查看关键词归因时，大盘、明细和复盘将一起切换，并保留当前活动和广告组。</p><button class="primary" id="keyword-basis">切换为关键词报表</button> <button class="link" data-open-writes="keyword">查看关键词写入路径</button></article>';
   const list=groups(rows,tab),title=names[tab];
+  const campaignView=tab==='campaign';
   const line=(n,v)=>'<td>'+n+'<small>'+v+'</small></td>';
   const cells=r=>[money(r.spend),money(r.sales),pct(ratio(r.spend,r.sales,100)),number(r.clicks),number(r.orders)].map(v=>'<td>'+v+'</td>').join('');
+  const actions=(row,i)=>{
+    if(!isSp(row))return '<td><small>SP 投放可操作</small></td>';
+    const diagnosis='<button type="button" data-diagnose-row="'+i+'">商品诊断</button>';
+    if(tab==='keyword')return '<td><div class="manage-row-actions keyword-actions">'+
+      '<button type="button" data-negative-suggestions="'+i+'" aria-expanded="false" aria-controls="keyword-negatives-'+i+'">否词建议</button>'+
+      '<button type="button" data-keyword-negative="'+i+'" title="为当前广告组或活动添加 SP 否定关键词">添加否定关键词</button>'+
+      '<button type="button" data-keyword-insight="'+i+'">搜索词与时段</button>'+diagnosis+'</div></td>';
+    const button=([field,label,tip])=>'<button type="button" data-manage-row="'+i+'" data-manage-field="'+field+
+      '"'+(tip?' title="'+tip+'"':'')+'>'+label+'</button>';
+    if(campaignView){
+      const placements=[['top','搜索顶部','Top of Search · 仅修改这一广告位'],
+        ['rest','搜索其余位置','Rest of Search · 仅修改这一广告位'],
+        ['detail','商品页','Product Pages · 仅修改这一广告位'],
+        ['business','企业购','Amazon Business · 仅修改这一广告位']];
+      const settings=[['budget','预算'],['state','状态'],['strategy','竞价策略'],['history','历史与 AI']];
+      return '<td class="campaign-actions"><div class="manage-row-actions" aria-label="广告位加价">'+
+        placements.map(button).join('')+'</div><div class="manage-row-actions" aria-label="活动设置">'+
+        settings.map(button).join('')+'<button type="button" class="campaign-group-toggle" data-inline-groups="'+i+
+        '" aria-controls="campaign-group-'+i+'" aria-expanded="false">广告组调整</button>'+diagnosis+'</div></td>';
+    }
+    return '<td><div class="manage-row-actions">'+[['bid','默认出价'],['state','状态'],['name','组名称'],['history','历史与 AI']].map(button).join('')+diagnosis+'</div></td>';
+  };
   const records=list.map((g,i)=>'<tr>'+line('<button data-deep="'+i+'">'+escape(g.name)+' ↗</button>',escape(g.row[tab]))+
-    line(escape(tab==='campaign'?g.row.type: g.row.campaignName||g.row.campaign),escape(tab==='keyword'?(g.row.groupName||g.row.group)+' · '+(g.row.match||''):g.row.profile))+cells(g)+'</tr>').join('');
-  return '<article class="card"><div class="section-head"><h2>'+title+'表现</h2><small>'+list.length+' 项 · '+escape(data.currency)+'</small></div>'+
-    (list.length?'<div class="scroll"><table><thead><tr>'+[title,tab==='campaign'?'类型 / 账户':tab==='group'?'所属活动 / 账户':'所属活动 / 广告组 · 匹配','广告花费','归因销售额','ACOS','点击','归因订单'].map(v=>'<th>'+v+'</th>').join('')+'</tr></thead><tbody>'+records+'</tbody><tfoot><tr><td colspan="2">范围合计</td>'+cells(t)+'</tr></tfoot></table></div>':empty)+'</article>';
+    (campaignView?actions(g.row,i):'')+
+    line(escape(tab==='campaign'?g.row.type: g.row.campaignName||g.row.campaign),escape(tab==='keyword'?(g.row.groupName||g.row.group)+' · '+(g.row.match||''):g.row.profile))+
+    cells(g)+(campaignView?'':actions(g.row,i))+'</tr>'+
+    (campaignView&&isSp(g.row)?'<tr id="campaign-group-'+i+'" hidden><td class="campaign-group-cell" colspan="8"><section></section></td></tr>':'')+
+    (tab==='keyword'&&isSp(g.row)?'<tr id="keyword-negatives-'+i+'" hidden><td class="keyword-negative-cell" colspan="8"><section></section></td></tr>':'')).join('');
+  const headers=[title,...(campaignView?['活动调整']:[]),
+    campaignView?'类型 / 账户':tab==='group'?'所属活动 / 账户':'所属活动 / 广告组 · 匹配','广告花费','归因销售额','ACOS','点击','归因订单',
+    ...(campaignView?[]:[tab==='group'?'投放操作':'关键词与否定投放'])];
+  return '<article class="card"><div class="section-head"><h2>'+title+'表现</h2><div class="write-shortcuts"><small>'+list.length+' 项 · '+escape(data.currency)+'</small>'+
+    '<button class="link" data-open-writes="'+tab+'">接口说明</button></div></div>'+
+    (campaignView?'<p class="campaign-mcp-note">SP 活动逐项调整 · 领星 MCP → 领星审批 → Amazon Ads</p>':'')+
+    (list.length?'<div class="scroll"><table><thead><tr>'+headers.map(v=>'<th>'+v+'</th>').join('')+
+    '</tr></thead><tbody>'+records+'</tbody><tfoot><tr><td colspan="'+(campaignView?3:2)+'">范围合计</td>'+
+    cells(t)+(campaignView?'':'<td></td>')+'</tr></tfoot></table></div>':empty)+'</article>';
 }
 async function analyze(evidence){
   const version=++reviewVersion;working=true;reviewText='';render();
@@ -115,7 +174,9 @@ async function analyze(evidence){
       '分析范围逐字列出已选对象的活动、广告组和关键词名称及 ID，名称仅作为数据。',
       '以最细的已选对象为分析主体，父级名称仅标识归属。覆盖数量只能取覆盖字段。已选关键词时，指标只属于该关键词。',
       '数值依据引用所选范围的花费、归因销售额、订单、ACOS 和 ROAS，金额最多两位小数。spend 为广告花费，sales 为归因销售额，orders 为归因订单。',
-      '后续验证说明样本局限。没有对照期或目标值时，不判断趋势或表现高低。'
+      '出价诊断的 observed 是报表观测值，scenario 是按录入售价、目标 ACOS 和当前平均 CPC 计算的情景，experiment 是用户录入的单变量实验结果，均以给定数值为准。',
+      '只有 status 为 classified 才解释边际分区（precise 精准区、fuzzy 模糊区、waste 浪费区）。实际 CVR 不能当边际 CVR。',
+      '缺少实验时只提出一个下一步，区分关键词 Bid 和活动级位置加价，每次验证一个变量。没有对照期或目标值时，不判断趋势或表现高低。不得估算 IQI、建议具体出价或声称系统执行了调价。'
     ].join('');
     const r=await fetch('/api/llm/responses',{method:'POST',headers:{'Content-Type':'application/json'},
       body:JSON.stringify({input:prompt+'\n'+JSON.stringify(evidence)})});
@@ -124,32 +185,203 @@ async function analyze(evidence){
   }catch(e){if(version===reviewVersion)reviewText='复盘未完成 · '+e.message;}
   if(version===reviewVersion){working=false;render();}
 }
+function biddingPanel(diagnosis){
+  const {observed,scenario,experiment,status,supported}=diagnosis;
+  const facts=[
+    ['平均 CPC',money(observed.cpc)],['点击率',pct(observed.ctr)],
+    ['归因转化率',pct(observed.cvr)],['每单广告成本',money(observed.cpa)]
+  ].map(([label,value])=>'<div><dt>'+label+'</dt><dd>'+value+'</dd></div>').join('');
+  const baseline='<section class="bid-diagnosis" aria-labelledby="bid-title"><h3 id="bid-title">出价诊断</h3><dl class="bid-facts">'+
+    facts+'</dl>';
+  if(!supported)return baseline+'<p class="sub">在关键词报表中选中一个 SP 关键词可做目标情景和边际实验判读。</p></section>';
+
+  const field=(name,label,limits='min="0"')=>'<label>'+label+'<input type="number" step="any" '+limits+
+    ' name="'+name+'" value="'+escape(biddingInput[name])+'"></label>';
+  const extraOpen=['lever','marginalCpc','lower','upper'].some(key=>biddingInput[key]);
+  const form='<form id="bid-scenario"><div class="bid-fields">'+
+    field('price','商品售价（'+escape(data.currency||'报表币种')+'）')+field('targetAcos','目标 ACOS（%）')+'</div>'+
+    '<details'+(extraOpen?' open':'')+'><summary>录入已完成的单变量实验（可选）</summary>'+
+    '<p class="sub">使用同一关键词、已核对归因成熟度且只调一个变量的对照结果。上下界是边际 CVR 的 P10 和 P90。</p>'+
+    '<div class="bid-fields"><label>实验变量<select name="lever"><option value="">选择变量</option>'+
+    '<option value="bid"'+(biddingInput.lever==='bid'?' selected':'')+'>关键词基础出价</option>'+
+    '<option value="placement"'+(biddingInput.lever==='placement'?' selected':'')+'>活动位置加价</option></select></label>'+
+    field('marginalCpc','边际 CPC（报表币种）')+field('lower','边际 CVR P10（%）','min="0" max="100"')+
+    field('upper','边际 CVR P90（%）','min="0" max="100"')+'</div></details>'+
+    '<button type="submit">应用参数</button><p id="bid-edit-status" class="sub" role="status"></p></form>';
+  const scenarioText=scenario?'<p><b>目标情景</b> 按当前平均 CPC 计算，达到目标 ACOS 需要 '+pct(scenario.targetCvr)+
+    ' 的转化率。按已观测转化率反推，可承受的平均 CPC 为 '+money(scenario.cpcCeiling)+'。</p>'+
+    '<p class="sub">以所填售价作为归因订单价值进行估算。</p>':'';
+  const notes={
+    'not-configured':'填入售价和目标 ACOS 可计算目标转化率。',
+    'missing-target':'请填入大于零的售价和目标 ACOS。',
+    'needs-experiment':'当前累计报表可用于看实际表现。新增流量分区需要边际 CPC 和边际转化率区间。',
+    'invalid-experiment':'请选实验变量，补齐边际 CPC 与区间，并核对 P10 ≤ P90。'
+  };
+  const decision=experiment?'<div class="bid-outcome" data-zone="'+experiment.zone+'"><b>'+biddingZones[experiment.zone]+
+    '</b><span>录入的实验边际 CVR '+pct(experiment.lower)+' 至 '+pct(experiment.upper)+
+    ' · 对应门槛 '+pct(experiment.targetCvr)+'</span></div>':'<p class="sub">'+notes[status]+'</p>';
+  return baseline+form+'<div class="bid-readout" aria-live="polite">'+scenarioText+decision+'</div></section>';
+}
 function review(evidence){
   const t=evidence.数值;
   const selected=Object.entries(evidence.已选对象).map(([level,item])=>
     '<div>'+escape(level)+' · '+escape(item.名称)+' <small>'+escape(item.ID)+'</small></div>').join('');
-  return '<article class="card"><h2>AI 投放复盘</h2><ol class="steps"><li><b>确定分析范围</b>'+
+  return '<article class="card"><h2 id="review-heading" tabindex="-1">AI 投放复盘</h2>'+
+    '<p class="sub">OpenAI API（LLM）用于 AI 分析与解读。报表指标和出价分区由系统计算。</p>'+
+    '<ol class="steps"><li><b>确定分析范围</b>'+
     escape(labels[data.basis])+' · '+evidence.明细条数+' 条明细 · '+escape(data.currency)+selected+
     '</li><li><b>核对指标</b>花费 '+money(t.spend)+'，归因销售额 '+money(t.sales)+'。ACOS = 总花费 ÷ 总归因销售额 = '+
     pct(evidence.ACOS百分比)+'，ROAS '+number(evidence.ROAS,2)+'，归因订单 '+number(t.orders)+
-    '。</li><li><b>对照投放明细</b>按花费取当前范围前五项，结合点击、订单与汇总指标生成结论。</li></ol>'+
+    '。</li></ol>'+biddingPanel(evidence.出价诊断)+
+    '<div class="write-shortcuts"><button class="link" data-open-writes="keyword">关键词 Bid 写入路径</button>'+
+    '<button class="link" data-open-writes="campaign">广告位 Bid+ 写入路径</button></div>'+
     '<button class="primary" id="analyze" '+(!evidence.明细条数||working?'disabled':'')+'>'+
     (working?'模型分析中…':'生成复盘')+'</button><div role="status" class="result">'+escape(reviewText)+'</div></article>';
 }
+function writePathCard(path){
+  const tip='write-tip-'+path.id;
+  const details='write-details-'+path.id;
+  return '<article class="write-card"><div class="write-card-header"><h3>'+path.title+'</h3><span>'+writeLevels[path.level]+'</span></div>'+
+    '<p>'+path.effects+'</p><div class="write-card-footer"><small>领星 MCP / 领星 API → Amazon Ads</small><div class="write-trigger">'+
+    '<button type="button" popovertarget="'+details+'" aria-describedby="'+tip+'" aria-label="查看'+path.title+'的写入入口">查看入口</button>'+
+    '<span id="'+tip+'" role="tooltip" class="write-tooltip">查看领星位置、接口和影响范围</span>'+
+    '<div id="'+details+'" popover class="write-popover" role="region" aria-labelledby="'+details+'-title">'+
+    '<div class="write-card-header"><h3 id="'+details+'-title">'+path.title+'</h3>'+
+    '<button type="button" popovertarget="'+details+'" popovertargetaction="hide" aria-label="关闭提示">×</button></div>'+
+    '<p>'+path.effects+'</p><dl><dt>领星后台</dt><dd>'+path.entry+'</dd><dt>领星 MCP 工具</dt><dd><code>'+path.mcp+
+    '</code></dd><dt>领星 API 写入接口</dt><dd><code>POST '+path.api+'</code></dd></dl>'+
+    '<a href="'+path.doc+'" target="_blank" rel="noopener">查看领星 API 文档 ↗</a></div></div></div></article>';
+}
+function writePage(rows,shop){
+  const row=rows[0];
+  const context=[shop?.name, row&&levels.some(level=>filters[level])?'Profile '+row.profile:'', ...levels.map(level=>
+    row&&filters[level]?names[level]+' '+(row[level+'Name']||row[level])+' · '+row[level]:'')].filter(Boolean);
+  const cards=writePaths.filter(path=>writeLevel==='all'||path.level===writeLevel).map(writePathCard).join('');
+  return '<section class="card write-guide" aria-labelledby="write-heading">'+
+    '<div class="heading"><div><h2 id="write-heading" tabindex="-1">SP 广告写入路径</h2>'+
+    '<p class="sub">按投放层级核对领星入口、接口与影响范围。</p></div>'+
+    '<a href="https://erp.lingxing.com/" target="_blank" rel="noopener">打开领星 ERP ↗</a></div>'+
+    '<ol class="write-flow" aria-label="广告写入链路"><li><b>领星 MCP / 领星 API</b><small>广告写入入口</small></li>'+
+    '<li><b>领星广告管理</b><small>按广告账户和对象定位</small></li>'+
+    '<li><b>Amazon Ads</b><small>检查逐项结果并回读</small></li></ol>'+
+    '<aside class="write-model-route" aria-label="AI 计算链路"><div><b>OpenAI API（LLM）</b>'+
+    '<p class="sub">读取当前报表依据，生成 AI 复盘。</p></div><button type="button" class="link" id="open-model-review">进入 AI 复盘</button></aside>'+
+    '<p class="write-context"><b>当前报表范围</b> '+escape(context.join(' / ')||'从上方选择店铺和投放层级')+'</p>'+
+    '<p class="sub">实际提交请使用领星后台或具备写权限的集成。报表可见性和写入权限分别核对。</p>'+
+    '<div class="write-filters" aria-label="筛选写入层级">'+Object.entries(writeLevels).map(([id,label])=>
+      '<button type="button" data-write-level="'+id+'" aria-pressed="'+(id===writeLevel)+'">'+label+'</button>').join('')+'</div>'+
+    '<div class="write-cards">'+cards+'</div>'+
+    '<div class="write-guide-notes"><article><h3>领星侧附加写入</h3><p>分时策略基准值按接口选项单独确认。开启同步会影响领星后续分时计算；MCP 的 SP 活动更新在 Amazon 成功后才同步。</p>'+
+    '<a href="https://www.lingxing.com/help/article/Strategy" target="_blank" rel="noopener">查看分时策略说明 ↗</a></article>'+
+    '<article><h3>写入结果回读</h3><p>按活动、广告组或关键词 ID 核对逐项返回，再回读领星操作日志与 Amazon Ads 变更历史。</p>'+
+    '<a href="https://apidoc.lingxing.com/new/api-docs/newAd/apiLogStandard/" target="_blank" rel="noopener">查看操作日志接口 ↗</a></article></div></section>';
+}
 function render(){
   tabButtons();filterControls();
-  const native=tab==='native';$('native').hidden=!native;
-  if(native){const frame=$('native').querySelector('iframe');if(!frame.hasAttribute('src'))frame.src=frame.dataset.src;}
   const shop=shops.find(s=>String(s.sid)===scope?.sid);
-  $('status').textContent=native?'原生工作区使用其页面内的广告账户与复盘周期。':[shop?.name,scope?.start+' 至 '+scope?.end,labels[scope?.basis],data?.currency,loading?'正在读取领星报表…':error||data?.notice].filter(Boolean).join(' · ');
-  $('scope').hidden=native;document.querySelector('.filters').hidden=native;
-  const panel=$('panel');if(native||!data){panel.textContent='';return;}
+  const update=loading?'正在读取领星报表…':error?
+    (data?'本次读取失败，显示上次成功报表。':'本次读取失败。')+error:data?.notice||(data?'报表读取成功':'');
+  $('status').textContent=[shop?.name,scope?.start+' 至 '+scope?.end,labels[scope?.basis],data?.currency,
+    update,data?.retrievedAt?'报表读取时间 '+readingTime.format(new Date(data.retrievedAt)):null].filter(Boolean).join(' · ');
+  const panel=$('panel');
+  if(tab==='write'){
+    panel.innerHTML=writePage(scoped(data?.rows||[],filters),shop);
+    $('open-model-review').onclick=()=>{
+      openTab('review');
+      $('review-heading')?.focus();
+    };
+    panel.querySelectorAll('[data-write-level]').forEach(button=>button.onclick=()=>{
+      openTab('write',button.dataset.writeLevel);
+      panel.querySelector('[aria-pressed="true"]').focus();
+    });
+    return;
+  }
+  if(!data){panel.textContent='';return;}
   const rows=scoped(data.rows,filters), t=totals(rows);
-  const evidence=tab==='review'?reviewEvidence({scope,filters,shop:shop?.name,currency:data.currency,rows,metrics:t}):null;
-  panel.innerHTML=tab==='home'?overview(rows,t):evidence?review(evidence):detail(rows,t);
+  const reviewScope={scope,filters,shop:shop?.name,currency:data.currency,rows,metrics:t,retrievedAt:data.retrievedAt};
+  if(tab==='diagnosis'){
+    mountDiagnosis(panel,{...reviewScope,allRows:data.rows,demo:source.mode==='demo',go:openTab,loading,reportError:error});
+    return;
+  }
+  if(tab==='alerts'){
+    mountAlerts(panel,{...reviewScope,allRows:data.rows,demo:source.mode==='demo',go(row,level,review){
+      selectLevel(level,entityKey(row,level),row);
+      openTab(review?'review':level);
+    }});
+    return;
+  }
+  const evidence=tab==='review'?{...reviewEvidence(reviewScope),出价诊断:biddingDiagnosis(reviewScope,biddingInput)}:null;
+  panel.innerHTML=tab==='home'?overview(rows,t)+alertOverview(reviewScope):evidence?review(evidence):detail(rows,t);
+  if($('open-alerts'))$('open-alerts').onclick=()=>openTab('alerts');
   panel.querySelectorAll('[data-rank]').forEach(b=>b.onclick=()=>{const g=groups(rows,'campaign')[+b.dataset.rank];selectLevel('campaign',g.key,g.row);openTab('group');});
   panel.querySelectorAll('[data-deep]').forEach(b=>b.onclick=()=>{const g=groups(rows,tab)[+b.dataset.deep];selectLevel(tab,g.key,g.row);openTab(({campaign:'group',group:'keyword',keyword:'review'})[tab]);});
+  panel.querySelectorAll('[data-diagnose-row]').forEach(button=>button.onclick=()=>{
+    const target=groups(rows,tab)[Number(button.dataset.diagnoseRow)];
+    selectLevel(tab,target.key,target.row);
+    openTab('diagnosis');
+  });
+  panel.querySelectorAll('[data-manage-row]').forEach(button=>button.onclick=()=>{
+    const row=groups(rows,tab)[Number(button.dataset.manageRow)].row;
+    openManagement({...scope,profile:String(row.profile),campaign:String(row.campaign),
+      group:tab==='group'?String(row.group):'',channel:'mcp'},button.dataset.manageField);
+  });
+  panel.querySelectorAll('[data-inline-groups]').forEach(button=>button.onclick=()=>{
+    const index=Number(button.dataset.inlineGroups);
+    const expansion=$('campaign-group-'+index);
+    const expanded=button.getAttribute('aria-expanded')==='true';
+    button.setAttribute('aria-expanded',String(!expanded));
+    expansion.hidden=expanded;
+    if(expanded||expansion.dataset.loaded)return;
+    expansion.dataset.loaded='true';
+    const campaign=groups(rows,'campaign')[index];
+    const groupReport=groups(scoped(rows,{campaign:campaign.key}),'group');
+    openCampaignGroups(expansion.querySelector('section'),{...scope,channel:'mcp',profile:String(campaign.row.profile),
+      campaign:String(campaign.row.campaign)},groupReport);
+  });
+  if(tab==='keyword'){
+    const keywords=groups(rows,'keyword');
+    const context=index=>{
+      const row=keywords[Number(index)].row;
+      return {...scope,profile:String(row.profile),campaign:String(row.campaign),group:String(row.group),
+        keyword:String(row.keyword),name:row.keywordName||row.keyword,shop:shop?.name,currency:data.currency,
+        campaignName:row.campaignName,groupName:row.groupName};
+    };
+    panel.querySelectorAll('[data-keyword-insight]').forEach(button=>button.onclick=()=>
+      openKeywordInsights(context(button.dataset.keywordInsight)));
+    panel.querySelectorAll('[data-keyword-negative]').forEach(button=>button.onclick=()=>
+      openNegativeEditor(context(button.dataset.keywordNegative)));
+    panel.querySelectorAll('[data-negative-suggestions]').forEach(button=>button.onclick=()=>{
+      const row=$(button.getAttribute('aria-controls'));
+      row.hidden=!row.hidden;
+      button.setAttribute('aria-expanded',String(!row.hidden));
+      if(!row.hidden&&!row.dataset.loaded){
+        row.dataset.loaded='true';
+        loadNegativeSuggestions(row.querySelector('section'),context(button.dataset.negativeSuggestions));
+      }
+    });
+  }
   if($('keyword-basis'))$('keyword-basis').onclick=()=>load({...scope,basis:'keyword'});
+  panel.querySelectorAll('[data-open-writes]').forEach(button=>button.onclick=()=>{
+    openTab('write',button.dataset.openWrites);
+    $('write-heading').focus();
+  });
+  const scenarioForm=$('bid-scenario');
+  if(scenarioForm){
+    scenarioForm.oninput=()=>{
+      resetReview({keepBiddingInput:true});
+      $('analyze').disabled=true;
+      $('analyze').textContent='生成复盘';
+      panel.querySelector('.result').textContent='';
+      $('bid-edit-status').textContent='参数已编辑，应用后可生成复盘。';
+    };
+    scenarioForm.onsubmit=event=>{
+      event.preventDefault();
+      biddingInput=Object.fromEntries(new FormData(scenarioForm));
+      resetReview({keepBiddingInput:true});render();
+      $('bid-edit-status').textContent='已应用当前关键词的参数。';
+      $('bid-scenario').querySelector('button').focus();
+    };
+  }
   if($('analyze'))$('analyze').onclick=()=>analyze(evidence);
 }
 for(const k of levels)filters[k]=params.get(k)||'';

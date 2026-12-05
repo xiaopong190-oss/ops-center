@@ -67,7 +67,10 @@ export function connections(env=process.env,{fetchImpl=fetch,sourceFactory=globa
   return {
     freightApi:()=>dataClient('api'),
     describe:()=>({selected,providers:Object.keys(settings).map(status)}),
-    source:{...(businessMcp && {report:(...args)=>businessMcp.business(...args)}),trackerTool:(tool,args)=>dataClient('mcp').trackerTool(tool,args),trackerRead,transport:selected.toUpperCase(),
+    source:{...(businessMcp && {report:(...args)=>businessMcp.business(...args)}),
+      ...(businessMcp?.writeAdvertising && {writeAdvertising:(...args)=>businessMcp.writeAdvertising(...args)}),
+      ...(businessMcp?.advertisingApprovalStatus && {advertisingApprovalStatus:ref=>businessMcp.advertisingApprovalStatus(ref)}),
+      trackerTool:(tool,args)=>dataClient('mcp').trackerTool(tool,args),trackerRead,transport:selected.toUpperCase(),
       read:(...args)=>dataClient().read(...args),orderDetails:(...args)=>dataClient().orderDetails(...args),
       convertServiceFee:(...args)=>dataClient().convertServiceFee(...args)},
     async check(id){

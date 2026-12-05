@@ -81,3 +81,18 @@ test('三项全局服务独立验证，数据同步复用连接，模型调用�
   delete env.OPENAI_API_KEY;
   assert.equal((await post('/api/llm/responses',{input:'test'})).status,503);
 });
+
+test('模型 ID 误填密钥时不会出现在连接状态或发送到模型服务',async()=>{
+  const {connections}=await import('./shared/connections.mjs');
+  for(const value of ['key_placeholder','sk-placeholder','test-credential-value']){
+    const providers=connections({OPENAI_MODEL:value,OPENAI_API_KEY:'test-credential-value'},{
+      fetchImpl:()=>assert.fail('无效模型配置不应发起请求')
+    });
+    const status=providers.describe().providers.find(p=>p.id==='llm');
+    assert.equal(status.configured,false);
+    assert.deepEqual(status.missing,['OPENAI_MODEL']);
+    assert.ok(!JSON.stringify(status).includes(value));
+    await assert.rejects(providers.check('llm'),/缺少服务端配置/);
+    await assert.rejects(providers.generate('测试'),/缺少服务端配置/);
+  }
+});

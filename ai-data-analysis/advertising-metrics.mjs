@@ -21,3 +21,19 @@ export function groups(rows,level) {
     .sort((a,b)=>(b.spend??-Infinity)-(a.spend??-Infinity));
 }
 export function ratio(a,b,factor=1) {return Number.isFinite(a)&&b>0 ? a/b*factor : null;}
+
+export function reviewEvidence({scope,filters,shop,currency,rows,metrics}){
+  const names={campaign:'广告活动',group:'广告组',keyword:'关键词'};
+  const selected=Object.fromEntries(levels.filter(level=>filters[level]&&rows.length).map(level=>[
+    names[level],{ID:rows[0][level],名称:rows[0][level+'Name']||rows[0][level]}
+  ]));
+  return {
+    店铺:shop,范围:{...scope},币种:currency,筛选:{...filters},已选对象:selected,
+    覆盖:Object.fromEntries(levels.map(level=>[names[level],groups(rows,level).length])),
+    明细条数:rows.length,数值:metrics,
+    ACOS百分比:ratio(metrics.spend,metrics.sales,100),ROAS:ratio(metrics.sales,metrics.spend),
+    花费前五项:groups(rows,scope.basis==='keyword'?'keyword':'group').slice(0,5).map(g=>({
+      活动:g.row.campaignName||g.row.campaign,组:g.row.groupName||g.row.group,名称:g.name,花费:g.spend,销售:g.sales
+    }))
+  };
+}

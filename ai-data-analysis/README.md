@@ -6,6 +6,12 @@
 
 原生服务、店铺或商品读取失败时，全局同步保留上一次发布的数据。从左上角四宫格打开全局菜单后可同步共享数据。历史演示的浏览器记录、服务费和快照保存在原命名空间。
 
+## 共享 SQLite 数据层
+
+真实服务运行目录使用 `shared-data.sqlite` 保存当前共享快照、可按店铺与商品查询的明细、上游报表缓存及调用计数。演示目录使用独立的 `shared-data-demo.sqlite`。已有 `workspace.json` 与广告汇总会在首次读取时导入。模块仍使用原接口和计算口径。SQLite 文件与真实经营数据一起备份，禁止提交到 Git。
+
+首页和广告页可复用同账户、同周期的商品广告报表请求。广告页完整读完报表后，新品跟踪才可以用本库按 ASIN 或 SKU 取其切片，缺少完整报表时继续按原范围查询领星。缓存按来源、工具及完整业务参数隔离，西柚按需结果缓存 24 小时，新品指定“刷新”仍可请求上游。领星优先 MCP，受限时对已验证有同口径的报表切换 API；缺少同口径接口时保留原有范围与错误状态。西柚和领星分析输入使用同一数据版本时仍由各模块独立计算。
+
 ## 真实领星接入
 
 使用 Node.js 22+，运行 node --env-file=/path/to/order-system/.env ai-data-analysis/shared/server.mjs，在 4188 端口访问 /system/。LINGXING_TRANSPORT 选 api 或 mcp。API 使用 LINGXING_APP_ID、LINGXING_APP_SECRET 和领星已授权的出口 IP。

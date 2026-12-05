@@ -1,3 +1,7 @@
+import {matchesProduct, parseProductScope, productKeys, projectProductFinance, projectProductOrders,
+  projectProductWarehouse, refineProductScope, validSid, validSku} from '../product-scope.mjs';
+import {openSharedData} from './shared-data.mjs';
+import {sharedLingxingSource,sharedXiyouSource} from './shared-data-source.mjs';
 import {readAdvertising,readAdvertisingSummary} from './advertising-report.mjs';
 import {advertisingManagement} from './advertising-management.mjs';
 import {keywordEvidence} from './advertising-keyword-evidence.mjs';
@@ -37,9 +41,12 @@ for (const asset of ['advertising.css','advertising.js','advertising-metrics.mjs
   'advertising-alert-rules.mjs','advertising-alert-ui.mjs','advertising-diagnosis.mjs','advertising-diagnosis-ui.mjs','advertising-aba-ui.mjs']) systemFiles.add(asset);
 systemFiles.add('tracker-trends.mjs');
 systemFiles.add('tracker-intelligence.mjs');
-export function service({directory,providers=connections(),client=providers.source,demo=false,loadModel,trackerClock,orderClock,orderPause,
-  warehouseDirectory=process.env.WAREHOUSE_DATA_DIR,warehouseSource,warehouseOrders,warehouseNow,enableWarehouseScheduler=true}) {
+for (const asset of ['product-scope.mjs','product-navigation.js','product-navigation.css']) systemFiles.add(asset);
+export function service({directory,providers=connections(),client=providers.source,demo=false,loadModel,collectSharedModel,trackerClock,orderClock,orderPause,
+  warehouseDirectory=process.env.WAREHOUSE_DATA_DIR,warehouseSource,warehouseOrders,warehouseNow,enableWarehouseScheduler=true,refreshIntervalMs=0,xiyouSource}) {
+  const sharedData=openSharedData(directory,{demo});
   const logistics=createLogisticsRouter({directory,client:providers?.source?.report ? providers.source : client,providers,demo});
+  if(!demo && client)client=sharedLingxingSource(client,sharedData);
   const advertising=advertisingManagement({directory,providers,client,demo});
   const keywords=keywordEvidence({client,demo});
   const alerts=alertEvidence({client,demo});
@@ -56,7 +63,7 @@ export function service({directory,providers=connections(),client=providers.sour
     const tmp=join(directory,randomUUID()+'.tmp');
     await writeFile(tmp,JSON.stringify(value),{mode:0o600});await rename(tmp,join(directory,file));
   }
-  const xiyou=demo?null:localXiyouMarket(directory);
+  const xiyou=demo?null:sharedXiyouSource(xiyouSource??localXiyouMarket(directory),sharedData);
   const listSnapshots=()=>readdir(directory).catch(error=>{if(error.code==='ENOENT')return [];throw error;});
   const abaKeywords=xiyou?advertisingAbaKeywords({read:readJson,write:persist,list:listSnapshots,xiyou}):null;
   const abaSchedule=abaKeywords?createAbaSchedule({store:abaKeywords,read:readJson,write:persist}):null;
@@ -65,7 +72,10 @@ export function service({directory,providers=connections(),client=providers.sour
   let adsRefresh,adsCache,adsAttempt=0,adsError=null;
   async function advertisingSummary(){
     await initialize();
-    if(!adsCache)adsCache=await readJson('advertising-summary.json').catch(e=>{if(e.code!=='ENOENT')throw e;return null;});
+    if(adsCache===undefined){
+      adsCache=sharedData.get('advertising-summary')??await readJson('advertising-summary.json').catch(e=>{if(e.code!=='ENOENT')throw e;return null;});
+      if(adsCache)sharedData.save('advertising-summary',adsCache);
+    }
     const now=Date.now(),day=t=>new Date(t).toISOString().slice(0,10);
     const from=day(now-6*86400000),to=day(now);
     if(!demo && !adsRefresh && (!adsCache || adsCache.to!==to || now-Date.parse(adsCache.retrievedAt)>30*60000) && now-adsAttempt>60000){
@@ -74,7 +84,7 @@ export function service({directory,providers=connections(),client=providers.sour
       adsRefresh=(async()=>{
         const rows=await readAdvertisingSummary(client,shops,from,to);
         const result={from,to,rows,retrievedAt:new Date().toISOString()};
-        await persist('advertising-summary.json',result);adsCache=result;adsError=null;
+        sharedData.save('advertising-summary',result);adsCache=result;adsError=null;
       })().catch(e=>{adsError=e.message;}).finally(()=>{adsRefresh=null;});
     }
     return {snapshot:adsCache,refreshing:Boolean(adsRefresh),error:adsError};
@@ -95,10 +105,10 @@ export function service({directory,providers=connections(),client=providers.sour
       return {shops,rows,from,to,transport:client.transport||'API',...(demo?{demoCatalogVersion:3,products:client.products,performance:demoPerformance(client.products,rows)}:{})};
     }
     try{
-      const model=loadModel?await loadModel():await readOrders();
+      const model=collectSharedModel?await collectSharedModel(client):loadModel?await loadModel():await readOrders();
       const syncedAt=new Date().toISOString();
       const master={...model,syncedAt,orderSyncedAt:model.orderSyncedAt??syncedAt,mode:demo?'demo':'live'};
-      await persist('workspace.json',master);
+      sharedData.saveWorkspace(master);
       published=master;
       lastError=null;
     }catch(e){
@@ -112,8 +122,12 @@ export function service({directory,providers=connections(),client=providers.sour
   }
   function initialize(){
     return initializing??=(async()=>{
-      try {published=await readJson('workspace.json');}
-      catch(e){if(e.code!=='ENOENT')throw e;}
+      published=sharedData.workspace();
+      if(!published){
+        try {published=await readJson('workspace.json');}
+        catch(e){if(e.code!=='ENOENT')throw e;}
+        if(published)sharedData.saveWorkspace(published);
+      }
       if(!published || (demo && published.demoCatalogVersion!==(loadModel?5:3)))await synchronize();
     })();
   }
@@ -129,26 +143,61 @@ export function service({directory,providers=connections(),client=providers.sour
     const operatorNames=[...new Set([...(master.products||[]),...(master.rows||[])].map(row=>row.operatorName).filter(Boolean))];
     return {shops,mode,dataset,transport,from,to,syncedAt,error,syncError,operatorNames,trackerScoped:true};
   }
+  function productMetadata(row) {
+    const shop=published.shops.find(shop=>String(shop.sid)===String(row.sid));
+    return {sid:String(row.sid),sku:row.sku,asin:String(row.asin).toUpperCase(),
+      shop:shop?.name||String(row.sid),site:shop?.site||row.site||'',name:row.name||row.productName||'',
+      operator:row.operatorName||''};
+  }
+  function productFocus(params) {
+    const scope=parseProductScope(params);
+    if (!scope || scope.error) return scope;
+    const product=sharedData.resolveProduct(scope);
+    if (!product || !published.shops.some(shop=>String(shop.sid)===scope.sid))
+      return {error:'共享数据中没有这个店铺、ASIN 和 SKU 组合，请重新选择。'};
+    return {...productMetadata(product),skuUnique:product.skuUnique,asinUnique:product.asinUnique};
+  }
+  const json=payload=>JSON.stringify(payload).replaceAll('<','\\u003c');
+  const focusScript=focus=>'<script>window.productFocus='+json(focus)+';</script>';
+  const focusAssets='<link rel="stylesheet" href="/system/product-navigation.css">'+
+    '<script type="module" src="/system/product-navigation.js"></script>';
+  function scopeWarehouse(master, focus) {
+    if (!focus) return master;
+    const {warehouseTabs,warehouseVersion,warehouseDetailTabs,warehouseNativeReview,...rest}=master;
+    focus=refineProductScope(focus,master.warehouse);
+    return {...rest,shops:master.shops?.filter(row=>String(row.sid)===focus.sid),
+      rows:master.rows?.filter(row=>matchesProduct(row,focus)),
+      products:master.products?.filter(row=>matchesProduct(row,focus)),
+      warehouse:projectProductWarehouse(master.warehouse,focus),
+      finance:projectProductFinance(master.finance,focus)};
+  }
   const warehouseRuntime=warehouseDirectory&&createWarehouseRuntime({directory:warehouseDirectory,getMaster:workspace,
     providers,loadOrders:warehouseOrders,now:warehouseNow,
-    openBusiness:warehouseSource??(process.env.LINGXING_MCP_URL?openWarehouseBusiness:undefined)});
-  async function bootstrap(page){
-    const master=await workspace();
+    openBusiness:warehouseSource??(process.env.LINGXING_MCP_URL?openWarehouseBusiness:undefined),
+    projectWorkspace:(master,url)=>scopeWarehouse(master,productFocus(url.searchParams)),
+    productBootstrap:url=>focusScript(productFocus(url.searchParams))+focusAssets});
+  async function bootstrap(page,params,{board=false}={}){
+    let master=await workspace();
+    let focus=productFocus(params);
     if (page === 'home.html' || page === 'finance.html') {
       const warehouse = warehouseProjection(master);
       const finance = financeProjection(master,warehouse.facts);
       if (page === 'home.html') {
         master.warehouseHighlights = warehouse.highlights;
         master.financeHighlights = financeHighlights(finance);
-      } else master.finance = finance;
+      } else {
+        focus=refineProductScope(focus,warehouse.facts);
+        master.finance=projectProductFinance(finance,focus);
+      }
     }
+    if (page==='Main.dc.html') master=projectProductOrders(master,focus);
+    const navigation=focusScript(focus)+(board?'':focusAssets);
     if (page==='warehouse.html') {
       const {mode,dataset,transport,syncedAt,syncError}=master;
-      const navigation=JSON.stringify({mode,dataset,transport,syncedAt,syncError}).replaceAll('<','\\u003c');
-      return '<script>window.systemNavigationData='+navigation+';</script>';
+      return navigation+'<script>window.systemNavigationData='+json({mode,dataset,transport,syncedAt,syncError})+';</script>';
     }
-    const data=JSON.stringify(page==='tracker.html'?trackerMeta(master):master).replaceAll('<','\\u003c');
-    return '<script>window.systemData='+data+';window.trackerSourceMode=window.systemData.mode;</script>';
+    const data=json(page==='tracker.html'?trackerMeta(master):master);
+    return navigation+'<script>window.systemData='+data+';window.trackerSourceMode=window.systemData.mode;</script>';
   }
   async function savedRanges(){
     let files=[];
@@ -277,8 +326,47 @@ export function service({directory,providers=connections(),client=providers.sour
       }
       if(path==='/api/advertising/report' && req.method==='GET'){
         if(req.headers['sec-fetch-site']==='cross-site') return send(403,{error:'需要同源请求'});
-        try {return send(200,await readAdvertising(published,client,Object.fromEntries(url.searchParams)));}
+        const focus=productFocus(url.searchParams);
+        if(focus?.error)return send(422,{error:focus.error});
+        const query=Object.fromEntries(url.searchParams);
+        if(focus && (query.sid!==focus.sid || query.basis!=='product'))
+          return send(422,{error:'商品联查需要对应店铺的商品广告报表'});
+        try {
+          const report=await readAdvertising(published,client,query);
+          if(focus){
+            report.rows=report.rows.filter(row=>matchesProduct({...row,sid:query.sid},focus));
+            if(!report.rows.length&&!report.notice)report.notice='所选报表中暂无可归属到该商品的广告记录';
+          }
+          return send(200,report);
+        }
         catch(e){return send(e.status===422?422:502,{error:e.message});}
+      }
+      if(path==='/api/workspace/products' && req.method==='GET'){
+        if(req.headers['sec-fetch-site']==='cross-site')return send(403,{error:'仅支持系统内访问'});
+        const query=url.searchParams.get('q'), sid=url.searchParams.get('sid')||'';
+        if(!validSku(query) || (sid && !validSid(sid)))return send(400,{error:'请填写有效的 ASIN 或 SKU'});
+        if(!published.syncedAt)return send(503,{error:'等待共享商品目录同步'});
+        const {items,more}=sharedData.searchProducts(query,sid);
+        return send(200,{items:items.map(productMetadata),more});
+      }
+      if(path==='/api/workspace/product-shipments' && req.method==='GET'){
+        if(req.headers['sec-fetch-site']==='cross-site')return send(403,{error:'仅支持系统内访问'});
+        const focus=productFocus(url.searchParams);
+        if(!focus || focus.error)return send(422,{error:focus?.error||'请选择商品'});
+        const end=published.to;
+        if(!end || (!demo && !client?.trackerTool))return send(503,{error:'商品货件明细暂不可用'});
+        try{
+          const detail=demo?[]:await loadTrackerShipments(client.trackerTool,{sid:focus.sid,field:'asin',value:focus.asin,end});
+          const rows=detail.filter(row=>row[3]===focus.sku);
+          const ids=[...new Set(rows.map(row=>row[0]).filter(id=>typeof id==='string'&&id))];
+          const expenses=ids.length?logistics.store.listShipments({sid:focus.sid,fbaShipmentIds:ids,limit:ids.length}).items
+            .map(row=>({id:row.fbaShipmentId,currency:row.expense.currency,total:row.expense.total})): [];
+          return send(200,{end,rows,expenses,demo});
+        }catch{return send(502,{error:'读取领星货件商品明细失败，请稍后重试'});}
+      }
+      if(path==='/api/service-orders/workspace' && req.method==='GET' && productKeys.some(key=>url.searchParams.has(key))){
+        if(req.headers['sec-fetch-site']==='cross-site')return send(403,{error:'仅支持系统内访问'});
+        return send(200,projectProductOrders(await workspace(),productFocus(url.searchParams)));
       }
       if(await orders.handle(req,path,send))return;
       if(warehouseRuntime && await warehouseRuntime.handle(req,url,send))return;
@@ -339,7 +427,9 @@ export function service({directory,providers=connections(),client=providers.sour
         const end=to||(fresh?today:published.to),days=range==='4w'?28:84;
         const cutoff=new Date(Date.parse(end)-(days-1)*86400000).toISOString().slice(0,10);
         if(fresh && !from && range==='all' && Date.parse(end)-Date.parse(published.from)>91*86400000)return send(400,{error:'领星产品表现单次最多查询 92 天，请选择近 4 周或近 12 周'});
-        const result=await trackerReport({sid,sku,asin,range,fresh,from,end,cutoff,refresh:url.searchParams.get('refresh')==='1'});
+        const refresh=url.searchParams.get('refresh')==='1';
+        const collect=()=>trackerReport({sid,sku,asin,range,fresh,from,end,cutoff,refresh});
+        const result=await (refresh?sharedData.refresh(collect):collect());
         return send(result.status,result.body);
       }
       if(path==='/api/tracker/product' && req.method==='GET'){
@@ -348,26 +438,23 @@ export function service({directory,providers=connections(),client=providers.sour
         const master=published;
         if(!master.syncedAt)return send(503,{error:lastError||'等待全局领星数据同步'});
         const byAsin=url.searchParams.get('byAsin')==='1' && /^[A-Z0-9]{10}$/.test(asin||'');
-        const matches=item=>String(item.sid)===sid && (byAsin || item.sku===sku) && (!asin || item.asin===asin);
-        const products=(master.products||[]).filter(matches);
-        const rows=(master.rows||[]).filter(matches);
+        const {products,rows,performance}=sharedData.product({sid,sku,asin,byAsin});
         if(new Set([...products,...rows].map(item=>item.asin).filter(Boolean)).size>1)
           return send(409,{error:'同店铺 SKU 对应多个 ASIN，请在编辑信息中指定 ASIN'});
-        const ids=new Set(products.map(p=>p.id));
-        return send(200,{products,rows,performance:(master.performance||[]).filter(r=>ids.has(r.linkId))});
+        return send(200,{products,rows,performance});
       }
       if(path==='/api/workspace' && req.method==='GET'){
         if(req.headers['sec-fetch-site']==='cross-site')return send(403,{error:'仅支持系统内访问'});
         const master=await workspace();
         const {facts:warehouse}=warehouseProjection(master);
-        return send(200,{...master,warehouse,finance:financeProjection(master,warehouse)});
+        return send(200,scopeWarehouse({...master,warehouse,finance:financeProjection(master,warehouse)},productFocus(url.searchParams)));
       }
       if (req.method==='GET' && (path==='/' || path==='/system')) {
         res.writeHead(302,{Location:'/system/'});return res.end();
       }
       if (req.method==='GET' && path==='/system/board') {
         const page=await readFile(trackerPage,'utf8');
-        return send(200,'<!doctype html><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">'+await bootstrap('tracker.html')+page,'text/html; charset=utf-8');
+        return send(200,'<!doctype html><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">'+await bootstrap('tracker.html',url.searchParams,{board:true})+page,'text/html; charset=utf-8');
       }
       if (req.method==='GET' && path==='/system/growth.html') {
         res.writeHead(302,{Location:'/system/tracker.html'});return res.end();
@@ -378,7 +465,12 @@ export function service({directory,providers=connections(),client=providers.sour
         const type=file.endsWith('.css')?'text/css':/\.m?js$/.test(file)?'application/javascript':'text/html';
         let asset=await readFile(new URL('../'+file,import.meta.url));
         if(file==='home.html' || file==='warehouse.html' || file==='finance.html' || file==='Main.dc.html' || file==='advertising.html' || file==='tracker.html' || file==='logistics.html'){
-          asset=asset.toString().replace('<head>','<head>'+await bootstrap(file));
+          asset=asset.toString().replace('<head>','<head>'+await bootstrap(file,url.searchParams));
+          if (file==='tracker.html') {
+            const boardParams=new URLSearchParams();
+            for(const key of productKeys)for(const value of url.searchParams.getAll(key))boardParams.append(key,value);
+            if(boardParams.size)asset=asset.replace('src="./board"','src="./board?'+boardParams.toString().replaceAll('&','&amp;')+'"');
+          }
         }
         return send(200,asset,type+'; charset=utf-8');
       }
@@ -425,7 +517,16 @@ export function service({directory,providers=connections(),client=providers.sour
     } catch(error) {return send(502,{error:error.code?'共享快照读写失败':error.message});}
   });
   server.once('listening',()=>initialize().then(()=>orders.start()).catch(error=>console.error('共享数据初始化失败',error.message)));
-  server.once('close',()=>{orders.close();logistics.close();});
+  server.once('close',()=>{orders.close();logistics.close();sharedData.close();});
+  if(!demo && refreshIntervalMs>0)server.once('listening',()=>{
+    const tick=()=>initialize().then(async()=>{
+      if(!published.syncedAt || Date.now()-Date.parse(published.syncedAt)>=refreshIntervalMs)await synchronize();
+      await advertisingSummary();
+    }).catch(error=>console.error('共享数据定时刷新失败',error.message));
+    const timer=setInterval(tick,refreshIntervalMs);
+    timer.unref();
+    server.once('close',()=>clearInterval(timer));
+  });
   if(abaSchedule)server.once('listening',()=>{
     const tick=()=>abaSchedule.tick().catch(()=>console.error('西柚 ABA 周报同步状态读取或保存失败'));
     const timer=setInterval(tick,15*60_000),startup=setTimeout(tick,2500);

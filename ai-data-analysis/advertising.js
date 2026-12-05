@@ -1,3 +1,4 @@
+import {productKeys} from './product-scope.mjs';
 import {biddingDiagnosis,biddingZones,entityKey,groups,levels,ratio,reviewEvidence,scoped,totals} from './advertising-metrics.mjs';
 import {writeLevels,writePaths} from './advertising-write-paths.mjs';
 import {openCampaignGroups,openManagement} from './advertising-management-ui.mjs';
@@ -11,10 +12,13 @@ const $=id=>document.getElementById(id);
 const escape=s=>String(s??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 const names={home:'投放大盘',alerts:'预警中心',campaign:'广告活动',group:'广告组',keyword:'关键词',diagnosis:'商品与类目诊断',review:'AI 复盘',write:'接口说明'};
 const source=window.systemData||{}, shops=source.shops||[], params=new URLSearchParams(location.search);
+const focus=window.productFocus;
+const isScoped=Boolean(focus);
+const scopedTabs=['home','review'];
 const filters={campaign:'',group:'',keyword:''};
 const isSp=row=>['sp','sponsoredproducts'].includes(String(row.type).toLowerCase().replace(/[^a-z]/g,''));
 const linkableViews=['alerts','campaign','group','keyword','diagnosis','review','write'];
-let tab=linkableViews.includes(params.get('view'))?params.get('view'):'home';
+let tab=(isScoped?scopedTabs:linkableViews).includes(params.get('view'))?params.get('view'):'home';
 let writeLevel=Object.hasOwn(writeLevels,params.get('writeLevel'))?params.get('writeLevel'):'all';
 let data=null, scope=null, reviewVersion=0, reviewText='', working=false, error='', loading=false;
 let reviewAba=null;
@@ -29,7 +33,9 @@ const pct=v=>Number.isFinite(v)?number(v,2)+'%':'—';
 const readingTime=new Intl.DateTimeFormat('zh-CN',{year:'numeric',month:'2-digit',day:'2-digit',
   hour:'2-digit',minute:'2-digit',second:'2-digit',timeZoneName:'short',hourCycle:'h23'});
 const refreshReport=createAdvertisingRefresh(async next=>{
-  const response=await fetch('/api/advertising/report?'+new URLSearchParams(next));
+  const query=new URLSearchParams(next);
+  for (const key of productKeys) for (const value of params.getAll(key)) query.append(key,value);
+  const response=await fetch('/api/advertising/report?'+query);
   const body=await response.json().catch(()=>null);
   if(!response.ok)throw Object.assign(Error(body?.error||'广告报表读取失败'),{status:response.status});
   return body;
@@ -62,14 +68,23 @@ if(params.has('sid')){
 $('end').value=(/^\d{4}-\d{2}-\d{2}$/.test(params.get('end')) && Number.isFinite(Date.parse(params.get('end')))?params.get('end'):'')||source.to||new Date().toISOString().slice(0,10);
 $('start').value=params.get('start')||(source.mode==='demo'?source.from:new Date(Date.parse($('end').value||source.to||Date.now())-29*86400000).toISOString().slice(0,10));
 $('basis').value=params.get('basis')==='product'||source.mode==='demo'&&params.get('basis')!=='keyword'?'product':'keyword';
+if(isScoped){
+  if(focus.sid)$('shop').value=focus.sid;
+  $('shop').disabled=true;
+  $('basis').value='product';
+  $('basis').disabled=true;
+  if(!params.get('start')&&source.from)$('start').value=source.from;
+}
 function tabButtons(){
   $('tabs').replaceChildren();
   for(const [id,label] of Object.entries(names)){
+    if(isScoped&&!scopedTabs.includes(id))continue;
     const b=document.createElement('button');b.textContent=label;b.setAttribute('aria-current',id===tab?'page':'false');
     b.onclick=()=>openTab(id);$('tabs').append(b);
   }
 }
 function openTab(id,level='all'){
+  if(isScoped&&!scopedTabs.includes(id))return;
   tab=id;
   const url=new URL(location.href);
   if(linkableViews.includes(id))url.searchParams.set('view',id);
@@ -319,7 +334,10 @@ function render(){
     return;
   }
   const evidence=tab==='review'?{...reviewEvidence(reviewScope),出价诊断:biddingDiagnosis(reviewScope,biddingInput)}:null;
-  panel.innerHTML=tab==='home'?overview(rows,t)+alertOverview(reviewScope):evidence?review(evidence):detail(rows,t);
+  panel.innerHTML=tab==='home'?overview(rows,t)+(isScoped?'':alertOverview(reviewScope)):evidence?review(evidence):detail(rows,t);
+  if(isScoped){
+    panel.querySelectorAll('[data-open-writes], [data-rank]').forEach(button=>button.replaceWith(document.createTextNode(button.textContent)));
+  }
   const abaContext=source.mode!=='demo'&&scope.basis==='keyword'&&['keyword','review'].includes(tab)?
     {scope,keyword:filters.keyword?rows[0]?.keywordName:''}:null;
   if(abaContext&&(tab==='keyword'||abaContext.keyword)){

@@ -475,6 +475,22 @@ function focusProduct(id){state.sel=id;try{localStorage.setItem('xp-focus-produc
 
 /* ---------- helpers ---------- */
 const esc=s=>String(s==null?'':s).replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+let sharedProductScope;
+const trackerProductFocus=window.productFocus;
+if(window.trackerSourceMode)import('/system/product-scope.mjs').then(module=>{
+  sharedProductScope=module;
+  render(true);
+}).catch(()=>{});
+function trackerProductActions(link){
+  if(!link || !sharedProductScope)return '';
+  const {productRoutes,productUrl,validSid,validAsin,validSku,normalizeAsin}=sharedProductScope;
+  const sid=String(link.sid||''), sku=link.sku, asin=normalizeAsin(link.asin||productFor(link)?.asin);
+  if(!validSid(sid)||!validSku(sku)||!validAsin(asin))return '';
+  const identity={sid,sku,asin};
+  return '<nav class="controls" aria-label="当前新品的关联模块">'+
+    ['advertising.html','Main.dc.html','warehouse.html','finance.html','logistics.html'].map(page=>
+      '<a class="btn" target="_top" href="'+esc(productUrl(page,identity))+'">'+esc(productRoutes[page])+'</a>').join('')+'</nav>';
+}
 const num=x=>typeof x==='number'&&isFinite(x);
 const short=d=>d&&d.length>=10?d.slice(5):(d||'');
 const currencyLabel=()=>{const p=productFor(state.links.find(l=>l.id===state.sel));return p?p.currency+' ':'¥';};
@@ -633,7 +649,13 @@ const axMoney=v=>Math.abs(v)>=10000?(v/10000).toFixed(Math.abs(v)%10000?1:0)+'�
 const axPct=v=>(v*100).toFixed(Math.abs(v)<0.1&&v!==0?1:0)+'%';
 function tipFor(l,r){const c=perfCalc(l,[r]);
   return `${r.from} ~ ${r.to||''}\n销售额 ${moneyS(c.S.sales)} · ${c.S.units} 件\n净利润 ${moneyS(c.net)}\nTACoS ${pct(c.tacos)} · 保本 ${pct(c.beTacos)}\nCPA ${money2(c.cpa)} · CVR ${pct(c.cvr)}\n退货率 ${pct(c.retRate)}`;}
-function trackerQuery(l){return l.sid&&l.sku?new URLSearchParams({sid:l.sid,sku:l.sku,...(l.byAsin?{byAsin:'1'}:{}),...(l.asin?{asin:l.asin}:{})}).toString():'';}
+function trackerQuery(l){
+  if(trackerProductFocus&&!trackerProductFocus.error){
+    const {sid,sku,asin}=trackerProductFocus;
+    return new URLSearchParams({sid,sku,asin}).toString();
+  }
+  return l.sid&&l.sku?new URLSearchParams({sid:l.sid,sku:l.sku,...(l.byAsin?{byAsin:'1'}:{}),...(l.asin?{asin:l.asin}:{})}).toString():'';
+}
 function productFor(l){return window.systemData?.products?.find(p=>p.id===l?.id||(p.sid===l?.sid&&p.sku===l?.sku&&(!l.asin||l.asin===p.asin)));}
 function norm(id,raw){
   const d=merge(defaults(),raw||{});d.id=id;
@@ -765,7 +787,9 @@ const stageOf=(view,s)=>view==='logistics'?(s.ship.tone==='done'?s.port:s.ship):
 /* ---------- data ---------- */
 function ownerNames(value){return String(value||'').split(/[、,，;；]/).map(n=>n.trim()).filter(Boolean);}
 function filtered(){
-  return state.links.filter(l=>(!state.f.owner||ownerNames(l.owner).includes(state.f.owner))&&(!state.f.site||l.site===state.f.site))
+  return state.links.filter(l=>(!trackerProductFocus ||
+    sharedProductScope?.matchesProduct({...l,asin:l.asin||productFor(l)?.asin},trackerProductFocus)) &&
+    (!state.f.owner||ownerNames(l.owner).includes(state.f.owner))&&(!state.f.site||l.site===state.f.site))
     .sort((a,b)=>(a.sku+acct(a)).localeCompare(b.sku+acct(b)));
 }
 function current(L){let l=L.find(x=>x.id===state.sel);if(!l&&L.length){l=L[0];state.sel=l.id;}return l;}
@@ -818,8 +842,13 @@ function render(force){
   }
   document.body.classList.toggle('orbit',state.view==='360');
   document.body.classList.toggle('tracker-v2',uiVersion==='v2');
-  app.innerHTML=header()+(state.live||!state.loaded?'':'<div class="banner">没有连上共享存储，当前修改只在这个窗口里，刷新后会丢失。</div>')
-    +(state.adding?addForm():'')+(state.view==='overview'?overview(L):stageView(L));
+  const focusedProduct=current(L);
+  const linkedEmpty=trackerProductFocus&&state.loaded&&!L.length
+    ? (trackerProductFocus.error
+      ? emptyBox('商品关联不可用',trackerProductFocus.error)
+      : emptyBox('新品跟踪尚无匹配记录','选定商品可手动登记为新品。',true)) : '';
+  app.innerHTML=header()+trackerProductActions(focusedProduct)+(state.live||!state.loaded?'':'<div class="banner">没有连上共享存储，当前修改只在这个窗口里，刷新后会丢失。</div>')
+    +(state.adding?addForm():'')+(linkedEmpty||(state.view==='overview'?overview(L):stageView(L)));
   ensureNames();
 }
 function ensureNames(){
@@ -849,6 +878,9 @@ function linkAsin(value){
 function syncScope(l){return JSON.stringify([l.sid,l.asin||'',l.sku]);}
 function syncControl(modern=false){
   if(!window.trackerSourceMode)return '';
+  if(window.productFocus?.asinUnique===false){
+    return '<p class="hint" role="status">同店 ASIN 对应多个 SKU。经营报表按 ASIN 汇总，当前只显示可归属的共享商品数据。</p>';
+  }
   const l=current(filtered()), busy=l&&syncPending.has(l.id);
   const choices=l&&asinChoices.get(syncScope(l));
   const choose=choices?'<label>跟踪链接 <select class="in" data-choose-asin><option value="">请选择 ASIN</option>'+choices.map(x=>'<option value="'+esc(x.asin)+'">'+esc(x.asin+' · '+x.msku)+'</option>').join('')+'</select></label>':'';
@@ -913,7 +945,7 @@ async function syncAllTracked(){
   }finally{batchRunning=false;render(true);}
 }
 function syncLink(selection,background=false,l=current(filtered()),refresh=false){
-  if(!l?.sid)return;
+  if(!l?.sid||window.productFocus?.asinUnique===false)return;
   selection??=reportSelection(l);
   const active=linkRuns.get(l.id),scope=syncScope(l),request=reportKey(l,selection);
   const snap=syncedReport(l);
@@ -974,13 +1006,14 @@ async function saveTrackerResult(id,scope,range,result){
 }
 const beijingTime=v=>new Intl.DateTimeFormat('zh-CN',{timeZone:'Asia/Shanghai',month:'numeric',day:'numeric',hour:'2-digit',minute:'2-digit',hourCycle:'h23'}).format(new Date(v));
 function scheduleHint(l){
-  if(window.trackerSourceMode!=='live'||!l)return '';
+  if(window.trackerSourceMode!=='live'||!l||window.productFocus)return '';
   const status=scheduleStatus.get(l.id);
   const note=status?.running?'自动取数中':status?.next?(status.error?'下次重试 ':'下次自动取数 ')+beijingTime(status.next)+'（北京时间）':
     status?'固定历史周期 · 可手动更新':'自动取数 05:30 / 16:30（北京时间）';
   return [note,status?.error,scheduleError].filter(Boolean).join(' · ');
 }
 async function refreshTrackerSchedule(force=false){
+  if(window.productFocus)return;
   if(window.trackerSourceMode!=='live'||!state.loaded||!state.live)return;
   if(scheduleBusy){if(!force)scheduleQueued=true;return;}
   if(!scheduleBoard){
@@ -1057,10 +1090,11 @@ function header(){
 }
 
 function addForm(){
-  const f=(id,label,ph,req,type)=>`<label class="fact" for="add-${id}">${label}<input class="in" id="add-${id}" name="${id}" type="${type||'text'}" placeholder="${esc(ph)}"${req?' required':''}></label>`;
+  const seed=trackerProductFocus?.error?null:trackerProductFocus;
+  const f=(id,label,ph,req,type)=>`<label class="fact" for="add-${id}">${label}<input class="in" id="add-${id}" name="${id}" type="${type||'text'}" placeholder="${esc(ph)}" value="${esc(seed?.[id]||'')}"${req?' required':''}></label>`;
   return `<form class="panel addbox" data-form="add">
   <div class="ph"><h2>新增链接</h2><span class="hint">一个 SKU 在一个帐号 / 店铺 / 站点下算一条链接</span></div>
-  <div class="facts">${window.trackerSourceMode?f('productUrl','Amazon 产品链接','粘贴含 ASIN 的商品详情页链接'):''}${f('sku',window.trackerSourceMode?'SKU（未填链接时必填）':'SKU *','如 TCQ100',!window.trackerSourceMode)}${window.systemData?.trackerScoped?f('asin','ASIN','选填，用于区分同店铺 SKU'):''}${f('name','品名','如 探测器')}${f('account','帐号','如 烈森拓创')}${window.systemData?`<label class="fact">店铺 / 站点<select name="sid" required><option value="">选择店铺</option>${window.systemData.shops.map(s=>`<option value="${esc(s.sid)}">${esc(s.name)} · ${esc(s.site)} · ${esc(s.sid)}</option>`).join('')}</select></label>`:f('store','店铺','如 HS')+f('site','站点 *','如 US / UK / DE',true)}${window.trackerSourceMode?fact('负责运营',ownerPicker()):f('owner','负责运营','如 stella')}${f('launchDate','计划上架日','', false,'date')}${f('issue','当前问题点','如 缺红人视频')}</div>
+  <div class="facts">${window.trackerSourceMode?f('productUrl','Amazon 产品链接','粘贴含 ASIN 的商品详情页链接'):''}${f('sku',window.trackerSourceMode?'SKU（未填链接时必填）':'SKU *','如 TCQ100',!window.trackerSourceMode)}${window.systemData?.trackerScoped?f('asin','ASIN','选填，用于区分同店铺 SKU'):''}${f('name','品名','如 探测器')}${f('account','帐号','如 烈森拓创')}${window.systemData?`<label class="fact">店铺 / 站点<select name="sid" required><option value="">选择店铺</option>${window.systemData.shops.map(s=>`<option value="${esc(s.sid)}"${seed?.sid===String(s.sid)?' selected':''}>${esc(s.name)} · ${esc(s.site)} · ${esc(s.sid)}</option>`).join('')}</select></label>`:f('store','店铺','如 HS')+f('site','站点 *','如 US / UK / DE',true)}${window.trackerSourceMode?fact('负责运营',ownerPicker()):f('owner','负责运营','如 stella')}${f('launchDate','计划上架日','', false,'date')}${f('issue','当前问题点','如 缺红人视频')}</div>
   <div class="acts"><button class="btn primary" type="submit">创建</button><button class="btn" type="button" data-act="add-cancel">取消</button></div></form>`;
 }
 
@@ -2433,7 +2467,12 @@ render(true);
       const values=[...productCache.values()];
       for(const field of ['rows','performance','products'])master[field]=values.flatMap(entry=>entry[field]||[]);
     }
-    state.links=latestLinks.map(d=>norm(d.id,d.data()));
+    state.links=latestLinks.map(d=>{
+      const link=norm(d.id,d.data());
+      if(trackerProductFocus?.asinUnique===false)delete link.lingxingUpdate;
+      return link;
+    });
+    if(trackerProductFocus&&!state.loaded&&!trackerProductFocus.error)state.view='perf';
     state.loaded=true;state.live=true;render();queueMicrotask(refreshTrackerSchedule);
   }
   function refreshProducts(){
@@ -2458,6 +2497,14 @@ render(true);
   }
   db.collection('links').onSnapshot(snap=>{
     latestLinks=snap.docs.filter(d=>d.exists);
+    if(trackerProductFocus){
+      latestLinks=latestLinks.filter(doc=>{
+        const link=doc.data();
+        return !trackerProductFocus.error && String(link.sid)===trackerProductFocus.sid &&
+          link.sku===trackerProductFocus.sku &&
+          (link.asin ? link.asin===trackerProductFocus.asin : trackerProductFocus.skuUnique);
+      });
+    }
     if(window.systemData?.trackerScoped)refreshProducts();
     applyLinks();
   },err=>{state.loaded=true;state.live=false;render();toast(err&&err.code==='revoked'?'访问权限已变更，页面变为只读。':'和共享存储的连接中断了，请刷新页面。');});

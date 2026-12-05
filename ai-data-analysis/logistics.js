@@ -2231,9 +2231,11 @@ function bindEvents() {
 }
 
 const sourceStatusLabels = new Map(Array.from(document.querySelectorAll('#filter-status option'), o => [o.value, o.textContent]));
-bindEvents();
-startIsoAnimation();
-refreshAll().then(openLedgerHash);
+if(!window.productFocus){
+  bindEvents();
+  startIsoAnimation();
+  refreshAll().then(openLedgerHash);
+}
 
 // Refresh the visible ledger when the server commits a new source revision.
 let checkingLedger = false;

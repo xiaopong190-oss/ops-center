@@ -72,7 +72,7 @@ test('三项全局服务独立验证，数据同步复用连接，模型调用�
   assert.doesNotMatch(status,/key-placeholder|secret-placeholder|invalid.example/);
   assert.equal(JSON.parse(status).providers.filter(p=>p.configured).length,3);
   for(const id of ['api','mcp','llm'])assert.equal((await post('/api/connections/check',{id})).status,200);
-  assert.deepEqual(created,['api','mcp']);
+  assert.deepEqual(created,['mcp','api']);
   assert.ok(calls[0].path.endsWith('/models/test-model'));
   assert.equal((await post('/api/llm/responses',{input:'test'},{origin:'https://elsewhere.example'})).status,403);
   assert.equal((await post('/api/llm/responses',{input:'  '})).status,400);

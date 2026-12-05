@@ -34,6 +34,8 @@
   </div>
 </nav>
 
+<div data-product-navigation hidden></div>
+
 <x-dc>
 <helmet>
 <link rel="preconnect" href="https://fonts.googleapis.com">
@@ -184,7 +186,7 @@ th{white-space:nowrap}
 <sc-for list="{{rows}}" as="r" hint-placeholder-count="8">
 <sc-raw-tr style="{{r.rowStyle}}">
 <sc-raw-td style="text-align: left; padding: 12px 20px; border-bottom: 1px solid #131F33"><div style="color: #E6EDF7">{{r.id}}</div><div style="font-size:11px;color:#67E8F9;margin-top:4px">{{r.shop}}</div><div style="font-size: 11px; color: #7C8DA6; margin-top: 3px">{{r.date}}</div></sc-raw-td>
-<sc-raw-td style="text-align: left; padding: 12px 10px; border-bottom: 1px solid #131F33"><strong>{{r.productName}}</strong><div style="color: #C7D3E3">{{r.sku}}</div><small>负责运营 · {{r.operatorName}}</small><div style="font-size: 11px; color: #7C8DA6; margin-top: 3px">{{r.plainAsin}}<sc-if value="{{r.productUrl}}"><a href="{{r.productUrl}}" target="_blank" rel="noopener noreferrer" style="color:#77adf5">{{r.asin}}</a></sc-if></div></sc-raw-td>
+<sc-raw-td style="text-align: left; padding: 12px 10px; border-bottom: 1px solid #131F33"><strong>{{r.productName}}</strong><div style="color: #C7D3E3">{{r.sku}}</div><small>负责运营 · {{r.operatorName}}</small><sc-if value="{{r.sku}}"> <button type="button" class="pn-row-action" data-product-drill="" data-sid="{{r.sid}}" data-sku="{{r.sku}}" data-asin="{{r.asin}}">关联模块</button></sc-if><div style="font-size: 11px; color: #7C8DA6; margin-top: 3px">{{r.plainAsin}}<sc-if value="{{r.productUrl}}"><a href="{{r.productUrl}}" target="_blank" rel="noopener noreferrer" style="color:#77adf5">{{r.asin}}</a></sc-if></div></sc-raw-td>
 <sc-raw-td style="padding: 12px 10px; border-bottom: 1px solid #131F33; color: #C7D3E3">{{r.qty}}</sc-raw-td>
 <sc-raw-td style="padding: 12px 10px; border-bottom: 1px solid #131F33; color: #C7D3E3">{{r.priceF}}</sc-raw-td>
 <sc-raw-td style="padding: 12px 10px; border-bottom: 1px solid #131F33; color: #E6EDF7">{{r.salesF}}</sc-raw-td>
@@ -361,7 +363,9 @@ class Component extends DCLogic {
   }
   async refreshRegisteredOrders() {
     const sequence=++this.refreshSequence,epoch=this.mutationEpoch;
-    const response=await fetch('/api/service-orders/workspace');if(!response.ok)throw Error('无法更新订单监测清单');
+    const params=new URLSearchParams(location.search);
+    const productParams=new URLSearchParams([...params].filter(([key])=>['productSid','productAsin','productSku'].includes(key)));
+    const response=await fetch('/api/service-orders/workspace'+(productParams.size?'?'+productParams:''));if(!response.ok)throw Error('无法更新订单监测清单');
     const snapshot=await response.json();
     if(this.disposed||sequence!==this.refreshSequence||epoch!==this.mutationEpoch)return false;
     Object.assign(window.systemData,snapshot);
@@ -544,7 +548,7 @@ class Component extends DCLogic {
     const rows = visible.map(r => ({
       ...extraFields(r),
       productUrl:r.product?.url, plainAsin:r.product?.url?'':r.asin, unitCost:r.product?'每件 '+money(r.product.cogs,r.currency):'',
-      productName:r.productName,operatorName:r.operatorName,id: r.id, date: r.date, sku: r.sku, asin: r.asin, qty: r.qty,
+      productName:r.productName,operatorName:r.operatorName,sid:r.sid,id: r.id, date: r.date, sku: r.sku, asin: r.asin, qty: r.qty,
       priceF: money(r.price,r.currency), salesF: money(r.sales,r.currency), feeF: money(r.fee,r.currency), costF: money(r.cost,r.currency), shipF: money(r.ship,r.currency), baseFeeF: money(r.baseFee,r.currency), grossF: money(r.gross,r.currency),
       refundF: r.refund > 0 ? '-' + money(r.refund,r.currency) : r.orderRefund>0?'同单见首行':money(r.refund,r.currency),
       refundColor: r.refund > 0 ? ORANGE : '#5B6B82',
@@ -699,7 +703,7 @@ class Component extends DCLogic {
       draftChangeProvider:e=>this.setState({draft:{...this.state.draft,provider:e.target.value}}),
       draftChangeFee:e=>this.setState({draft:{...this.state.draft,fee:e.target.value}}),
       draftChangeCurrency:e=>this.setState({draft:{...this.state.draft,currency:e.target.value}}),
-      summaryRows, shopOptions, sourceNotice:source.error || (source.mode==='demo'?'演示数据 · 手动登记服务商订单':'领星 MCP · 手动登记服务商订单 · 共享核算数据'),shopFilter: this.state.shopFilter,
+      summaryRows, shopOptions, sourceNotice:window.productFocus ? (window.productFocus.error || (registry.length?'包含该商品的已登记订单 · 按整单复核费用':'暂无包含此商品的已登记订单')) : source.error || (source.mode==='demo'?'演示数据 · 手动登记服务商订单':'领星 MCP · 手动登记服务商订单 · 共享核算数据'),shopFilter: this.state.shopFilter,
       summaryPeriod: this.state.summaryPeriod, summaryGroup: this.state.summaryGroup,
       summaryBasis: '按下单日期归属，周一至周日，同币种汇总',
       changeShop: e => this.setState({shopFilter:e.target.value}),

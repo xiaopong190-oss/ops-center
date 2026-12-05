@@ -11,7 +11,7 @@ function project(row, profile, keyword) {
   return {...amounts, profile, campaign:String(row.campaign_id), campaignName:row.campaign_name,
     group:String(row.ad_group_id), groupName:row.ad_group_name, type:row.sponsored_type,
     keyword:keyword ? String(row.keyword_id) : '', keywordName:row.keyword_text || row.targeting_text,
-    match:row.match_type};
+    match:row.match_type,...(!keyword?{sku:row.sku??row.msku,asin:row.asin}:{})};
 }
 function reportPage(call, profile, start, end, keyword, page) {
   return call(keyword ? 'ad_campaign_keyword_report' : 'ad_campaign_product_report', {
@@ -19,8 +19,8 @@ function reportPage(call, profile, start, end, keyword, page) {
     report_date:start+' - '+end,page,length:100,sort_field:'spends',sort_type:'desc'
   });
 }
-async function report(call, profile, start, end, keyword, firstPage) {
-  const rows = [], seen = new Set();
+async function report(call, profile, start, end, keyword, firstPage, publish) {
+  const rows = [], seen = new Set(), raw = [];
   for (let page=1; page<=200; page++) {
     const response = page===1 && firstPage ? firstPage : await reportPage(call,profile,start,end,keyword,page);
     if (!Array.isArray(response?.data)) throw Error('广告报表未返回明细');
@@ -31,8 +31,13 @@ async function report(call, profile, start, end, keyword, firstPage) {
       if (seen.has(key)) throw Error('广告分页出现重复行，请重试');
       seen.add(key);
       rows.push(project(row,profile,keyword));
+      if(publish)raw.push(row);
     }
-    if (response.recordsFiltered!=null ? rows.length>=Number(response.recordsFiltered) : detail.length<100) return rows;
+    if (response.recordsFiltered!=null ? rows.length>=Number(response.recordsFiltered) : detail.length<100) {
+      if(publish && response.recordsFiltered!=null && rows.length===Number(response.recordsFiltered))
+        publish(profile,start+' - '+end,raw);
+      return rows;
+    }
     if (!detail.length) break;
   }
   throw Error('广告报表分页不完整，请缩短日期范围');
@@ -49,7 +54,8 @@ export async function readAdvertising(master,client,{sid,start,end,basis},now=Da
       return {...result,notice:'当前演示快照未提供此范围的明细'};
     for (const ad of Object.values(w.inventory.ads)) {
       const g=w.inventory.groups[ad.groupId], c=w.inventory.campaigns[g.campaignId], m=ad.metrics, scale=10**w.profile.minorUnits;
-      result.rows.push({profile:w.profile.id,campaign:c.id,campaignName:c.name,group:g.id,groupName:g.name,type:c.adProduct,keyword:'',
+      const product=w.inventory.products[ad.productId];
+      result.rows.push({sku:product?.sku,asin:product?.asin,profile:w.profile.id,campaign:c.id,campaignName:c.name,group:g.id,groupName:g.name,type:c.adProduct,keyword:'',
         spend:m.spendMinor/scale,sales:m.salesMinor/scale,orders:m.orders,clicks:m.clicks,impressions:m.impressions});
     }
     return {...result,retrievedAt:new Date(now()).toISOString()};
@@ -58,7 +64,7 @@ export async function readAdvertising(master,client,{sid,start,end,basis},now=Da
   const profiles=profilesFor(accounts,sid);
   if (!profiles.size) return {...result,notice:'此店铺尚未关联领星广告账户'};
   for (const profile of profiles) {
-    result.rows.push(...await report(call,profile,start,end,keyword));
+    result.rows.push(...await report(call,profile,start,end,keyword,undefined,keyword?undefined:client.rememberProducts));
   }
   return {...result,retrievedAt:new Date(now()).toISOString()};
 }

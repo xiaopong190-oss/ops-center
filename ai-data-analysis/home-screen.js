@@ -140,8 +140,15 @@ export function initScreen(data,select){
     const list=document.getElementById('atlas-sites');list.replaceChildren();
     for(const [i,item] of items.entries()){
       const li=document.createElement('li'),label=document.createElement('b'),value=document.createElement('span'),track=document.createElement('div'),bar=document.createElement('i');
-      const pct=total?100*item.count/total:0;label.textContent=item.site;value.textContent=known?item.count+' 单 · '+(total?pct.toFixed(1)+'%':'—'):'—';
-      li.dataset.site=item.site;bar.style.width=pct+'%';bar.style.backgroundColor=colors[i%colors.length];track.append(bar);li.append(label,value,track);list.append(li);
+      const pct=total?100*item.count/total:0;label.textContent=item.site;value.textContent=known?item.count.toLocaleString('zh-CN')+' 单 · '+(total?pct.toFixed(1)+'%':'—'):'—';
+      li.dataset.site=item.site;
+      if(known&&item.count>0){
+        bar.className='od-net-line metric-kpi-scan';
+        bar.style.width=pct+'%';
+        bar.style.setProperty('--site-fill',colors[i%colors.length]);
+        track.append(bar);
+      }
+      li.append(label,value,track);list.append(li);
     }
     if(!items.length)list.textContent='暂无站点数据';
     atlas.set(items);index=0;show(false);

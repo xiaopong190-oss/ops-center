@@ -1,37 +1,97 @@
 import {initScreen} from './home-screen.js';
 
-function instrumentArt(kind) {
-  const box=(x,y,w,h)=>`<g transform="translate(${x} ${y})"><path class="face-top" d="M0 0l${w} ${-w/2} ${w} ${w/2} -${w} ${w/2}z"/><path class="face-front" d="M0 0l${w} ${w/2}v${h}L0 ${h}z"/><path class="face-side" d="M${w} ${w/2}l${w} ${-w/2}v${h}l-${w} ${w/2}z"/></g>`;
-  const ring=(x,y,r,h)=>`<ellipse cx="${x}" cy="${y}" rx="${r}" ry="${h}"/>`;
-  const illustrations={
-    ads:`<g transform="rotate(-24 96 57)">${[37,27,16,5].map(r=>ring(96,57,r,r*.85)).join('')}<path class="beam" d="M96 57l48-19m-5-5 7 4-3 8"/></g>`,
-    orders:`<path class="beam" d="M95 23v65m-23 5 23-5 24 5M53 42l77-16"/><path d="m53 42-16 25h32zm77-16-16 25h32z"/><path class="face-top" d="M37 67q16 21 32 0zm77-16q16 21 32 0z"/>`,
-    products:`<path class="face-top" d="M70 67q14-41 57-48-3 37-44 62z"/><path d="m73 55-17 4-8 15 21-4m30 1-2 16-16 11 2-18"/>${ring(103,44,6,6)}<path class="beam" d="m67 78-18 14m24-9-10 13"/>`,
-    logistics:`${box(80,38,21,23)}<path d="m45 67 25 14 36-16 35 8"/><circle cx="45" cy="67" r="4"/><circle cx="141" cy="73" r="4"/><path class="route" d="m45 67 25 14 36-16 35 8"/>`,
-    warehouse:box(61,57,17,19)+box(96,56,17,19)+box(78,66,17,19)+box(78,42,17,19),
-    finance:[72,66,60,54,48].map(y=>`<path class="face-front" d="M62 ${y}a34 12 0 0 0 68 0v6a34 12 0 0 1-68 0z"/>${ring(96,y,34,12)}`).join('')+'<path class="beam" d="m82 48 10 3 15-6"/>'
-  };
-  return `<svg viewBox="0 0 180 112" aria-hidden="true" focusable="false"><g class="platform">${ring(95,86,66,17)}${ring(95,86,55,13)}</g><g class="flight">${illustrations[kind]}</g><ellipse class="orbit" cx="95" cy="87" rx="66" ry="17"/></svg>`;
+const chartColors=['#4ddfc3','#729cff','#b399ff','#f6b563'];
+
+function drawMetricChart(visual,legend,chart){
+  const {label='图表待补',center='—',centerLabel='',parts=[],ring=false,compare=true,note=''}=chart||{};
+  const values=parts.filter(part=>Number.isFinite(part.value));
+  const complete=values.length===parts.length;
+  const total=ring&&complete?values.reduce((sum,part)=>sum+Math.max(0,part.value),0):0;
+  const plot=el('span','metric-plot flight');
+  visual.dataset.chart=ring?'ring':'bars';
+  if(ring||!values.length){
+    const disc=el('span','metric-disc');
+    let start=0;
+    if(total>0){
+      const slices=[];
+      for(const [index,part] of parts.entries()){
+        if(part.value<=0)continue;
+        const end=start+100*part.value/total;
+        slices.push(`${chartColors[index]} ${start}% ${end}%`);
+        start=end;
+      }
+      disc.style.setProperty('--slices',`conic-gradient(${slices.join(',')})`);
+    }
+    const middle=el('span','metric-disc-center');
+    if(centerLabel)middle.append(el('small','metric-disc-label',centerLabel));
+    middle.append(el('b','metric-disc-value',center));
+    disc.append(middle);
+    plot.append(disc);
+  }else{
+    const signed=values.some(part=>part.value<0)||!compare;
+    const max=Math.max(...values.map(part=>Math.abs(part.value)))||1;
+    const bars=el('span','metric-bars');
+    if(signed)bars.classList.add('is-signed');
+    for(const [index,part] of parts.entries()){
+      const track=el('span','metric-track');
+      const value=part.value;
+      if(Number.isFinite(value)){
+        const fill=el('span','metric-fill');
+        const length=Math.abs(value)/max*(signed?50:100);
+        fill.style.setProperty('--fill',`${length}%`);
+        fill.style.setProperty('--left',`${signed?(value<0?50-length:50):0}%`);
+        fill.style.setProperty('--bar-color',value<0?'#ff8d92':chartColors[index]);
+        if(value===0)fill.classList.add('is-zero');
+        track.append(fill);
+      }else track.classList.add('is-missing');
+      bars.append(track);
+    }
+    plot.append(bars);
+  }
+  visual.replaceChildren(plot,el('span','metric-scan orbit'));
+  legend.replaceChildren(el('strong','chart-caption',label));
+  if(parts.length){
+    const list=el('ul','chart-parts');
+    for(const [index,part] of parts.entries()){
+      const row=el('li','chart-part');
+      row.style.setProperty('--part-color',!ring&&part.value<0?'#ff8d92':chartColors[index]);
+      let value=part.text;
+      if(ring&&part.value<0)value+=' · 冲回';
+      else if(ring&&total>0)value+=' · '+formatPercent(part.value/total);
+      row.append(el('span','chart-key',part.label),el('b','chart-value',value));
+      list.append(row);
+    }
+    legend.append(list);
+  }
+  if(note)legend.append(el('small','chart-note',note));
 }
 
 function operatingPanel(stage,kind,title) {
-  const illustration='<button class="metric-animation" type="button" aria-pressed="false">'+instrumentArt(kind)+'</button>';
-  stage.innerHTML='<div class="metric-read"><span class="metric-label"></span><strong class="metric-number"></strong><small class="metric-context"></small></div>'+illustration+'<div class="metric-controls"><button type="button" aria-label="上一个指标">‹</button><span></span><button type="button" aria-label="下一个指标">›</button></div>';
+  stage.innerHTML='<div class="metric-read"><span class="metric-label"></span><strong class="metric-number"></strong><span class="od-net-line metric-kpi-scan" aria-hidden="true"></span><small class="metric-context"></small></div><button class="metric-animation" type="button" aria-pressed="false"><span class="metric-chart" aria-hidden="true"></span></button><div class="metric-controls"><button type="button" aria-label="上一个指标">‹</button><span></span><button type="button" aria-label="下一个指标">›</button></div>';
   const get=s=>stage.querySelector(s);
   const buttons=stage.querySelectorAll('.metric-controls button');
   const animationButton=get('.metric-animation');
+  const visual=get('.metric-chart');
+  const legend=el('div','metric-chart-legend');
+  legend.id=kind+'-chart-legend';
+  stage.after(legend);
   animationButton.setAttribute('aria-label',title+'动画');
+  animationButton.setAttribute('aria-describedby',legend.id);
   function setAnimationPlaying(playing){
     animationButton.setAttribute('aria-pressed',String(playing));
     animationButton.title=(playing?'暂停':'播放')+title+'动画';
   }
   animationButton.addEventListener('click',()=>setAnimationPlaying(animationButton.getAttribute('aria-pressed')!=='true'));
-  let items=[],index=0;
+  let items=[],index=0,displayedChart;
   function draw(){
-    const [label,value,context]=items[index]||['数据待补','—','请查看模块明细'];
+    const [label,value,context,chart=null]=items[index]||['数据待补','—','请查看模块明细'];
     get('.metric-label').textContent=label;get('.metric-number').textContent=value;
     get('.metric-context').textContent=context;get('.metric-controls span').textContent=items.length?(index+1)+' / '+items.length:'—';
     buttons[0].disabled=buttons[1].disabled=items.length<2;
+    if(chart!==displayedChart){
+      drawMetricChart(visual,legend,chart);
+      displayedChart=chart;
+    }
   }
   function step(dir){if(items.length>1){index=(index+dir+items.length)%items.length;draw();}}
   buttons[0].onclick=()=>step(-1);buttons[1].onclick=()=>step(1);
@@ -266,6 +326,153 @@ function summarizeAds(data, selectedSid, shopBySid) {
   return { items, matchedRecords };
 }
 
+function summarizeCostReview(data,selectedSid){
+  const key=row=>String(row.sid)+':'+row.orderId;
+  const registrations=(data.trackedOrders??[]).filter(row=>row?.orderId&&row.provider?.trim()&&
+    (selectedSid==='all'||String(row.sid)===selectedSid));
+  const registered=new Set(registrations.map(key));
+  const synced=new Set(registrations.filter(row=>row.syncStatus==='synced').map(key));
+  const rows=(data.serviceOrderRows??[]).filter(row=>row&&synced.has(key(row)));
+  const fees=Object.fromEntries([...synced].map(id=>[id,data.fees?.[id]??{amount:null,currency:null}]));
+  const summary=summarizeOrders({rows,fees},selectedSid);
+  return {...summary,registeredOrders:registered.size,pendingOrders:registered.size-summary.totalOrders,
+    costGroups:reviewCostGroups(rows,fees),profitTrend:reviewProfitTrend(rows,fees)};
+}
+
+function reviewCostGroups(rows,fees){
+  const groups=new Map();
+  const byOrder=Map.groupBy(rows,row=>`${row.sid}:${row.orderId}`);
+  for(const [key,lines] of byOrder){
+    const currency=normalizeCurrency(lines[0].orderCurrency);
+    if(!currency||lines.some(row=>normalizeCurrency(row.orderCurrency)!==currency))continue;
+    if(!groups.has(currency))groups.set(currency,[0,0,0,0]);
+    const group=groups.get(currency);
+    const fee=fees[key];
+    const feeAmount=normalizeCurrency(fee?.currency)===currency?toFiniteNumber(fee.amount):null;
+    const add=(index,amount)=>{group[index]=group[index]===null||amount===null?null:cleanFloat(group[index]+amount);};
+    for(const row of lines){
+      const purchase=toFiniteNumber(row.purchase),freight=toFiniteNumber(row.firstLeg);
+      const commission=toFiniteNumber(row.commission),fba=toFiniteNumber(row.fba);
+      add(0,purchase===null?null:-purchase);
+      add(1,freight===null?null:-freight);
+      add(2,commission===null||fba===null?null:-commission-fba);
+    }
+    add(3,feeAmount);
+  }
+  return sortCurrencyKeys(groups.keys()).map(currency=>({currency,amounts:groups.get(currency)}));
+}
+
+function reviewProfitTrend(rows,fees){
+  const groups=new Map();
+  for(const [key,lines] of Map.groupBy(rows,row=>`${row.sid}:${row.orderId}`)){
+    const currency=normalizeCurrency(lines[0].orderCurrency);
+    if(!currency||lines.some(row=>normalizeCurrency(row.orderCurrency)!==currency))continue;
+    const day=lines.map(row=>String(row.date??row.orderDate??'').slice(0,10))
+      .filter(date=>/^\d{4}-\d{2}-\d{2}$/.test(date)&&new Date(date+'T00:00:00Z').toJSON()?.slice(0,10)===date).sort()[0];
+    if(!day)continue;
+    const monday=new Date(day+'T00:00:00Z');
+    monday.setUTCDate(monday.getUTCDate()-(monday.getUTCDay()+6)%7);
+    const week=monday.toISOString().slice(0,10);
+    if(!groups.has(currency))groups.set(currency,new Map());
+    const weeks=groups.get(currency);
+    const fee=fees[key];
+    const amount=normalizeCurrency(fee?.currency)===currency?toFiniteNumber(fee.amount):null;
+    const profits=lines.map(line=>toFiniteNumber(line.profit));
+    const previous=weeks.has(week)?weeks.get(week):0;
+    const net=amount===null||profits.includes(null)?null:profits.reduce((sum,profit)=>sum+profit,0)-amount;
+    weeks.set(week,previous===null||net===null?null:cleanFloat(previous+net));
+  }
+  return sortCurrencyKeys(groups.keys()).map(currency=>({currency,weeks:[...groups.get(currency)].sort(([a],[b])=>a.localeCompare(b))}));
+}
+
+function summarizeAdDetail(rows){
+  const sum=(items,field)=>{
+    const values=items.map(item=>toFiniteNumber(item[field]));
+    return !values.length||values.includes(null)?null:cleanFloat(values.reduce((total,value)=>total+value,0));
+  };
+  const spend=sum(rows,'spend'),sales=sum(rows,'sales');
+  const impressions=sum(rows,'impressions'),clicks=sum(rows,'clicks'),orders=sum(rows,'orders');
+  const byCampaign=Map.groupBy(rows.filter(row=>row.profile!=null&&row.campaign!=null),row=>JSON.stringify([row.profile,row.campaign]));
+  const campaigns=[...byCampaign.values()].map(items=>({
+    name:items.find(row=>row.campaignName?.trim())?.campaignName||String(items[0].campaign),spend:sum(items,'spend')
+  })).filter(item=>item.spend>0).sort((a,b)=>b.spend-a.spend).slice(0,5);
+  return {spend,sales,impressions,clicks,orders,campaigns,
+    acos:spend!==null&&sales>0?spend/sales:null,roas:sales!==null&&spend>0?sales/spend:null,
+    ctr:clicks!==null&&impressions>0?clicks/impressions:null,cvr:orders!==null&&clicks>0?orders/clicks:null};
+}
+
+function amountChartPart(label,value,currency){
+  return {label,value,text:value===null?'待核':formatAmount(value,currency)};
+}
+
+function detailBar(label,value,text,max){
+  const row=el('li','home-detail-bar');
+  const track=el('span','home-detail-track');
+  track.setAttribute('aria-hidden','true');
+  if(value>0&&max>0){
+    const fill=el('i','od-net-line metric-kpi-scan home-detail-fill');
+    fill.style.width=Math.min(100,value/max*100)+'%';
+    track.append(fill);
+  }
+  row.append(el('span','home-detail-label',label),el('b','home-detail-value',text),track);
+  return row;
+}
+
+function renderAdDetail(target,report,shopName){
+  const {currency,start,end,rows}=report;
+  const {spend,sales,impressions,clicks,orders,campaigns,acos,roas,ctr,cvr}=summarizeAdDetail(rows);
+  const count=value=>value===null?'待补':value.toLocaleString('zh-CN');
+  const scope=el('p','chart-note',[shopName,currency,'商品广告报表',start+' 至 '+end].join(' · '));
+  const summary=el('div','home-ad-kpis');
+  for(const [label,text] of [['归因销售额',formatAmount(sales,currency)],['广告花费',formatAmount(spend,currency)],
+    ['ACOS',formatPercent(acos)],['ROAS',roas===null?'—':roas.toFixed(2)],['归因订单',count(orders)]]){
+    const item=el('div','home-ad-kpi');
+    item.append(el('span','',label),el('b','',text));summary.append(item);
+  }
+  const ranked=el('ul','home-detail-bars');
+  for(const item of campaigns)ranked.append(detailBar(item.name,item.spend,formatAmount(item.spend,currency),campaigns[0].spend));
+  const funnel=el('ul','home-detail-bars');
+  const stages=[['曝光',impressions],['点击',clicks],['归因订单',orders]];
+  const max=Math.max(0,...stages.map(([,value])=>value??0));
+  for(const [label,value] of stages)funnel.append(detailBar(label,value,count(value),max));
+  target.replaceChildren(scope,summary,el('h3','','活动花费排行'),campaigns.length?ranked:el('p','chart-note','当前范围暂无正向活动花费'),
+    el('h3','','投放转化表现'),funnel,el('p','chart-note','点击率 '+formatPercent(ctr)+' · 转化率 '+formatPercent(cvr)));
+}
+
+function renderProfitTrend(target,groups){
+  target.replaceChildren(el('h3','','盈亏随时间展开'),el('p','chart-note','按下单日期归周 · 红色为亏损'));
+  if(!groups.length){target.append(el('p','chart-note','当前范围暂无可展示的已登记订单周况'));return;}
+  for(const {currency,weeks} of groups){
+    const bars=el('ul','home-profit-weeks');
+    const max=Math.max(0,...weeks.map(([,value])=>Math.abs(value??0)));
+    for(const [week,value] of weeks){
+      const bar=el('li','home-profit-week');
+      const track=el('span','home-profit-track');
+      if(value!==null){
+        const fill=el('i','od-net-line metric-kpi-scan home-profit-fill');
+        if(value<0)fill.classList.add('is-loss');
+        fill.style.height=value===0?'2px':Math.abs(value)/max*100+'%';
+        track.append(fill);
+      }
+      track.setAttribute('aria-hidden','true');
+      bar.append(el('b','home-profit-value',value===null?'待核':formatSignedAmount(value,currency)),track,el('small','home-profit-date',week));
+      bars.append(bar);
+    }
+    target.append(el('strong','home-profit-currency',currency),bars);
+  }
+}
+
+function orderCostChart({currency,amounts}){
+  const labels=['采购成本','头程成本','平台费用','服务费'];
+  const parts=amounts.map((value,index)=>amountChartPart(labels[index],value,currency));
+  const complete=amounts.every(value=>value!==null);
+  const net=complete?amounts.reduce((sum,value)=>sum+value,0):null;
+  const positive=complete?amounts.reduce((sum,value)=>sum+Math.max(0,value),0):null;
+  const note=complete?'净成本 '+formatAmount(net,currency):'费用待核齐，暂不计算占比';
+  const center=complete?formatAmount(positive,currency).slice(currency.length+1):'待核';
+  return {label:'每一笔成本，都有去向 · '+currency,center,centerLabel:currency+' 正向成本',ring:true,parts,note};
+}
+
 function summarizeOrders(data, selectedSid) {
   const rows = Array.isArray(data.rows) ? data.rows : [];
   const fees = data.fees && typeof data.fees === 'object' ? data.fees : {};
@@ -397,9 +604,12 @@ function summarizeProducts(data, selectedSid) {
   let withSalesCount = 0;
   let zeroSalesCount = 0;
   let missingCount = 0;
+  let newlyListedCount = 0;
   const zeroProducts = [];
 
   for (const product of filtered) {
+    const listedAt = String(product.listedAt ?? '').slice(0,10);
+    if (data.from && data.to && /^\d{4}-\d{2}-\d{2}$/.test(listedAt) && listedAt >= data.from && listedAt <= data.to) newlyListedCount++;
     const id = product.id != null ? String(product.id) : '';
     const records = perfByLink.get(id) || [];
     if (!hasPerformanceArray || records.length === 0) {
@@ -436,8 +646,18 @@ function summarizeProducts(data, selectedSid) {
     withSalesCount: knownCount > 0 ? withSalesCount : null,
     zeroSalesCount: knownCount > 0 ? zeroSalesCount : null,
     missingCount,
+    newlyListedCount,
     zeroProducts
   };
+}
+
+function homeProductSummary(data, sid) {
+  const identity = row => JSON.stringify([String(row.sid),row.asin,row.sku]);
+  const imports = Array.isArray(data.trackerImports) ? data.trackerImports : [];
+  const tracked = new Set(imports.filter(row => row && (sid==='all' || String(row.sid)===sid)).map(identity));
+  if (!tracked.size) return {...summarizeProducts(data,sid),productScope:'共享商品目录'};
+  const products = (data.products || []).filter(row => row && tracked.has(identity(row)));
+  return {...summarizeProducts({...data,products},sid),productScope:'新品跟踪名单'};
 }
 
 function renderEmptyState(container, title, detail) {
@@ -527,8 +747,8 @@ function renderAdsCard(summary, bodyEl, hintEl) {
 function renderOrdersCard(summary, bodyEl, hintEl) {
   bodyEl.replaceChildren();
   if (summary.items.length === 0) {
-    renderEmptyState(bodyEl, DASH, '当前筛选范围内暂无订单数据');
-    hintEl.textContent = '0 笔订单';
+    renderEmptyState(bodyEl, DASH, summary.registeredOrders?'已登记订单等待核算同步':'当前筛选范围暂无运营登记订单');
+    hintEl.textContent = '待核算 '+summary.pendingOrders+' 单';
     return;
   }
 
@@ -545,36 +765,38 @@ function renderOrdersCard(summary, bodyEl, hintEl) {
       currencyLabel(item.currencyKey)
     );
 
-    let tone = 'tone-missing';
-    if (item.provisionalProfit !== null) {
-      tone = item.provisionalProfit < 0 ? 'tone-negative' : 'tone-positive';
-    }
+    const displayProfit = item.validProfitOrders ? item.profitTotal : null;
+    const tone = displayProfit === null ? 'tone-missing' : displayProfit < 0 ? 'tone-negative' : 'tone-positive';
 
     const hero = el(
       'div',
       `hero-metric${compact ? ' is-compact' : ''} ${tone}`,
-      formatSignedAmount(item.provisionalProfit, item.currency)
+      formatSignedAmount(displayProfit, item.currency)
     );
     top.append(hero, badge);
     block.append(top);
+    if (item.validProfitOrders && item.missingProfitOrders) {
+      block.append(el('div','hero-caption',`已核算 ${item.validProfitOrders} / ${item.orderCount} 单`));
+    }
 
     const subs = el('div', 'sub-metrics');
 
     const lossBox = el('div', 'sub-item');
-    const lossText = item.lossOrderCount === null ? DASH : `${item.lossOrderCount} 单`;
-    const lossTone = item.lossOrderCount === null
+    const knownLosses = item.validProfitOrders ? item.lossOrders : null;
+    const lossText = knownLosses === null ? DASH : `${knownLosses} 单`;
+    const lossTone = knownLosses === null
       ? ' tone-missing'
-      : item.lossOrderCount > 0
+      : knownLosses > 0
         ? ' tone-negative'
         : ' tone-positive';
     lossBox.append(
-      el('span', 'sub-label', '亏损单数'),
+      el('span', 'sub-label', '已核算亏损单'),
       el('span', `sub-value${lossTone}`, lossText)
     );
 
     const countBox = el('div', 'sub-item');
     countBox.append(
-      el('span', 'sub-label', '订单总数 / 已扣服务费'),
+      el('span', 'sub-label', '已同步登记订单 / 已扣服务费'),
       el(
         'span',
         'sub-value',
@@ -605,6 +827,7 @@ function renderOrdersCard(summary, bodyEl, hintEl) {
 
 function renderProductsCard(summary, bodyEl, hintEl) {
   bodyEl.replaceChildren();
+  const catalog=summary.productScope==='共享商品目录';
   if (summary.totalCount === 0) {
     renderEmptyState(bodyEl, DASH, '当前筛选范围内暂无跟踪商品');
     hintEl.textContent = '0 款跟踪商品';
@@ -623,7 +846,7 @@ function renderProductsCard(summary, bodyEl, hintEl) {
   }
   zeroLeft.append(
     el('div', `hero-metric ${zeroTone}`, zeroText),
-    el('div', 'hero-caption', summary.zeroSalesCount === null ? '本期销量数据缺失' : '本期零销量跟踪商品')
+    el('div', 'hero-caption', summary.zeroSalesCount === null ? '本期销量数据缺失' : catalog?'共享目录本期零销量':'本期零销量跟踪商品')
   );
 
   const ratioRight = el('div', 'product-ratio');
@@ -649,7 +872,7 @@ function renderProductsCard(summary, bodyEl, hintEl) {
 
   const totalBox = el('div', 'sub-item');
   totalBox.append(
-    el('span', 'sub-label', '跟踪商品总数'),
+    el('span', 'sub-label', catalog?'目录商品总数':'跟踪商品总数'),
     el('span', 'sub-value', `${summary.totalCount} 款`)
   );
   subs.append(activeBox, totalBox);
@@ -685,9 +908,9 @@ function renderProductsCard(summary, bodyEl, hintEl) {
     bodyEl.append(ul);
   }
 
-  hintEl.textContent = summary.zeroSalesCount === null
+  hintEl.textContent = summary.productScope+' · '+(summary.zeroSalesCount === null
     ? `共 ${summary.totalCount} 款 · 待补齐销量数据`
-    : `零销量 ${summary.zeroSalesCount} 款 · 有销量 ${summary.withSalesCount} / ${summary.totalCount}`;
+    : `零销量 ${summary.zeroSalesCount} 款 · 有销量 ${summary.withSalesCount} / ${summary.totalCount}`);
 }
 
 function renderHeader(data, shops) {
@@ -759,6 +982,51 @@ function init() {
   const ordersHint = document.getElementById('orders-hint');
   const productsBody = document.getElementById('products-body');
   const productsHint = document.getElementById('products-hint');
+  const adsDisclosure=adsBody.closest('details');
+  const adsDetail=el('div','home-detail-chart');
+  adsDetail.id='ads-report-charts';
+  adsBody.after(adsDetail);
+  const orderTrend=el('div','home-detail-chart');
+  orderTrend.id='order-profit-timeline';
+  ordersBody.after(orderTrend);
+  const adsReports=new Map();
+  let activeAdScope,renderedAdScope;
+
+  async function showAdReport(){
+    if(!adsDisclosure.open)return;
+    const scope=activeAdScope;
+    if(!scope){adsDetail.replaceChildren(el('p','chart-note','选择有广告数据的店铺后查看活动排行和转化'));return;}
+    if(renderedAdScope===scope.key)return;
+    const status=el('p','chart-note','正在读取此店铺的广告报表…');
+    status.setAttribute('role','status');
+    adsDetail.replaceChildren(status);
+    if(!adsReports.has(scope.key)){
+      if(adsReports.size>=32)adsReports.delete(adsReports.keys().next().value);
+      const response=fetch('/api/advertising/report?'+scope.query,{cache:'no-store',signal:AbortSignal.timeout(12000)})
+        .then(async result=>{
+          if(!result.ok)throw Error('报表暂不可用');
+          const report=await result.json();
+          const {sid,start,end}=scope.params;
+          if(String(report.sid)!==sid||report.start!==start||report.end!==end||report.basis!=='product'||!Array.isArray(report.rows))throw Error('报表范围不符');
+          return report;
+        });
+      adsReports.set(scope.key,response);
+    }
+    try{
+      const report=await adsReports.get(scope.key);
+      if(activeAdScope?.key!==scope.key||!adsDisclosure.open)return;
+      renderedAdScope=scope.key;
+      if(!report.rows.length){
+        adsDetail.replaceChildren(el('p','chart-note',scope.shopName+' · '+(report.notice||'当前报表暂无广告活动明细')));
+        return;
+      }
+      renderAdDetail(adsDetail,report,scope.shopName);
+    }catch{
+      adsReports.delete(scope.key);
+      if(activeAdScope?.key===scope.key&&adsDisclosure.open)status.textContent='活动和转化明细暂不可用，重新展开可重试';
+    }
+  }
+  adsDisclosure.addEventListener('toggle',showAdReport);
 
   const panels={};
   for(const kind of ['ads','orders','products','logistics','warehouse','finance']){
@@ -766,49 +1034,125 @@ function init() {
     const stage=heading?.closest('section')?.querySelector('.metric-stage');
     if(stage)panels[kind]=operatingPanel(stage,kind,heading.textContent.trim());
   }
-  function showLogistics(){
-    const stats=data.logistics||{};
-    panels.logistics?.setItems([['shipmentCount','货件数量','票'],['legCount','运输段','段'],['defectRecordCount','缺陷费记录','条'],['statementCount','月度对账单','张']]
-      .map(([key,label,unit])=>[label,stats[key]==null?DASH:stats[key].toLocaleString('zh-CN')+' '+unit,'物流台账 · 全部店铺']));
+  function showLogistics(reset=false){
+    const sid=select.value||'all';
+    const stats=data.homeLogistics?.sid===sid?data.homeLogistics.stats:sid==='all'?data.logistics:undefined;
+    const source=sid==='all'?'物流台账 · 全部店铺':'物流台账 · '+(shopBySid.get(sid)?.name||'当前店铺');
+    const parts=[['shipmentCount','货件数量','票'],['legCount','运输段','段'],['defectRecordCount','缺陷费记录','条'],['statementCount','月度对账单','张']]
+      .map(([key,label,unit])=>{
+        const value=Number.isSafeInteger(stats?.[key])&&stats[key]>=0?stats[key]:null;
+        return {label,value,text:value===null?'待补':value.toLocaleString('zh-CN')+' '+unit};
+      });
+    const chart={label:'履约与对账台账',parts};
+    const counts=parts.filter(part=>part.value>0).map(({label,text})=>[label,text,source,chart]);
+    panels.logistics?.setItems(counts.length?counts:[['货件数量',parts[0].value===null?DASH:parts[0].text,source,chart]],reset);
   }
-  window.addEventListener('logistics-overview-updated',showLogistics);
+  window.addEventListener('logistics-overview-updated',()=>showLogistics());
   let liveAds=null;
   function renderAll(reset=false) {
     const sid = select.value || 'all',scope=sid==='all'?'全部店铺':shopBySid.get(sid)?.name||sid;
     const reports=liveAds?[...liveAds.rows]:[];
-    for(const [shopId,account] of Object.entries(!liveAds && data.advertisingAccounts||{})){
+    const accounts=data.liveAdvertisingAccounts||data.advertisingAccounts;
+    for(const [shopId,account] of Object.entries(!liveAds && accounts||{})){
       if(!Array.isArray(account.facts))continue;
       const scale=10**account.minorUnits,currency=shopBySid.get(shopId)?.currency;
       if(account.totals){reports.push({sid:shopId,currency,...account.totals});continue;}
       for(const fact of account.facts)reports.push({sid:shopId,currency,adSpend:Number.isSafeInteger(fact.spend)?fact.spend/scale:null,adSales:Number.isSafeInteger(fact.sales)?fact.sales/scale:null});
       if(!account.facts.length)reports.push({sid:shopId,currency,adSpend:0,adSales:0});
     }
-    const adsSource=data.mode==='live' && (liveAds||data.advertisingAccounts)?{...data,performance:reports}:data;
+    const adsSource=data.mode==='live' && (liveAds||accounts)?{...data,performance:reports}:data;
     const a=summarizeAds(adsSource,sid,shopBySid);
     a.items.sort((x,y)=>Number(y.acos!=null)-Number(x.acos!=null));
-    const o=summarizeOrders(data.orderMonitorEnabled?{...data,rows:data.serviceOrderRows||[]}:data,sid);
-    const p=summarizeProducts(data,sid);
+    const o=summarizeCostReview(data,sid);
+    const p=homeProductSummary(data,sid);
     const adEntry=document.querySelector('#module-ads .module-link');
     if(adEntry){
       const params=new URLSearchParams({basis:'product',start:liveAds?.from||data.from,end:liveAds?.to||data.to});
-      const first=sid==='all'?reports.find(r=>r.adSpend>0)?.sid:sid;
+      const first=sid==='all'?(reports.find(r=>r.adSpend>0)?.sid||data.performance?.find(r=>r.adSpend>0&&r.sid!=null)?.sid):sid;
       if(first)params.set('sid',first);
       adEntry.href='./advertising.html?'+params;
+      const scopeParams=Object.fromEntries(params);
+      activeAdScope=first&&scopeParams.start&&scopeParams.end?{
+        params:scopeParams,query:params.toString(),key:params.toString()+'|'+(liveAds?.retrievedAt||data.syncedAt||''),
+        shopName:shopBySid.get(String(first))?.name||'当前店铺'
+      }:null;
+      if(renderedAdScope!==activeAdScope?.key){
+        renderedAdScope=null;
+        adsDetail.replaceChildren();
+        showAdReport();
+      }
     }
     renderAdsCard(a,adsBody,adsHint);
     if(liveAds)adsHint.textContent+=' · '+liveAds.from+' 至 '+liveAds.to+' · 更新于 '+new Date(liveAds.retrievedAt).toLocaleString('zh-CN');
     renderOrdersCard(o,ordersBody,ordersHint);renderProductsCard(p,productsBody,productsHint);
+    renderProfitTrend(orderTrend,o.profitTrend);
     const context=r=>scope+' · '+currencyLabel(r.currencyKey);
     const adContext=r=>context(r)+(liveAds?' · '+liveAds.from+' 至 '+liveAds.to:'');
-    panels.ads?.setItems(a.items.flatMap(r=>[['广告 ACOS',formatPercent(r.acos),adContext(r)],['广告花费',formatAmount(r.spend,r.currency),adContext(r)],['归因销售额',formatAmount(r.adSales,r.currency),adContext(r)]]).concat(a.items.length?[]:[['广告 ACOS',DASH,'当前范围广告报表待补']]),reset);
-    panels.orders?.setItems(o.items.flatMap(r=>[['订单暂计盈亏',formatSignedAmount(r.provisionalProfit,r.currency),context(r)],['亏损订单',r.lossOrderCount==null?DASH:r.lossOrderCount+' 单',context(r)],['核算订单',r.orderCount+' 单',context(r)]]).concat(o.items.length?[]:[['订单暂计盈亏',DASH,scope+' · 暂无可核算订单']]),reset);
-    panels.products?.setItems([['零销量商品',p.zeroSalesCount],['有销量商品',p.withSalesCount],['跟踪商品',p.totalCount],['销量待补',p.missingCount]].map(([l,v])=>[l,v==null?DASH:v+' 款',scope]),reset);
+    const adViews=a.items.filter(r=>r.currency&&(r.spend!==null||r.adSales!==null)).map(r=>{
+      const parts=[amountChartPart('广告花费',r.spend,r.currency),amountChartPart('归因销售额',r.adSales,r.currency)];
+      return {r,chart:{label:'花费与归因销售 · '+r.currency,parts}};
+    });
+    const ads=adViews.flatMap(({r,chart})=>[
+      ...chart.parts.filter(part=>part.value>0).map(({label,text})=>[label,text,adContext(r),chart]),
+      ...(r.acos!=null?[['广告 ACOS',formatPercent(r.acos),adContext(r),chart]]:[])
+    ]);
+    panels.ads?.setItems(ads.length?ads:[['广告报表',a.matchedRecords?a.matchedRecords+' 条':DASH,
+      scope+(a.matchedRecords?' · 当前无正投放数值':' · 等待可用报表'),adViews[0]?.chart||{label:'广告数据待补'}]],reset);
+    const costCharts=new Map(o.costGroups.map(group=>[group.currency,orderCostChart(group)]));
+    const firstCostChart=costCharts.values().next().value||{label:'每一笔成本，都有去向',ring:true,center:'—',note:'当前范围暂无可展示的已登记订单费用'};
+    const ledgerCurrencies=new Set();
+    const ledger=o.items.filter(r=>r.validProfitOrders>0).flatMap(r=>{
+      const coverage=context(r)+' · '+r.validProfitOrders+'/'+r.orderCount+' 单有可用盈亏';
+      const chart=costCharts.get(r.currency)||firstCostChart;
+      ledgerCurrencies.add(r.currency);
+      return [['已核算订单盈亏',formatSignedAmount(r.profitTotal,r.currency),coverage,chart],
+        ...(r.lossOrders>0?[['已核算亏损单',r.lossOrders+' 单',coverage,chart]]:[])];
+    });
+    const otherCosts=o.costGroups.filter(({currency})=>!ledgerCurrencies.has(currency)&&costCharts.get(currency)!==firstCostChart)
+      .map(({currency,amounts})=>['订单费用',amounts.some(value=>value===null)?'待核':formatAmount(amounts.reduce((sum,value)=>sum+value,0),currency),scope+' · '+currency,costCharts.get(currency)]);
+    panels.orders?.setItems([['运营已登记订单',o.registeredOrders.toLocaleString('zh-CN')+' 单',scope+' · 已同步 '+o.totalOrders+' 单',firstCostChart],
+      ...(o.pendingOrders?[['待核算登记订单',o.pendingOrders+' 单',scope,firstCostChart]]:[]),...ledger,...otherCosts],reset);
+    const catalog=p.productScope==='共享商品目录';
+    const productChart={label:p.productScope+' · 动销分布',ring:true,center:String(p.totalCount),parts:[
+      ['有销量',p.withSalesCount??0],['零销量',p.zeroSalesCount??0],['销量待补',p.missingCount]
+    ].map(([label,value])=>({label,value,text:value.toLocaleString('zh-CN')+' 款'}))};
+    const productCounts=[['有销量商品',p.withSalesCount],['本期上架',p.newlyListedCount],
+      [catalog?'目录商品':'跟踪商品',p.totalCount],['零销量商品',p.zeroSalesCount],['销量待补',p.missingCount]]
+      .filter(([,value])=>value>0).map(([label,value])=>[label,value.toLocaleString('zh-CN')+' 款',scope+' · '+p.productScope,productChart]);
+    panels.products?.setItems(productCounts.length?productCounts:[['商品记录','0 款',scope+' · '+p.productScope,productChart]],reset);
     const wh=data.warehouseHighlights?.[sid==='all'?'ALL':sid];
-    const fees=Object.entries(wh?.byCurrency||{}).map(([cc,v])=>['长期库存费',formatAmount(v,cc),[scope,wh.periodMonth,cc].join(' · ')]);
-    if(wh?.momPct!=null)fees.push(['长期库存费环比',wh.momPct+'%',scope+' · '+wh.periodMonth]);
-    panels.warehouse?.setItems(fees.length?fees:[['长期库存费',DASH,scope+' · 仓储账单待补']],reset);
-    panels.finance?.setItems((data.financeHighlights?.[sid]||[]).flatMap(r=>[[r.provisional?'期间经营利润 · 暂估':'期间经营利润',formatSignedAmount(r.profit,r.currency),[scope,r.month,r.currency].join(' · ')],['最大成本项',r.largest||DASH,[scope,r.month,r.currency].join(' · ')]]),reset);
-    showLogistics();
+    const feeRows=Object.entries(wh?.byCurrency||{}).map(([currency,raw])=>[currency,toFiniteNumber(raw)]).filter(([,value])=>value!==null);
+    const warehouseCharts=new Map(feeRows.map(([currency,value])=>{
+      const previous=wh.currency===currency&&toFiniteNumber(wh.currentAmount)===value?toFiniteNumber(wh.previousAmount):null;
+      const parts=[amountChartPart('本期长期库存费',value,currency)];
+      if(previous!==null)parts.push(amountChartPart('上期长期库存费',previous,currency));
+      return [currency,{label:'长期库存费 · '+currency,parts,note:wh.periodMonth}];
+    }));
+    const firstWarehouseChart=warehouseCharts.get(wh?.currency)||warehouseCharts.values().next().value||{label:'长期库存费',note:'仓储账单待补'};
+    const fees=feeRows.filter(([,value])=>value!==0)
+      .map(([currency,value])=>['长期库存费',formatAmount(value,currency),[scope,wh.periodMonth,currency].join(' · '),warehouseCharts.get(currency)]);
+    if(wh?.momPct!=null)fees.push(['长期库存费环比',wh.momPct+'%',scope+' · '+wh.periodMonth,firstWarehouseChart]);
+    const inventory=(data.warehouse?.inventorySnapshots||[]).filter(r=>sid==='all'||String(r.sid)===sid);
+    const stocked=new Set(inventory.filter(r=>r.availableQty>0&&r.sku).map(r=>JSON.stringify([String(r.sid),r.sku,r.asin])));
+    if(stocked.size)fees.push(['FBA 有库存 SKU',stocked.size.toLocaleString('zh-CN')+' 款',scope+' · 领星库存快照',firstWarehouseChart]);
+    const noWarehouseMetric=feeRows.length
+      ? ['长期库存费',formatAmount(0,feeRows[0][0]),scope+' · '+wh.periodMonth,warehouseCharts.get(feeRows[0][0])]
+      : ['长期库存费',DASH,scope+' · 仓储账单待补',firstWarehouseChart];
+    panels.warehouse?.setItems(fees.length?fees:[noWarehouseMetric],reset);
+    const finance=(data.financeHighlights?.[sid]||[]).flatMap(r=>{
+      const context=[scope,r.month,r.currency].join(' · ');
+      const hasCost=Boolean(r.largest&&r.largest!==DASH);
+      const profit=toFiniteNumber(r.profit);
+      const chart={label:'经营盈亏方向 · '+r.currency,compare:false,
+        parts:[{label:r.provisional?'期间利润 · 暂估':'期间利润',value:profit,text:profit===null?'待核':formatSignedAmount(profit,r.currency)}],
+        note:hasCost?'最大成本项 '+r.largest:''};
+      return [
+        ...(profit!==null&&(profit!==0||hasCost)?[[r.provisional?'期间经营利润 · 暂估':'期间经营利润',formatSignedAmount(profit,r.currency),context,chart]]:[]),
+        ...(hasCost?[['最大成本项',r.largest,context,chart]]:[])
+      ];
+    });
+    panels.finance?.setItems(finance.length?finance:[['期间经营利润',DASH,scope+' · 无可核算财务记录',{label:'经营盈亏待补'}]],reset);
+    showLogistics(reset);
   }
 
   async function refreshAds(){
@@ -838,4 +1182,4 @@ if(typeof document!=='undefined'){
   if(document.readyState==='loading')document.addEventListener('DOMContentLoaded',init);
   else init();
 }
-export {summarizeAds,summarizeOrders,summarizeProducts};
+export {summarizeAds,summarizeOrders,summarizeCostReview,summarizeProducts,summarizeAdDetail,homeProductSummary};

@@ -625,37 +625,74 @@ body { background-color:#050d18; background-image:radial-gradient(ellipse at 46%
 .dashboard-grid .card-head {padding:17px 18px 4px;margin:0;align-items:center;gap:6px}
 .dashboard-grid .card-head h2 {margin:0;font-size:17px;letter-spacing:.045em;color:#e9f4ff}
 .dashboard-grid .module-link:hover {color:var(--signal)}
-.metric-stage {position:relative;overflow:hidden;min-height:165px;display:grid;align-content:space-between;padding:20px 18px 12px}
+.dashboard-grid .module-card,.atlas {--kpi-scan-play-state:paused}
+.dashboard-grid .module-card:has(.metric-animation[aria-pressed="true"]),.atlas:has(#atlas-spin[aria-pressed="true"]) {--kpi-scan-play-state:running}
+.metric-stage {position:relative;overflow:hidden;min-height:164px;display:grid;align-content:space-between;padding:17px 18px 10px}
 .metric-stage::before {content:"";position:absolute;inset:0;z-index:-2;background:linear-gradient(90deg,transparent 38%,#7594b51a 39%,transparent 40%) 0 0/21px 21px,linear-gradient(transparent 94%,#7594b515 95%) 0 0/21px 21px;mask-image:linear-gradient(90deg,transparent,#000 90%)}
-.metric-read {position:relative;z-index:1;width:65%;min-width:0;pointer-events:none;display:grid;align-content:start;gap:5px}
+.metric-read {position:relative;z-index:1;width:59%;min-width:0;pointer-events:none;display:grid;align-content:start;gap:5px}
 .metric-label {font-size:12px;color:#bbcedb;letter-spacing:.06em}
 .metric-number {font:650 clamp(21px,2.4vw,44px)/1.15 var(--mono);font-variant-numeric:tabular-nums;letter-spacing:-.065em;color:var(--signal);overflow-wrap:anywhere;text-shadow:0 1px 20px color-mix(in srgb,var(--signal) 22%,transparent)}
+.metric-kpi-scan {--kpi-scan-color:var(--signal);margin:2px 0 3px}
 .metric-context {font-size:11px;color:#9db1c3}
-.metric-animation {--metric-play-state:paused;position:absolute;z-index:3;right:0;top:7%;width:44%;height:78%;padding:0;border:0;background:transparent;border-radius:8px;cursor:pointer}
+.metric-animation {--metric-play-state:paused;position:absolute;z-index:3;right:12px;top:6px;width:39%;height:calc(100% - 17px);padding:0;border:0;background:transparent;border-radius:9px;cursor:pointer;color:var(--signal)}
 .metric-animation[aria-pressed="true"] {--metric-play-state:running}
-.metric-animation svg {pointer-events:none;position:absolute;inset:0;width:100%;height:100%;overflow:visible;fill:none;color:var(--signal);stroke:currentColor;stroke-width:1.5;filter:drop-shadow(0 4px 7px color-mix(in srgb,var(--signal) 26%,transparent))}
 .metric-animation:focus-visible {outline:2px solid var(--signal);outline-offset:-2px}
-.metric-stage .platform {opacity:.26;stroke-width:1;stroke-dasharray:3 3}
-.metric-stage .orbit,.metric-stage .route {stroke-width:2.5;stroke-dasharray:17 270;animation:module-orbit 4s linear infinite var(--metric-play-state)}
-.metric-stage .route {stroke-dasharray:6 12;animation-duration:5s}
-.metric-stage .flight {animation:module-float 4s ease-in-out infinite alternate var(--metric-play-state)}
-.metric-stage .face-top {fill:color-mix(in srgb,var(--signal) 38%,#152332)}
-.metric-stage .face-front {fill:color-mix(in srgb,var(--signal) 18%,#132535)}
-.metric-stage .face-side {fill:#142431}.metric-stage .beam {stroke-width:2.6}
+.metric-animation:hover {background:color-mix(in srgb,var(--signal) 6%,transparent)}
+.metric-chart {position:relative;width:100%;height:100%;display:grid;place-items:center;pointer-events:none}
+.metric-plot {position:relative;z-index:1;width:min(88%,164px);display:grid;place-items:center;animation:module-float 3.3s ease-in-out infinite alternate var(--metric-play-state)}
+.metric-disc {display:grid;place-items:center;width:min(100%,106px);aspect-ratio:1;border-radius:50%;background:var(--slices,#24384a);box-shadow:inset 0 0 0 1px #c4edff33,0 6px 0 #07111def,0 7px 15px #0008,0 0 25px color-mix(in srgb,var(--signal) 18%,transparent)}
+.metric-disc-center {display:grid;place-content:center;gap:2px;width:69%;height:69%;border-radius:50%;background:radial-gradient(circle at 40% 28%,#152a3c,#0a1725 78%);border:1px solid #83b2ca39;color:#e2f3fe;font:650 14px var(--mono);font-variant-numeric:tabular-nums}
+.metric-disc-label {font:500 9px/1.1 var(--mono);color:#adc1d3}
+.metric-disc-value {max-width:100%;padding-inline:3px;overflow-wrap:anywhere;font-size:clamp(10px,1vw,14px)}
+.metric-bars {display:grid;gap:10px;width:100%;padding:10px 6px;border-bottom:1px solid #8bc2e353;background:repeating-linear-gradient(90deg,#8bc2e317 0 1px,transparent 1px 25%)}
+.metric-bars.is-signed {background:linear-gradient(90deg,transparent calc(50% - 1px),#b3d9ed80 50%,transparent calc(50% + 1px))}
+.metric-track {position:relative;height:10px;border-radius:3px;background:#20354a9e;box-shadow:0 3px 0 #070e18}
+.metric-track.is-missing {border:1px dashed #7894ad60;background:transparent;box-shadow:none}
+.metric-fill {position:absolute;inset-block:0;left:var(--left);width:var(--fill);border-radius:3px;background:linear-gradient(180deg,color-mix(in srgb,var(--bar-color) 62%,white),var(--bar-color) 45%,color-mix(in srgb,var(--bar-color) 58%,#172439));box-shadow:0 0 12px color-mix(in srgb,var(--bar-color) 32%,transparent)}
+.metric-fill.is-zero {width:2px}
+.metric-scan {position:absolute;inset:50% auto auto 50%;width:min(104%,133px);aspect-ratio:1;translate:-50% -50%;border-radius:50%;border:1px dashed color-mix(in srgb,var(--signal) 31%,transparent);animation:module-orbit 8s linear infinite var(--metric-play-state)}
+.metric-scan::before {content:"";position:absolute;top:0;left:48%;width:5px;height:5px;border-radius:50%;background:var(--signal);box-shadow:0 0 10px 3px color-mix(in srgb,var(--signal) 48%,transparent)}
+.metric-chart[data-chart="bars"] .metric-scan {width:min(100%,155px);aspect-ratio:1.16;border-color:color-mix(in srgb,var(--signal) 22%,transparent)}
+.metric-chart-legend {min-height:115px;padding:8px 18px 12px;border-top:1px solid #7fabc329;background:#0a162230;font-size:11px}
+.chart-caption {display:block;margin-bottom:6px;color:#d6e8f7;font-size:12px;overflow-wrap:anywhere}
+.chart-parts {list-style:none;display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:5px 13px;margin:0;padding:0}
+.chart-part {min-width:0;display:grid;gap:2px}
+.chart-key {display:flex;align-items:center;gap:5px;color:#9ab2c7;line-height:1.2}
+.chart-key::before {content:"";flex:0 0 6px;width:6px;height:6px;border-radius:2px;background:var(--part-color);box-shadow:0 0 7px color-mix(in srgb,var(--part-color) 42%,transparent)}
+.chart-value {padding-left:11px;color:#dbeaf6;font:550 11px/1.3 var(--mono);overflow-wrap:anywhere}
+.chart-note {display:block;margin-top:6px;color:#9aafc4;font-size:11px}
 .metric-controls {display:flex;align-items:center;gap:8px;font:11px var(--mono);color:#b1c6d6;margin-top:14px}
 .metric-controls button {position:relative;z-index:3;font:inherit;color:inherit;min-width:23px;min-height:24px;border:1px solid #344653;background:#101e2b;border-radius:4px;cursor:pointer}
 .metric-controls button:disabled {opacity:.4;cursor:default}
 .metric-detail {position:relative;z-index:3;border-top:1px solid #293b49;margin:0;padding:0 18px}
 .metric-detail summary {padding:10px 0;font-size:12px;color:#adc3d3;cursor:pointer}
 .metric-detail[open] .card-body {max-height:330px;overflow:auto}.metric-detail[open] .card-foot {margin-bottom:12px}
+.home-detail-chart {display:grid;gap:8px;padding-block:10px;margin-block:8px;border-top:1px solid #334c60}
+.home-detail-chart h3 {margin:0;color:#dbeaf7;font-size:13px}
+.home-detail-chart .chart-note {margin:0;line-height:1.5}
+.home-ad-kpis {display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:6px}
+.home-ad-kpi {display:grid;gap:4px;padding:7px 8px;border:1px solid #2d455b;background:#111f2f;border-radius:5px;min-width:0;color:#a5bad0;font-size:11px}
+.home-ad-kpi b {font:600 12px var(--mono);color:#ddf1fc;overflow-wrap:anywhere}
+.home-detail-bars {display:grid;gap:7px;list-style:none;padding:0;margin:0 0 4px}
+.home-detail-bar {display:grid;grid-template-columns:minmax(0,1fr) auto;gap:3px 7px;font-size:11px}
+.home-detail-label {overflow-wrap:anywhere;color:#c4d8e9}
+.home-detail-value {font:600 11px var(--mono);overflow-wrap:anywhere;color:#e2f4ff;text-align:right}
+.home-detail-track {grid-column:1/-1;background:#273f52;border-radius:4px;height:5px;overflow:hidden}
+.home-detail-track .home-detail-fill,.home-profit-track .home-profit-fill {display:block;margin:0;height:100%;border-radius:inherit;background:linear-gradient(90deg,#3286a3,var(--signal))}
+.home-detail-bar:nth-child(even) .home-detail-fill {background:linear-gradient(90deg,#455e9f,#9da9ff)}
+.home-profit-currency {color:#94b6d2;font:600 11px var(--mono)}
+.home-profit-weeks {display:grid;grid-auto-flow:column;grid-auto-columns:minmax(80px,1fr);gap:6px;overflow-x:auto;margin:0;padding:0;list-style:none}
+.home-profit-week {display:grid;grid-template-rows:auto 74px auto;gap:4px;padding:0 3px 4px;text-align:center;min-width:0}
+.home-profit-value,.home-profit-date {font:600 10px var(--mono);overflow-wrap:anywhere;color:#c4d8e9}
+.home-profit-track {display:flex;align-items:flex-end;justify-content:center;background:repeating-linear-gradient(0deg,#45688533 0 1px,transparent 1px 25%);border-bottom:1px solid #65829b}
+.home-profit-track .home-profit-fill {width:64%;border-radius:4px 4px 0 0;background:linear-gradient(0deg,#237f75,#73dac2)}
+.home-profit-track .home-profit-fill.is-loss {background:linear-gradient(0deg,#a65467,#f0808c)}
 @keyframes module-float {from{transform:translateY(2px)}to{transform:translateY(-5px)}}
-@keyframes module-orbit {to{stroke-dashoffset:-287}}
+@keyframes module-orbit {to{rotate:1turn}}
 @media(max-width:720px){.metric-stage{min-height:150px}.metric-number{font-size:32px}}
 .atlas-key {min-height:20px}
 #atlas-total {font-variant-numeric:tabular-nums}
 #atlas-sites li {border-radius:4px;transition:background .35s}
 #atlas-sites li.atlas-current {background:#1c465944}
 #atlas-sites li.atlas-current b {color:#78ffdf}
-#atlas-sites li.atlas-current i {position:relative;overflow:hidden}
-.page-shell[data-home-playing="true"] #atlas-sites li.atlas-current i::after {content:"";position:absolute;inset:0;background:linear-gradient(105deg,transparent 25%,#ffffffa1 50%,transparent 75%);animation:atlas-share-scan 2.4s ease-in-out infinite}
-@keyframes atlas-share-scan {from{transform:translateX(-100%)}to{transform:translateX(100%)}}
+#atlas-sites .metric-kpi-scan {margin:0;background:var(--site-fill)}

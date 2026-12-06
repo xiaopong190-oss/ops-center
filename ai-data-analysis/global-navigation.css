@@ -114,10 +114,29 @@ dashboard-shortcuts {
 [data-dashboard-fullscreen]:not([data-fullscreen="true"]) [data-icon="contract"],
 [data-dashboard-fullscreen][data-fullscreen="true"] [data-icon="expand"] { display: none; }
 
-:root[data-dashboard-playing="false"] :where([data-dashboard-motion], .wh-shell) :not(:where(.metric-animation *)),
-:root[data-dashboard-playing="false"] :where([data-dashboard-motion], .wh-shell) :not(:where(.metric-animation *))::before,
-:root[data-dashboard-playing="false"] :where([data-dashboard-motion], .wh-shell) :not(:where(.metric-animation *))::after {
+:root[data-dashboard-playing="false"] :where([data-dashboard-motion], .wh-shell) :not(:where(.metric-animation *, .metric-kpi-scan)),
+:root[data-dashboard-playing="false"] :where([data-dashboard-motion], .wh-shell) :not(:where(.metric-animation *, .metric-kpi-scan))::before,
+:root[data-dashboard-playing="false"] :where([data-dashboard-motion], .wh-shell) :not(:where(.metric-animation *, .metric-kpi-scan))::after {
   animation: none !important;
+}
+
+.od-net-line {
+  position: relative;
+  height: 2px;
+  overflow: hidden;
+  background: linear-gradient(90deg,var(--kpi-scan-color,#f87171),color-mix(in srgb,var(--kpi-scan-color,#f87171) 20%,transparent),transparent);
+}
+.od-net-line::after {
+  content: '';
+  display: block;
+  width: 35%;
+  height: 100%;
+  background: #fff9;
+  animation: kpi-scan 4s infinite var(--kpi-scan-play-state,running);
+}
+@keyframes kpi-scan {
+  from { transform: translateX(-100%); }
+  to { transform: translateX(400%); }
 }
 
 /* Control surfaces follow the advertising workspace. Page layouts and data stay local. */

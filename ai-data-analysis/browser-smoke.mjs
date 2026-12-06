@@ -52,7 +52,6 @@ async function checkModuleShortcuts(page) {
   const play = toolbar.locator('[data-dashboard-playback]');
   const fullscreen = toolbar.locator('[data-dashboard-fullscreen]');
   const originalViewport = page.viewportSize();
-
   for (const viewport of [originalViewport, {width: 375, height: 720}]) {
     await page.setViewportSize(viewport);
     for (const button of [play, fullscreen]) {
@@ -64,11 +63,18 @@ async function checkModuleShortcuts(page) {
   }
   await page.setViewportSize(originalViewport);
 
+  const isCostReview=page.url().includes('/Main.dc.html');
   const original = await play.getAttribute('aria-pressed');
   const next = original === 'true' ? 'false' : 'true';
   await play.click();
   assert.equal(await play.getAttribute('aria-pressed'), next);
   await page.waitForFunction(value => document.documentElement.dataset.dashboardPlaying === value, next);
+  if (isCostReview) {
+    await page.locator('#order-workspace').getByText('运营成本复核',{exact:true}).waitFor();
+    const motion=await page.locator('.od-net .od-net-line').evaluate(line=>getComputedStyle(line,'::after').animationName);
+    assert.equal(motion,next==='true'?'kpi-scan':'none');
+    assert.equal(await page.locator('.od-sweep').evaluate(radar=>getComputedStyle(radar).animationName),'none');
+  }
   if (page.url().includes('/tracker.html')) {
     await page.waitForFunction(value =>
       document.querySelector('iframe').contentDocument?.documentElement.dataset.dashboardPlaying === value, next);
@@ -261,6 +267,11 @@ try {
   const animationLabels=['广告投放','运营成本复核','新品跟踪','物流履约与对账','仓库经营分析','财务经营分析'];
   const animationButtons=home.locator('.metric-animation');
   const globalPlayback=home.locator('#home-playback');
+  assert.equal(await home.locator('.metric-chart-legend .chart-caption').count(),6);
+  assert.equal(await home.locator('.metric-number + .metric-kpi-scan').count(),6);
+  assert.match(await home.locator('#orders-chart-legend').textContent(),/每一笔成本，都有去向/);
+  assert.deepEqual(await home.locator('#products-chart-legend .chart-key').allTextContents(),['有销量','零销量','销量待补']);
+  assert.deepEqual(await home.locator('#logistics-chart-legend .chart-key').allTextContents(),['货件数量','运输段','缺陷费记录','月度对账单']);
   const globeSpin=home.getByRole('button',{name:'地球自转',exact:true});
   const globeCanvas=globeSpin.locator('canvas');
   const animationHomeUrl=home.url();
@@ -275,16 +286,23 @@ try {
     assert.deepEqual(actual,animationLabels.map((_,index)=>({
       pressed:String(playing.includes(index)),running:playing.includes(index)
     })));
+    const sweep=await home.locator('.metric-number + .metric-kpi-scan').evaluateAll(lines=>lines.map(line=>{
+      const style=getComputedStyle(line,'::after');
+      return [style.animationName,style.animationDuration,style.animationPlayState];
+    }));
+    assert.deepEqual(sweep,animationLabels.map((_,index)=>['kpi-scan','4s',playing.includes(index)?'running':'paused']));
     assert.equal(await globalPlayback.getAttribute('aria-label'),globalLabel);
     assert.equal(home.url(),animationHomeUrl,'点击动画图标应留在经营首页');
   }
   const stillGlobe=await globeCanvas.evaluate(canvas=>canvas.toDataURL());
   await globeSpin.click();
   assert.equal(await globeSpin.getAttribute('aria-pressed'),'true');
+  assert.equal(await home.locator('#atlas-sites .metric-kpi-scan').first().evaluate(line=>getComputedStyle(line,'::after').animationPlayState),'running');
   await checkAnimations([],'播放全部');
   await home.waitForFunction(still=>document.getElementById('atlas-globe').toDataURL()!==still,stillGlobe);
   await globeSpin.press('Space');
   assert.equal(await globeSpin.getAttribute('aria-pressed'),'false');
+  assert.equal(await home.locator('#atlas-sites .metric-kpi-scan').first().evaluate(line=>getComputedStyle(line,'::after').animationPlayState),'paused');
   assert.ok(await globeCanvas.evaluate(async canvas=>{
     const paused=canvas.toDataURL();
     await new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(resolve)));
@@ -317,16 +335,35 @@ try {
   assert.equal(await globeSpin.getAttribute('aria-pressed'),'false');
   console.log('PASS /system/ · 地球和六张卡片独立播放暂停、无跳转，全局播放与暂停');
   await home.selectOption('#shop-filter', '101');
+  assert.match(await home.locator('#ads-chart-legend .chart-caption').textContent(),/花费与归因销售 · USD/);
+  assert.equal(await home.locator('#module-ads .metric-fill').count(),2);
   const links = await home.locator('.module-link').evaluateAll(nodes => nodes.map(n => n.href));
   assert.equal(new Set(links).size, 6);
   const homeUrl=home.url();
   const firstCard=home.locator('.module-card').first();
+  let requests=0;
+  const mockAdReport=async route=>{
+    requests++;
+    const parameters=Object.fromEntries(new URL(route.request().url()).searchParams);
+    assert.equal(parameters.sid,'101');
+    return route.fulfill({json:{...parameters,currency:'USD',rows:[
+      {profile:'1',campaign:'1',campaignName:'首页回归活动',spend:20,sales:40,impressions:100,clicks:20,orders:2}
+    ]}});
+  };
+  await home.route('**/api/advertising/report?*',mockAdReport);
   const metricPosition=firstCard.locator('.metric-controls span');
   const initialMetric=await metricPosition.textContent();
   await firstCard.getByRole('button',{name:'下一个指标'}).click();
   assert.notEqual(await metricPosition.textContent(),initialMetric);
   await firstCard.locator('summary').click();
   assert.equal(await firstCard.locator('details').evaluate(element=>element.open),true);
+  await firstCard.getByText('首页回归活动',{exact:true}).waitFor();
+  assert.match(await firstCard.locator('#ads-report-charts').textContent(),/点击率 20\.0% · 转化率 10\.0%/);
+  await firstCard.locator('summary').click();
+  await firstCard.locator('summary').click();
+  await firstCard.getByText('首页回归活动',{exact:true}).waitFor();
+  assert.equal(requests,1);
+  await home.unroute('**/api/advertising/report?*',mockAdReport);
   assert.equal(home.url(),homeUrl);
   await firstCard.locator('.module-link').focus();
   const keyboardPath=new URL(links[0]).pathname;

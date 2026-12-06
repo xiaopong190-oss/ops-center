@@ -18,6 +18,7 @@ import {orderIntegration,orderFee} from './order-monitor-integration.mjs';
 import http from 'node:http';
 import {warehouseProjection} from './warehouse-projection.mjs';
 import {financeHighlights,financeProjection} from './finance-projection.mjs';
+import {financeOrigin} from './finance-origin.mjs';
 import {readFile, writeFile, mkdir, rename, readdir} from 'node:fs/promises';
 import {resolve, join} from 'node:path';
 import {homedir} from 'node:os';
@@ -43,7 +44,7 @@ systemFiles.add('tracker-trends.mjs');
 systemFiles.add('tracker-intelligence.mjs');
 for (const asset of ['product-scope.mjs','product-navigation.js','product-navigation.css']) systemFiles.add(asset);
 export function service({directory,providers=connections(),client=providers.source,demo=false,loadModel,collectSharedModel,trackerClock,orderClock,orderPause,
-  warehouseDirectory=process.env.WAREHOUSE_DATA_DIR,warehouseSource,warehouseOrders,warehouseNow,enableWarehouseScheduler=true,refreshIntervalMs=0,xiyouSource}) {
+  warehouseDirectory=process.env.WAREHOUSE_DATA_DIR,warehouseSource,warehouseOrders,financeSource,financeArchiveDirectory,warehouseNow,enableWarehouseScheduler=true,refreshIntervalMs=0,xiyouSource}) {
   const sharedData=openSharedData(directory,{demo});
   const logistics=createLogisticsRouter({directory,client:providers?.source?.report ? providers.source : client,providers,demo});
   if(!demo && client)client=sharedLingxingSource(client,sharedData);
@@ -180,6 +181,7 @@ export function service({directory,providers=connections(),client=providers.sour
     let master=await workspace();
     let focus=productFocus(params);
     if (page === 'home.html' || page === 'finance.html') {
+      if(financeSource) master=await financeSource(master);
       const warehouse = warehouseProjection(master);
       const finance = financeProjection(master,warehouse.facts);
       if (page === 'home.html') {
@@ -443,11 +445,20 @@ export function service({directory,providers=connections(),client=providers.sour
           return send(409,{error:'同店铺 SKU 对应多个 ASIN，请在编辑信息中指定 ASIN'});
         return send(200,{products,rows,performance});
       }
+      if(path==='/api/finance/source' && req.method==='GET'){
+        if(req.headers['sec-fetch-site']==='cross-site')return send(403,{error:'仅支持系统内访问'});
+        const base=await workspace();
+        const master=financeSource?await financeSource(base):base;
+        const [kind,sid,id]=['kind','sid','id'].map(key=>url.searchParams.get(key) || '');
+        const record=await financeOrigin(master,financeArchiveDirectory,{kind,sid,id});
+        return record?send(200,record):send(404,{error:'当前来源快照中没有匹配的原始记录'});
+      }
       if(path==='/api/workspace' && req.method==='GET'){
         if(req.headers['sec-fetch-site']==='cross-site')return send(403,{error:'仅支持系统内访问'});
-        const master=await workspace();
+        const base=await workspace();
+        const master=financeSource?await financeSource(base):base;
         const {facts:warehouse}=warehouseProjection(master);
-        return send(200,scopeWarehouse({...master,warehouse,finance:financeProjection(master,warehouse)},productFocus(url.searchParams)));
+        return send(200,scopeWarehouse({...(url.searchParams.get('module')==='finance'?master:base),warehouse,finance:financeProjection(master,warehouse)},productFocus(url.searchParams)));
       }
       if (req.method==='GET' && (path==='/' || path==='/system')) {
         res.writeHead(302,{Location:'/system/'});return res.end();

@@ -59,6 +59,7 @@ export function buildAnalysisSnapshot({
   lines = [],
   skuRows = [],
   scenarioBundle = null,
+  alertCounts = null,
   asOf = '',
   snapshotId = '',
   formulaVersion = AI_FORMULA_VERSION,
@@ -128,6 +129,10 @@ export function buildAnalysisSnapshot({
       refs: extra.refs || allRefs.slice(0, 12),
     };
   };
+
+  for (const [priority,count] of Object.entries(alertCounts || {})) {
+    addMetric('FIN.ALERT.'+priority,priority+' 异常数',count,'条',{decimals:0,provisional:false});
+  }
 
   addMetric('FIN.SALES', '退款前销售额', toNum(safeSummary.sales, 0));
   addMetric('FIN.NET_SALES', '净销售额', toNum(safeSummary.netSales, 0));
@@ -218,6 +223,7 @@ export function buildAnalysisSnapshot({
       metricId,
       sid: row.sid || '',
       sku: row.sku || '',
+      asin: row.asin || '',
       currency: row.currency || currency,
       units: toNum(row.units, 0) || 0,
       netSales: round(netSales, 2),
@@ -247,6 +253,7 @@ export function buildAnalysisSnapshot({
       sid: scope.sid || 'ALL',
       currency,
       sku: scope.sku || 'ALL',
+      ...(scope.asin ? {asin: scope.asin} : {}),
     },
     provisional: Boolean(safeSummary.provisional || missingFields.length > 0),
     missingFields,
@@ -280,6 +287,7 @@ export function buildLlmPayload(
   const totalImpact = allSamples.reduce((s, r) => s + (r.impactScore || 0), 0);
 
   const coreMetricIds = [
+    'FIN.ALERT.P0', 'FIN.ALERT.P1', 'FIN.ALERT.P2',
     'FIN.SALES',
     'FIN.NET_SALES',
     'FIN.CONTRIBUTION',
@@ -323,6 +331,7 @@ export function buildLlmPayload(
       id: s.metricId,
       sid: s.sid,
       sku: s.sku,
+      asin: s.asin,
       units: s.units,
       netSales: s.netSales,
       profit: s.profit,
@@ -435,8 +444,9 @@ export async function requestFinanceAnalysis(
     strategy = DEFAULT_STRATEGY_VERSION,
     endpoint = '/api/llm/responses',
     fetchImpl = typeof fetch === 'function' ? fetch : null,
-    timeoutMs = 15000,
+    timeoutMs = 75000,
     extraContext = '',
+    signal,
   } = {},
 ) {
   const { payload, meta } = buildLlmPayload(snapshot, strategy, { extraContext });
@@ -455,6 +465,7 @@ export async function requestFinanceAnalysis(
   }
 
   const controller = typeof AbortController === 'function' ? new AbortController() : null;
+  const requestSignal = signal && controller ? AbortSignal.any([signal, controller.signal]) : signal || controller?.signal;
   let timer = null;
   if (controller && timeoutMs > 0) {
     timer = setTimeout(() => controller.abort(), timeoutMs);
@@ -465,7 +476,7 @@ export async function requestFinanceAnalysis(
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify(payload),
-      signal: controller ? controller.signal : undefined,
+      signal: requestSignal,
     });
 
     if (!response || !response.ok) {
@@ -498,11 +509,12 @@ export async function requestFinanceAnalysis(
       deterministicAlert: snapshot?.unitContributionWarning || null,
     };
   } catch (err) {
+    const cancelled = signal?.aborted;
     const isTimeout = err?.name === 'AbortError' || /timeout|aborted/i.test(String(err?.message));
     return {
       ok: false,
-      status: 'degraded',
-      error: isTimeout
+      status: cancelled ? 'cancelled' : 'degraded',
+      error: cancelled ? '已取消原范围的 AI 分析请求。' : isTimeout
         ? `AI 分析请求超时（>${timeoutMs}ms），数据看板与确定性计算不受影响。`
         : `AI 分析调用失败（${err?.message || '未知错误'}），数据看板与确定性计算不受影响。`,
       model: null,
@@ -925,11 +937,11 @@ export function evaluateReviewOutcome(
 
   const scope = record.baselineScope || {};
   const actualScope = actualSnapshot?.scope || {};
-  const mismatched = ['sid','sku','currency'].some(k => scope[k] && scope[k] !== actualScope[k]);
+  const mismatched = (scope.asin || 'ALL') !== (actualScope.asin || 'ALL') || ['sid','sku','currency'].some(k => scope[k] && scope[k] !== actualScope[k]);
   if (mismatched || (actualScope.month && record.reviewDate && actualScope.month !== record.reviewDate.slice(0,7)) || (record.formulaVersion && actualSnapshot?.formulaVersion !== record.formulaVersion) ||
       actualSnapshot?.metrics?.[record.metricId]?.value == null) {
     return {...record, review:{status:'insufficient_sample', statusLabel:'实际指标待核', reviewedAt:checkDate,
-      note:'实际指标缺失，或店铺、SKU、币种与基线口径不一致。'}};
+      note:'实际指标缺失，或 ASIN、店铺、SKU、币种与基线口径不一致。'}};
   }
   const actualUnits = toNum(
     actualDrivers?.units ?? actualSnapshot?.metrics?.['FIN.UNITS']?.value,

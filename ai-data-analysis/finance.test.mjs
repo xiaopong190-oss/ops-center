@@ -375,6 +375,40 @@ test('Regression 5a: AI payload stays <= 8000 chars under high SKU volume while 
   assert.equal(parsedInput.sampleStats.sampleCount, meta.sampleCount);
 });
 
+test('Switching finance scope cancels the old AI request without aborting the new snapshot', async () => {
+  const makeSnapshot = month => {
+    const line = makeLine({month});
+    return buildAnalysisSnapshot({
+      scope: {month,sid:line.sid,currency:line.currency,sku:line.sku},
+      summary: summarize([line]),
+      lines: [line],
+      snapshotId: `finance-${month}`,
+    });
+  };
+  const oldScope = new AbortController();
+  const newScope = new AbortController();
+  let finishCurrent;
+  const oldRun = requestFinanceAnalysis(makeSnapshot('2026-11'),{
+    signal:oldScope.signal,
+    fetchImpl:async (_url,{signal})=>new Promise((_resolve,reject)=>{
+      signal.addEventListener('abort',()=>reject(signal.reason),{once:true});
+    }),
+  });
+  const newRun = requestFinanceAnalysis(makeSnapshot('2026-12'),{
+    signal:newScope.signal,
+    fetchImpl:async (_url,{signal})=>new Promise(resolve=>{
+      finishCurrent=()=>{
+        assert.equal(signal.aborted,false);
+        resolve({ok:true,json:async()=>({text:'{"summary":"12 月复盘","recommendations":[]}'})});
+      };
+    }),
+  });
+  oldScope.abort();
+  finishCurrent();
+  assert.equal((await oldRun).status,'cancelled');
+  assert.equal((await newRun).verification.summary,'12 月复盘');
+});
+
 test('Regression 5b: LLM timeout degrades gracefully; bad metric refs & number mismatches are flagged 待核验 with raw response preserved', async () => {
   const line = makeLine({
     units: 10,

@@ -43,24 +43,30 @@ export function financeProjection(master,warehouse) {
   const shopsById=new Map(shops.map(x=>[String(x.sid),x]));
   const byId=new Map(products.map(x=>[x.id,x]));
   const bySku=new Map(products.map(x=>[key(String(x.sid),x.sku),x]));
+  const afterSalesCoverage=warehouse?.financeAfterSalesCoverage;
+  const coveredDay=date=>afterSalesCoverage?.some(span=>date>=span.from && date<=span.to);
+  const coveredMonth=m=>coveredDay(m+'-01') && coveredDay([new Date(Date.UTC(Number(m.slice(0,4)),Number(m.slice(5)),0)).toISOString().slice(0,10),master.to].sort()[0]);
   function line(date,sid,sku,currency) {
     sid=String(sid); sku=sku || '待分摊'; currency=currency || shopsById.get(sid)?.currency || 'XXX';
     const month=monthOf(date), id=key(month,sid,sku,currency);
     if (!rows.has(id)) rows.set(id,{month,sid,sku,currency,units:0,sales:0,refund:0,
       ...Object.fromEntries(costKeys.map(k=>[k,0])),cashPurchase:null,cashFreight:null,inventoryValue:null,
-      returnUnits:warehouse?.returnEvents ? 0 : null,refs:[],missing:[]});
+      returnUnits:(afterSalesCoverage ? coveredMonth(month) : warehouse?.returnEvents) ? 0 : null,refs:[],missing:[]});
     return rows.get(id);
   }
   function add(row,field,value,label) {
     if (!known(value)) row.missing.push(label);
     else row[field]=(row[field] || 0)+Number(value);
   }
+  function recordCost(row,type,amount,{date,order,reference,asin,sourceKind,sourceId}) {
+    (row.costSources ??= []).push({type,date:String(date).slice(0,10),order,reference,asin,sourceKind,sourceId,amount:known(amount)?Number(amount):null});
+  }
   const orderRows=(master.rows || []).filter(x=>!['cancelled','canceled','void','invalid','pending_payment','failed'].includes(String(x.status).toLowerCase()));
   const orderLines=new Map();
   for (const lines of Map.groupBy(orderRows,x=>key(String(x.sid),x.orderId)).values()) {
     const first=lines[0], sid=String(first.sid), currency=first.orderCurrency || shopsById.get(sid)?.currency || 'XXX';
     const weights=lines.map(x=>Math.max(0,Number(x.sales)||0));
-    const refund=lines.find(x=>known(x.refundTotal))?.refundTotal;
+    const refund=afterSalesCoverage && coveredDay(String(first.refundDate || first.date).slice(0,10)) ? 0 : lines.find(x=>known(x.refundTotal))?.refundTotal;
     const parts=splitAmount(Math.abs(Number(refund)||0),weights,currency);
     const fee=master.fees?.[sid+':'+first.orderId];
     const fees=fee ? splitAmount(Number(fee.amount),weights,fee.currency) : [];
@@ -72,25 +78,37 @@ export function financeProjection(master,warehouse) {
       r.batchObservedUntil=master.to;
       r.refs.push(ref+' · '+currency+' 销售 '+display(x.sales)+'；来源签名金额：采购 '+display(x.purchase)+
         '，头程 '+display(x.firstLeg)+'，履约 '+display(x.fba)+'，平台 '+display(x.commission));
+      (r.incomeSources ??= []).push({type:'sales',date:String(x.date).slice(0,10),order:x.orderId,
+        reference:ref,asin:x.asin,quantity:x.quantity,amount:known(x.sales)?Number(x.sales):null});
       add(r,'units',x.quantity,'售出件数');add(r,'sales',x.sales,'销售金额');
-      for(const [field,source,label] of [['purchase','purchase','已售采购'],['freight','firstLeg','头程'],['freight','fba','履约'],['platform','commission','平台费']])
-        add(r,field,known(x[source]) ? -Number(x[source]) : null,label);
+      for(const [field,source,label] of [['purchase','purchase','已售采购'],['head','firstLeg','头程'],
+        ['fulfillment','fba','履约'],['platform','commission','平台费']]) {
+        const amount=known(x[source]) ? -Number(x[source]) : null;
+        const logistics=field==='head'||field==='fulfillment';
+        add(r,logistics?'freight':field,amount,label);
+        if (logistics && amount!=null) add(r,field,amount);
+        recordCost(r,field,amount,{date:x.date,order:x.orderId,reference:ref+' · '+label,asin:x.asin});
+      }
       if (refund == null) r.missing.push('退款金额');
       if (parts[i]) {
         const dest=line(x.refundDate || x.date,sid,x.sku,currency);
+        (dest.incomeSources ??= []).push({type:'refund',date:String(x.refundDate || x.date).slice(0,10),order:x.orderId,
+          reference:ref+' · 订单退款分摊'+(!x.refundDate?'（暂按订单日）':''),asin:x.asin,amount:-parts[i]});
         add(dest,'refund',parts[i]);dest.refs.push(ref+' 退款分摊 '+parts[i]);
         if (!x.refundDate) dest.missing.push('退款入账日待核，暂按订单月');
       }
       if (fee) {
         const dest=line(x.date,sid,x.sku,fee.currency);add(dest,'other',fees[i]);
         dest.refs.push(ref+' 服务费按销售额分摊 '+fees[i]);
+        recordCost(dest,'other',fees[i],{date:x.date,order:x.orderId,reference:ref+' · 服务费按销售额分摊',asin:x.asin});
       }
       orderLines.set(key(sid,x.orderId,x.sku),r);
     });
   }
   for (const f of new Map((warehouse?.feeEntries || []).map(x=>[x.sourceDetailId,x])).values()) {
     const r=line(f.period,f.sid,f.sku,f.currency);
-    const field={regular_storage:'storage',long_term_storage:'agedStorage'}[f.feeType] || 'other';
+    const field={regular_storage:'storage',long_term_storage:'agedStorage',return_processing:'returns'}[f.feeType] || 'other';
+    recordCost(r,field,f.amount,{date:f.period,reference:f.sourceDetailId+' · '+(f.allocationBasis || '账单直归'),asin:f.asin,sourceKind:'warehouse',sourceId:String(f.sourceDetailId)});
     add(r,field,f.amount,'账单金额');r.refs.push(f.sourceDetailId+' · '+f.amount+' · '+(f.allocationBasis || '账单直归'));
   }
   for(const a of new Map((master.performance || []).map(x=>[x.id || key(x.linkId,x.from,x.to),x])).values()){
@@ -104,6 +122,7 @@ export function financeProjection(master,warehouse) {
     const parts=splitAmount(Number(a.adSpend)||0,days,p.currency);
     months.forEach((m,i)=>{
       const r=line(m,p.sid,p.sku,p.currency);
+      recordCost(r,'ads',known(a.adSpend)?parts[i]:null,{date:m,reference:'广告 '+a.id+' · '+a.from+' 至 '+a.to+' · 按覆盖天数 '+days[i]+' 分摊',asin:p.asin});
       add(r,'ads',known(a.adSpend)?parts[i]:null,'广告费');r.refs.push('广告 '+a.id+' · '+a.from+' 至 '+a.to+' · 按覆盖天数 '+days[i]+' 分摊 '+parts[i]);
     });
   }
@@ -132,11 +151,23 @@ export function financeProjection(master,warehouse) {
     const cohort=orderLines.get(key(String(e.sid),e.orderId,e.sku));
     if(cohort) add(cohort,'returnUnits',e.qty,'退回件数');
     const r=line(e.eventDate,e.sid,e.sku,e.currency);
+    if (afterSalesCoverage && coveredDay(e.eventDate)) {
+      if (known(e.refundAmount) || e.eventKind==='退款') (r.incomeSources ??= []).push({type:'refund',date:e.eventDate,
+        order:e.orderId,reference:'售后 '+e.returnId,sourceKind:'refund',sourceId:String(e.returnId),asin:e.asin,amount:known(e.refundAmount)?-Number(e.refundAmount):null});
+      if (known(e.refundAmount)) add(r,'refund',e.refundAmount,'退款金额');
+      else if (e.eventKind==='退款') r.missing.push('退款金额');
+      r.periodReturnUnits=(r.periodReturnUnits || 0)+(Number(e.qty)||0);
+      r.refs.push('领星售后 '+e.eventDate+' '+e.orderId+' · '+e.sku+' · 退款 '+(e.refundAmount??'—')+' · 退回 '+(e.qty??'待补')+' 件');
+    }
     r.refs.push('退货 '+e.returnId+' · '+(e.qty??'待补')+'件');
     for(const field of ['processingFee','writeOff','recoveryValue']) {
-      if(known(e[field])) add(r,'returns',Number(e[field])*(field==='recoveryValue'?-1:1));
+      if(!known(e[field])) continue;
+      const amount=Number(e[field])*(field==='recoveryValue'?-1:1);
+      const label={processingFee:'处理费',writeOff:'报废损失',recoveryValue:'可回收价值冲回'}[field];
+      recordCost(r,'returns',amount,{date:e.eventDate,order:e.orderId,reference:'售后 '+e.returnId+' · '+label,asin:e.asin,sourceKind:'refund',sourceId:String(e.returnId)});
+      add(r,'returns',amount);
     }
-    if(!known(e.processingFee)) r.missing.push('退货处理费');
+    if(!known(e.processingFee) && !r.refs.some(ref=>ref.includes('shared_fba_transaction_customer_return_fee'))) r.missing.push('退货处理费');
     if(!cohort) r.missing.push('销售批次待匹配');
   }
   const lines=[...rows.values()].filter(x=>/^\d{4}-\d{2}$/.test(x.month));
@@ -144,6 +175,8 @@ export function financeProjection(master,warehouse) {
     if (master.mode==='demo' && r.month===monthOf(master.to) && Array.isArray(master.payments)) {
       r.cashPurchase ??= 0; r.cashFreight ??= 0;
     }
+    if(afterSalesCoverage && coveredMonth(r.month)) r.periodReturnUnits ??= 0;
+    if(afterSalesCoverage && !coveredMonth(r.month)) r.missing.push('售后期间覆盖不足');
     if(!warehouse?.feeEntries) r.missing.push('仓储账单');
     if(!master.performance) r.missing.push('广告账单');
     if(r.month<monthOf(master.from)||r.month>monthOf(master.to)||
@@ -151,8 +184,9 @@ export function financeProjection(master,warehouse) {
     if(r.returnUnits==null) r.missing.push('实物退货记录');
     r.missing=[...new Set(r.missing)];r.refs=[...new Set(r.refs)];
   }
+  const orderCoverage=master.financeOrderCoverage || (master.from && master.to ? [{from:master.from,to:master.to}] : []);
   const snapshotId='FIN-'+createHash('sha256').update(JSON.stringify([master.syncedAt,lines])).digest('hex').slice(0,16);
-  return {months:[...new Set(lines.map(x=>x.month))].sort(),sourceMode:master.mode,shops,lines,asOf:master.to,snapshotId};
+  return {months:[...new Set(lines.map(x=>x.month))].sort(),sourceMode:master.mode,shops,lines,orderCoverage,afterSalesCoverage,asOf:master.to,snapshotId};
 }
 
 export function financeHighlights(finance) {

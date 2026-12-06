@@ -114,9 +114,9 @@ dashboard-shortcuts {
 [data-dashboard-fullscreen]:not([data-fullscreen="true"]) [data-icon="contract"],
 [data-dashboard-fullscreen][data-fullscreen="true"] [data-icon="expand"] { display: none; }
 
-:root[data-dashboard-playing="false"] :where([data-dashboard-motion], .wh-shell) *,
-:root[data-dashboard-playing="false"] :where([data-dashboard-motion], .wh-shell) *::before,
-:root[data-dashboard-playing="false"] :where([data-dashboard-motion], .wh-shell) *::after {
+:root[data-dashboard-playing="false"] :where([data-dashboard-motion], .wh-shell) :not(:where(.metric-animation *)),
+:root[data-dashboard-playing="false"] :where([data-dashboard-motion], .wh-shell) :not(:where(.metric-animation *))::before,
+:root[data-dashboard-playing="false"] :where([data-dashboard-motion], .wh-shell) :not(:where(.metric-animation *))::after {
   animation: none !important;
 }
 

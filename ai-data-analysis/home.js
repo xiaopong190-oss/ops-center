@@ -14,10 +14,18 @@ function instrumentArt(kind) {
   return `<svg viewBox="0 0 180 112" aria-hidden="true" focusable="false"><g class="platform">${ring(95,86,66,17)}${ring(95,86,55,13)}</g><g class="flight">${illustrations[kind]}</g><ellipse class="orbit" cx="95" cy="87" rx="66" ry="17"/></svg>`;
 }
 
-function operatingPanel(stage,kind) {
-  stage.innerHTML='<div class="metric-read"><span class="metric-label"></span><strong class="metric-number"></strong><small class="metric-context"></small></div>'+instrumentArt(kind)+'<div class="metric-controls"><button type="button" aria-label="上一个指标">‹</button><span></span><button type="button" aria-label="下一个指标">›</button></div>';
+function operatingPanel(stage,kind,title) {
+  const illustration='<button class="metric-animation" type="button" aria-pressed="false">'+instrumentArt(kind)+'</button>';
+  stage.innerHTML='<div class="metric-read"><span class="metric-label"></span><strong class="metric-number"></strong><small class="metric-context"></small></div>'+illustration+'<div class="metric-controls"><button type="button" aria-label="上一个指标">‹</button><span></span><button type="button" aria-label="下一个指标">›</button></div>';
   const get=s=>stage.querySelector(s);
-  const buttons=stage.querySelectorAll('button');
+  const buttons=stage.querySelectorAll('.metric-controls button');
+  const animationButton=get('.metric-animation');
+  animationButton.setAttribute('aria-label',title+'动画');
+  function setAnimationPlaying(playing){
+    animationButton.setAttribute('aria-pressed',String(playing));
+    animationButton.title=(playing?'暂停':'播放')+title+'动画';
+  }
+  animationButton.addEventListener('click',()=>setAnimationPlaying(animationButton.getAttribute('aria-pressed')!=='true'));
   let items=[],index=0;
   function draw(){
     const [label,value,context]=items[index]||['数据待补','—','请查看模块明细'];
@@ -29,6 +37,7 @@ function operatingPanel(stage,kind) {
   buttons[0].onclick=()=>step(-1);buttons[1].onclick=()=>step(1);
   return {
     advance(){step(1);},
+    setAnimationPlaying,
     setItems(next,reset=false){
       const current=items[index];
       const matching=reset||!current?-1:next.findIndex(([label,,context])=>label===current[0]&&context===current[2]);
@@ -48,6 +57,7 @@ function bindHomePlayback(atlas,panels) {
       for(const panel of panels)panel.advance();
     },5800):null;
     shell.dataset.homePlaying=String(playing);
+    for(const panel of panels)panel.setAnimationPlaying(playing);
     atlas.setPlaying(playing);
   }
   window.addEventListener('dashboardplaybackchange',event=>setPlaying(event.detail));
@@ -752,8 +762,9 @@ function init() {
 
   const panels={};
   for(const kind of ['ads','orders','products','logistics','warehouse','finance']){
-    const stage=document.querySelector('#'+kind+'-heading')?.closest('section')?.querySelector('.metric-stage');
-    if(stage)panels[kind]=operatingPanel(stage,kind);
+    const heading=document.getElementById(kind+'-heading');
+    const stage=heading?.closest('section')?.querySelector('.metric-stage');
+    if(stage)panels[kind]=operatingPanel(stage,kind,heading.textContent.trim());
   }
   function showLogistics(){
     const stats=data.logistics||{};

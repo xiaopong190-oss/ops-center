@@ -594,8 +594,9 @@ body { background-color:#050d18; background-image:radial-gradient(ellipse at 46%
 .atlas-summary p {font-family:var(--mono);margin:2px 0 18px;}
 .atlas-key {display:flex;align-items:center;gap:8px;}
 .atlas-key i {width:8px;height:8px;border-radius:50%;background:#65eed6;box-shadow:0 0 10px #5fffd4;}
-.atlas-stage {height:clamp(210px,29vh,370px);min-width:0;position:relative;}
-.atlas-stage canvas {width:100%;height:100%;display:block;}
+.atlas-stage {width:100%;height:clamp(210px,29vh,370px);min-width:0;position:relative;padding:0;border:0;background:transparent;cursor:pointer;}
+.atlas-stage:focus-visible {outline:2px solid #65eed6;outline-offset:-3px;}
+.atlas-stage canvas {width:100%;height:100%;display:block;pointer-events:none;}
 .atlas-distribution {border-left:1px solid #29424f;padding-top:2px;padding-bottom:2px;}
 .atlas-distribution ul {list-style:none;padding:0;margin:12px 0 0;display:grid;gap:10px;max-height:190px;overflow:auto;}
 .atlas-distribution li {display:grid;grid-template-columns:1fr auto;align-items:baseline;gap:4px;font-family:var(--mono);}

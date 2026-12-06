@@ -261,6 +261,8 @@ try {
   const animationLabels=['广告投放','运营成本复核','新品跟踪','物流履约与对账','仓库经营分析','财务经营分析'];
   const animationButtons=home.locator('.metric-animation');
   const globalPlayback=home.locator('#home-playback');
+  const globeSpin=home.getByRole('button',{name:'地球自转',exact:true});
+  const globeCanvas=globeSpin.locator('canvas');
   const animationHomeUrl=home.url();
   async function checkAnimations(playing, globalLabel){
     const actual=await animationButtons.evaluateAll(buttons=>buttons.map(button=>({
@@ -276,10 +278,24 @@ try {
     assert.equal(await globalPlayback.getAttribute('aria-label'),globalLabel);
     assert.equal(home.url(),animationHomeUrl,'点击动画图标应留在经营首页');
   }
+  const stillGlobe=await globeCanvas.evaluate(canvas=>canvas.toDataURL());
+  await globeSpin.click();
+  assert.equal(await globeSpin.getAttribute('aria-pressed'),'true');
+  await checkAnimations([],'播放全部');
+  await home.waitForFunction(still=>document.getElementById('atlas-globe').toDataURL()!==still,stillGlobe);
+  await globeSpin.press('Space');
+  assert.equal(await globeSpin.getAttribute('aria-pressed'),'false');
+  assert.ok(await globeCanvas.evaluate(async canvas=>{
+    const paused=canvas.toDataURL();
+    await new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(resolve)));
+    return paused===canvas.toDataURL();
+  }));
+  await checkAnimations([],'播放全部');
   for(const [index,label] of animationLabels.entries()){
     const icon=home.getByRole('button',{name:label+'动画',exact:true});
     await icon.click();
     await checkAnimations([index],'播放全部');
+    assert.equal(await globeSpin.getAttribute('aria-pressed'),'false');
     await icon.press('Space');
     await checkAnimations([],'播放全部');
   }
@@ -288,11 +304,18 @@ try {
   await checkAnimations([0,1],'播放全部');
   await globalPlayback.click();
   await checkAnimations([0,1,2,3,4,5],'暂停全部');
+  assert.equal(await globeSpin.getAttribute('aria-pressed'),'true');
+  await globeSpin.click();
+  assert.equal(await globeSpin.getAttribute('aria-pressed'),'false');
+  await checkAnimations([0,1,2,3,4,5],'暂停全部');
+  await globeSpin.click();
+  assert.equal(await globeSpin.getAttribute('aria-pressed'),'true');
   await animationButtons.nth(3).click();
   await checkAnimations([0,1,2,4,5],'暂停全部');
   await globalPlayback.click();
   await checkAnimations([],'播放全部');
-  console.log('PASS /system/ · 六张卡片图标独立播放暂停、无跳转，全局播放与暂停');
+  assert.equal(await globeSpin.getAttribute('aria-pressed'),'false');
+  console.log('PASS /system/ · 地球和六张卡片独立播放暂停、无跳转，全局播放与暂停');
   await home.selectOption('#shop-filter', '101');
   const links = await home.locator('.module-link').evaluateAll(nodes => nodes.map(n => n.href));
   assert.equal(new Set(links).size, 6);

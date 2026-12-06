@@ -87,10 +87,21 @@ function globe(canvas) {
   new ResizeObserver(draw).observe(canvas);
   new IntersectionObserver(([e])=>{active=e.isIntersecting;refresh();}).observe(canvas);
   refresh();
-  return {setPlaying(playing){running=playing;refresh();},focus(site){focusSite=site;target=places[site]?places[site][0]+12:null;draw();},set(items){markers=items;const focus=items.find(m=>m.count && places[m.site]);if(focus)angle=places[focus.site][0]+18;refresh();}};
+  return {setPlaying(playing,{freeSpin=false}={}){
+    running=playing;
+    if(playing&&freeSpin)target=null;
+    refresh();
+  },focus(site){focusSite=site;target=places[site]?places[site][0]+12:null;draw();},set(items){markers=items;const focus=items.find(m=>m.count && places[m.site]);if(focus)angle=places[focus.site][0]+18;refresh();}};
 }
 export function initScreen(data,select){
   const atlas=globe(document.getElementById('atlas-globe'));
+  const spin=document.getElementById('atlas-spin');
+  function setGlobePlaying(playing,options){
+    spin.setAttribute('aria-pressed',String(playing));
+    spin.title=playing?'暂停地球自转':'开启地球自转';
+    atlas.setPlaying(playing,options);
+  }
+  spin.addEventListener('click',()=>setGlobePlaying(spin.getAttribute('aria-pressed')!=='true',{freeSpin:true}));
   let slides=[],index=0,displayed=null,frame=0;
   const number=document.getElementById('atlas-total'), title=document.getElementById('atlas-title');
   function show(animate){
@@ -143,7 +154,7 @@ export function initScreen(data,select){
       show(true);
     },
     setPlaying(playing){
-      atlas.setPlaying(playing);
+      setGlobePlaying(playing);
       if(!playing)show(false);
     }
   };

@@ -311,10 +311,31 @@ export function buildAnalysisSnapshot({
  * When oversized, trims lower-impact anomaly samples first while preserving
  * overall totals, sampleCount, totalCount, and coverageRate.
  */
+function requiredFinanceAttribution(facts,currency) {
+  if (!facts) return null;
+  const {pendingCosts} = facts;
+  const money = value=>currency==='USD' ? (value<0?'-':'')+'$'+Math.abs(value).toFixed(2) : value.toFixed(2)+' '+currency;
+  const costStatus = fee=>pendingCosts[fee].zero+' 项零值、'+pendingCosts[fee].missing+' 项缺金额';
+  const costs = '采购待核 '+costStatus('purchase')+'。头程待核 '+costStatus('head')+'。';
+  if (!facts.before) {
+    return {summary:'当前范围缺少可比历史快照，历史变动原因待核。'+costs,
+      attribution:{basis:'no_baseline',pendingCosts}};
+  }
+  const {profitDelta,backfill,backfillOrders,backfillOther,backfillEvidence,bookingByAccount,unattributed,reconciled} = facts;
+  const otherVerified = round(reconciled-backfill,6);
+  const evidenceCount = backfillOrders+' 笔补账订单'+(backfillOther ? '及 '+backfillOther+' 张其他补账凭证' : '');
+  return {
+    summary:'按原始凭证核验，经营利润由 '+money(facts.before.profit)+' 变为 '+money(facts.after.profit)+'，变动 '+money(profitDelta)+'。'+
+      evidenceCount+'对利润的影响为 '+money(backfill)+'，其他已核对凭证变动 '+money(otherVerified)+'，待核差额 '+money(unattributed)+'。'+costs,
+    attribution:{basis:'source_vouchers',profitDelta,backfill,backfillOrders,backfillOther,backfillEvidence,
+      bookingByAccount,otherVerified,unattributed,pendingCosts},
+  };
+}
+
 export function buildLlmPayload(
   snapshot,
   strategy = DEFAULT_STRATEGY_VERSION,
-  { maxChars = MAX_LLM_INPUT_CHARS, extraContext = '', repair, requireEvidence = false } = {},
+  { maxChars = MAX_LLM_INPUT_CHARS, extraContext = '', repair, repairAttribution = false, requireEvidence = false } = {},
 ) {
   const budget = Math.max(1200, Math.min(MAX_LLM_INPUT_CHARS, toNum(maxChars, MAX_LLM_INPUT_CHARS)));
   const allSamples = Array.isArray(snapshot?.anomalySamples) ? snapshot.anomalySamples : [];
@@ -361,16 +382,20 @@ export function buildLlmPayload(
   const citedIds = new Set((repair || []).map(item=>item.evidenceId).filter(Boolean));
   const costEvidence = (snapshot?.costEvidence || []).filter((item,index)=>index<8 || citedIds.has(item.id));
   const needsEvidence = requireEvidence && costEvidence.length;
+  const reviewFacts = snapshot?.reviewFacts;
+  const requiredAttribution = requiredFinanceAttribution(reviewFacts,snapshot?.scope?.currency || '');
   const outputSchemaHint =
-    '返回JSON:{"summary":"总体诊断","recommendations":[{"judgment":"判断","metricRefs":["FIN.PROFIT"],"citedValues":{"FIN.PROFIT":0},"scope":"适用店铺与SKU范围",'+
+    '返回JSON:{"summary":"总体诊断",'+(requiredAttribution?'"attribution":{},':'')+'"recommendations":[{"judgment":"判断","metricRefs":["FIN.PROFIT"],"citedValues":{"FIN.PROFIT":0},"scope":"适用店铺与SKU范围",'+
     (needsEvidence?'"evidence":{"id":"来源ID","fee":"费用字段","amount":0},"additionalEvidence":[],':'')+
     '"action":"可执行动作","requiredUnits":0,"expectedEffect":{"metricId":"FIN.CONTRIBUTION","baseline":0,"predictedMin":0,"predictedMax":0,"assumptions":["假设"],"risks":["风险"]},"reviewDate":"YYYY-MM-DD","uncertainty":"不确定性说明"}]}。预测上下限是与基线同口径的有限绝对数值，按数值从小到大，允许相等，负数也遵循同样规则。';
   const evidenceContract = needsEvidence ?
     '每条建议必须包括 evidence:{"id":"A1","fee":"purchase","amount":0}。三个字段取自同一 costEvidence 记录。scope 必须包含记录中的 ASIN，建议须针对该 ASIN 和费用，不能用店铺合计冒充单品数据。' : undefined;
 
-  const reviewFacts = snapshot?.reviewFacts;
-  const reviewContract = reviewFacts
-    ? '已发生的变化只使用 reviewFacts 的凭证事实。backfill 是补账影响。unattributed 仍待查。采购和头程待核单列，零值不可视为真实成本。调价和销售结构只可作为未来假设。建议以对应 ASIN 和费用为范围，多项费用在 additionalEvidence 中分别引用。'
+  const reviewContract = requiredAttribution
+    ? '返回一个纯 JSON 对象。逐字复制 requiredAttribution.summary 到顶层 summary，完整复制 requiredAttribution.attribution 到顶层 attribution。这两项是凭证核验结果，禁止改写、推断或另写历史归因。建议只写未来动作，调价和销售结构只能作为未来假设。采购和头程按 ASIN 核对，多项费用在 additionalEvidence 分别引用。'
+    : undefined;
+  const retryReview = repairAttribution
+    ? '上一份历史归因与原始凭证不符或返回格式不合规。请重写完整 JSON，并逐字、逐值复制 requiredAttribution。预测范围应从小到大。'
     : undefined;
   const buildInputString = (sampleLimit, includeRefsCount) => {
     const picked = allSamples.slice(0, sampleLimit).map((s) => ({
@@ -420,7 +445,9 @@ export function buildLlmPayload(
       costEvidence: costEvidence.length ? costEvidence : undefined,
       evidenceContract,
       reviewFacts,
+      requiredAttribution,
       reviewContract,
+      retryReview,
       repair: repair?.length ? {items:repair, rule:'仅重新生成 items 中的建议。为每项重新估计区间，不得仅对调旧数。保留该项的指标和已核实证据，每条回传对应的数字 repairSlot。'} : undefined,
       extraContext: extraContext ? String(extraContext).slice(0, 400) : undefined,
       outputContract: outputSchemaHint,
@@ -459,7 +486,9 @@ export function buildLlmPayload(
       costEvidence: costEvidence.length ? costEvidence : undefined,
       evidenceContract,
       reviewFacts,
+      requiredAttribution,
       reviewContract,
+      retryReview,
       repair: repair?.length ? {items:repair, rule:'重新估计区间，每条回传对应的数字 repairSlot。'} : undefined,
       sampleStats: {
         totalCount,
@@ -470,13 +499,13 @@ export function buildLlmPayload(
       outputContract: outputSchemaHint,
     };
     const minimalStr = JSON.stringify(minimal);
-    const essential = {task:minimal.task,snapshotId:minimal.snapshotId.slice(0,120),reviewFacts,reviewContract,
+    const essential = {task:minimal.task,snapshotId:minimal.snapshotId.slice(0,120),requiredAttribution,reviewContract,retryReview,
       totals:Object.fromEntries(['FIN.PROFIT','FIN.NET_SALES'].filter(id=>Object.hasOwn(compactMetrics,id)).map(id=>[id,compactMetrics[id]])),
       outputContract:'按财务快照返回 JSON。预测区间为从小到大的有限数值。'};
     const essentialStr = JSON.stringify(essential);
     built = {
       input: minimalStr.length<=budget ? minimalStr : essentialStr.length<=budget ? essentialStr :
-        JSON.stringify({task:minimal.task,reviewContract,pendingCosts:reviewFacts?.pendingCosts,outputContract:essential.outputContract}),
+        JSON.stringify({task:minimal.task,requiredAttribution,reviewContract,outputContract:essential.outputContract}),
       sampleCount: 0,
       totalCount,
       coverageRate: totalCount === 0 ? 1 : 0,
@@ -501,7 +530,20 @@ export function buildLlmPayload(
  */
 export async function requestFinanceAnalysis(snapshot, options = {}) {
   const first = await requestFinanceAnalysisOnce(snapshot, options);
-  if (!first.ok || options.signal?.aborted || options.regenerateInvalidRange === false) return first;
+  if (!first.ok || options.signal?.aborted) return first;
+  if (first.verification.attribution?.verified===false) {
+    options.onRegenerate?.(0,'attribution');
+    const retry = await requestFinanceAnalysisOnce(snapshot,{...options,repairAttribution:true});
+    if (options.signal?.aborted) return retry;
+    const response = retry.ok ? retry : first;
+    return {...response,attributionRepair:{
+      verified:Boolean(retry.ok && retry.verification.attribution?.verified),
+      rejectedRaw:retry.ok ? first.rawText : '',
+      issues:first.verification.attribution.issues,
+      error:retry.error,
+    }};
+  }
+  if (options.regenerateInvalidRange === false) return first;
   const items = first.verification.items;
   const repair = items.flatMap((item,index)=>item.predictionRangeInvalid ? [{
     repairSlot:index+1,
@@ -512,11 +554,11 @@ export async function requestFinanceAnalysis(snapshot, options = {}) {
   }] : []).slice(0,2);
   if (!repair.length) return first;
 
-  options.onRegenerate?.(repair.length);
+  options.onRegenerate?.(repair.length,'range');
   const retry = await requestFinanceAnalysisOnce(snapshot,{...options,repair});
   if (options.signal?.aborted) return retry;
   const replacements = new Map();
-  if (retry.ok) {
+  if (retry.ok && retry.verification.attribution?.verified!==false) {
     for (const target of repair) {
       const matches=retry.verification.items.filter(item=>item.repairSlot===target.repairSlot);
       const item=matches[0];
@@ -527,7 +569,8 @@ export async function requestFinanceAnalysis(snapshot, options = {}) {
   }
   const checkedItems=items.map((item,index)=>replacements.get(index) || item);
   return {...first,verification:{...first.verification,items:checkedItems,stats:recommendationStats(checkedItems)},
-    rangeRepair:{attempted:repair.length,repaired:replacements.size,rawResponse:retry.rawText,error:retry.error}};
+    rangeRepair:{attempted:repair.length,repaired:replacements.size,rawResponse:retry.rawText,
+      error:retry.error || (retry.verification?.attribution?.verified===false ? '重生成的归因未通过凭证核验' : null)}};
 }
 
 async function requestFinanceAnalysisOnce(
@@ -539,11 +582,12 @@ async function requestFinanceAnalysisOnce(
     timeoutMs = 75000,
     extraContext = '',
     repair,
+    repairAttribution = false,
     requireEvidence = false,
     signal,
   } = {},
 ) {
-  const { payload, meta } = buildLlmPayload(snapshot, strategy, { extraContext, repair, requireEvidence });
+  const { payload, meta } = buildLlmPayload(snapshot, strategy, { extraContext, repair, repairAttribution, requireEvidence });
 
   if (typeof fetchImpl !== 'function') {
     return {
@@ -854,11 +898,44 @@ export function verifyRecommendation(item, snapshot, { requireEvidence = false }
 /**
  * Step 3b: Parse raw LLM response and verify every recommendation; always preserve rawResponse.
  */
+function sameReportValue(actual,expected) {
+  if (expected===null || typeof expected!=='object') return actual===expected;
+  if (!actual || typeof actual!=='object' || Array.isArray(actual)!==Array.isArray(expected)) return false;
+  const fields = Object.keys(expected);
+  return Object.keys(actual).length===fields.length &&
+    fields.every(field=>Object.hasOwn(actual,field) && sameReportValue(actual[field],expected[field]));
+}
+
+function containsUnsupportedAttribution(value) {
+  if (typeof value==='string') {
+    return unsupportedHistoricalClaim(value) ||
+      /保持(?:当前|现有|原有)?(?:调价|涨价|提价|售价调整)(?:政策|策略|成果)?/.test(value);
+  }
+  return value!=null && typeof value==='object' && Object.values(value).some(containsUnsupportedAttribution);
+}
+
 export function parseAndVerifyAiResponse(rawText, snapshot, options) {
-  const parsed = extractJsonBlock(rawText);
+  const expected = requiredFinanceAttribution(snapshot?.reviewFacts,snapshot?.scope?.currency || '');
+  let parsed;
+  if (expected) {
+    try { parsed=JSON.parse(String(rawText ?? '').trim()); } catch { parsed=null; }
+  } else {
+    parsed=extractJsonBlock(rawText);
+  }
+  const issues = [];
+  if (expected) {
+    if (parsed?.summary!==expected.summary) issues.push('模型原文未逐字返回凭证归因摘要');
+    if (!sameReportValue(parsed?.attribution,expected.attribution)) issues.push('补账金额、凭证数、待核费用或归因结构与原始凭证不符');
+    if (!Array.isArray(parsed?.recommendations) || !Object.keys(parsed).every(key=>['summary','attribution','recommendations'].includes(key))) {
+      issues.push('模型原文须按约定返回完整 JSON');
+    }
+    if (containsUnsupportedAttribution(parsed?.recommendations)) issues.push('建议中包含无原始凭证支持的历史经营归因');
+  }
+  const attribution = expected ? {verified:issues.length===0,issues,context:JSON.stringify(expected)} : undefined;
   if (!parsed || !Array.isArray(parsed.recommendations)) {
     return {
       parsedOk: false,
+      attribution,
       summary: parsed?.summary || '模型输出未按约定结构返回，已保留原始响应供人工复查。',
       rawResponse: String(rawText ?? ''),
       items: [],
@@ -873,18 +950,24 @@ export function parseAndVerifyAiResponse(rawText, snapshot, options) {
     };
   }
 
-  const items = parsed.recommendations.map((rec, idx) => ({
-    ...verifyRecommendation(rec, snapshot, options),
-    id: rec?.id || `rec-${idx + 1}`,
-  }));
+  const items = parsed.recommendations.map((rec,idx)=>{
+    const checked = {...verifyRecommendation(rec,snapshot,options),id:rec?.id || 'rec-'+(idx+1)};
+    return attribution?.verified===false ? pendingAttribution(checked) : checked;
+  });
 
   return {
     parsedOk: true,
+    attribution,
     summary: String(parsed.summary || ''),
     rawResponse: String(rawText ?? ''),
     items,
     stats: recommendationStats(items),
   };
+}
+
+function pendingAttribution(item) {
+  return {...item,verified:false,actionable:false,verificationStatus:'pending_verification',
+    verificationLabel:'待核验',issues:[...item.issues,'该响应的历史归因未通过原始凭证核验']};
 }
 
 function recommendationStats(items) {
@@ -915,6 +998,15 @@ function unsupportedHistoricalClaim(text) {
 }
 
 export function recheckFinanceCostEvidence(verification, snapshot) {
+  if (verification.attribution?.verified===false) return verification;
+  if (verification.attribution?.verified) {
+    const expected=requiredFinanceAttribution(snapshot?.reviewFacts,snapshot?.scope?.currency || '');
+    if (verification.attribution.context!==JSON.stringify(expected)) {
+      const items=verification.items.map(pendingAttribution);
+      return {...verification,items,stats:recommendationStats(items),
+        attribution:{verified:false,issues:['可比基线或账本凭证已更新，请重新分析']}};
+    }
+  }
   const items = verification.items.map(item=>{
     if (snapshot?.review && (item.costEvidence || item.issues?.includes(evidenceIssue) || unsupportedHistoricalClaim(item.action+'。'+item.uncertainty))) {
       const checked=verifyRecommendation(item,snapshot,{requireEvidence:true});

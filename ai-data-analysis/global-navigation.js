@@ -48,25 +48,68 @@ fullscreenButton.className = 'fullscreen-toggle';
 fullscreenButton.append(fullscreenLabel, escapeHint);
 globalPanel.prepend(fullscreenButton);
 
-const fullscreenShortcut = document.getElementById('home-fullscreen');
-function setFullscreenLabel(label) {
-  fullscreenLabel.textContent = label;
-  if (fullscreenShortcut) {
-    fullscreenShortcut.setAttribute('aria-label', label);
-    fullscreenShortcut.title = label;
+const homeFullscreenShortcut = document.getElementById('home-fullscreen');
+const dashboardFrame = document.querySelector('iframe[data-fullscreen-keys]');
+const motionPreference = matchMedia('(prefers-reduced-motion: reduce)');
+let dashboardPlaying = !motionPreference.matches &&
+  !document.querySelector('dashboard-shortcuts[data-playback-default="paused"]');
+
+function syncFramePlayback() {
+  const root = dashboardFrame?.contentDocument?.documentElement;
+  if (root) root.dataset.dashboardPlaying = String(dashboardPlaying);
+}
+
+function labelShortcut(button, label) {
+  button.setAttribute('aria-label', label);
+  button.title = label;
+}
+
+function updatePlaybackShortcut(button) {
+  button.setAttribute('aria-pressed', String(dashboardPlaying));
+  labelShortcut(button, dashboardPlaying ? '暂停全部' : '播放全部');
+}
+
+function updateShortcuts(action, update) {
+  for (const toolbar of document.querySelectorAll('dashboard-shortcuts')) {
+    const control = (toolbar.shadowRoot ?? toolbar).querySelector('[data-dashboard-' + action + ']');
+    if (control) update(control);
   }
 }
 
-function updateFullscreenButton() {
-  const enabled = document.fullscreenEnabled;
-  const active = Boolean(document.fullscreenElement);
-  fullscreenButton.disabled = !enabled;
-  escapeHint.hidden = !enabled;
-  if (fullscreenShortcut) {
-    fullscreenShortcut.disabled = !enabled;
-    fullscreenShortcut.dataset.fullscreen = String(active);
-  }
-  setFullscreenLabel(!enabled ? '浏览器未开放全屏' : active ? '退出全屏' : '进入全屏');
+window.dashboardPlayback = {
+  get playing() { return dashboardPlaying; },
+  setPlaying(playing) {
+    if (dashboardPlaying === playing) return;
+    dashboardPlaying = playing;
+    document.documentElement.dataset.dashboardPlaying = String(playing);
+    syncFramePlayback();
+    updateShortcuts('playback', updatePlaybackShortcut);
+    window.dispatchEvent(new CustomEvent('dashboardplaybackchange', {detail: playing}));
+  },
+};
+document.documentElement.dataset.dashboardPlaying = String(dashboardPlaying);
+motionPreference.addEventListener('change', event => {
+  if (event.matches) window.dashboardPlayback.setPlaying(false);
+});
+
+function updateFullscreenShortcut(button, label, active = Boolean(document.fullscreenElement)) {
+  button.disabled = !document.fullscreenEnabled;
+  button.dataset.fullscreen = String(active);
+  button.setAttribute('aria-pressed', String(active));
+  labelShortcut(button, label);
+}
+
+function currentFullscreenLabel() {
+  if (!document.fullscreenEnabled) return '浏览器未开放全屏';
+  return document.fullscreenElement ? '退出全屏' : '进入全屏';
+}
+
+function updateFullscreenButton(label = currentFullscreenLabel()) {
+  fullscreenButton.disabled = !document.fullscreenEnabled;
+  escapeHint.hidden = fullscreenButton.disabled;
+  fullscreenLabel.textContent = label;
+  updateShortcuts('fullscreen', button => updateFullscreenShortcut(button, label));
+  if (homeFullscreenShortcut) updateFullscreenShortcut(homeFullscreenShortcut, label);
 }
 
 async function toggleFullscreen() {
@@ -75,20 +118,72 @@ async function toggleFullscreen() {
     else await document.documentElement.requestFullscreen();
     if (globalPanel.matches(':popover-open')) globalPanel.hidePopover();
   } catch {
-    setFullscreenLabel('全屏切换失败，点击重试');
+    updateFullscreenButton('全屏切换失败，点击重试');
   }
 }
 
-updateFullscreenButton();
-document.addEventListener('fullscreenchange', updateFullscreenButton);
-fullscreenButton.addEventListener('click', toggleFullscreen);
-fullscreenShortcut?.addEventListener('click', toggleFullscreen);
-// Browsers also handle Escape natively when focus is inside a module iframe.
-document.addEventListener('keydown', event => {
-  if (event.key === 'Escape' && document.fullscreenElement) {
-    document.exitFullscreen().catch(updateFullscreenButton);
+const shortcutIcons = {
+  playback: '<path data-icon="play" d="M8 5.5 19 12 8 18.5Z"/><path data-icon="pause" d="M9 5v14m6-14v14"/>',
+  fullscreen: '<path data-icon="expand" d="M9 4H4v5m11-5h5v5m0 6v5h-5m-6 0H4v-5"/><path data-icon="contract" d="M4 9h5V4m11 5h-5V4m0 16v-5h5m-11 5v-5H4"/>',
+};
+
+function buildShortcut(action, id) {
+  const button = document.createElement('button');
+  button.type = 'button';
+  button.className = 'toolbar-icon';
+  button.setAttribute('data-dashboard-' + action, '');
+  if (id) button.id = id;
+  button.innerHTML = '<svg viewBox="0 0 24 24" aria-hidden="true">' + shortcutIcons[action] + '</svg>';
+  return button;
+}
+
+customElements.define('dashboard-shortcuts', class extends HTMLElement {
+  connectedCallback() {
+    if (this.shadowRoot || this.querySelector('[data-dashboard-playback]')) return;
+    let toolbar = this;
+    if (this.hasAttribute('data-isolate-controls')) {
+      // The cost template reconciles light DOM children during each render.
+      toolbar = this.attachShadow({mode: 'open'});
+      const stylesheet = document.createElement('link');
+      stylesheet.rel = 'stylesheet';
+      stylesheet.href = './global-navigation.css';
+      toolbar.append(stylesheet);
+    }
+    this.setAttribute('role', 'group');
+    this.setAttribute('aria-label', '播放与全屏');
+    const playback = buildShortcut('playback', this.dataset.playbackId);
+    if (this.dataset.playbackControls) playback.setAttribute('aria-controls', this.dataset.playbackControls);
+    updatePlaybackShortcut(playback);
+    playback.addEventListener('click', () => window.dashboardPlayback.setPlaying(!dashboardPlaying));
+    const fullscreen = buildShortcut('fullscreen', this.dataset.fullscreenId);
+    updateFullscreenShortcut(fullscreen, currentFullscreenLabel());
+    fullscreen.addEventListener('click', toggleFullscreen);
+    toolbar.prepend(playback);
+    toolbar.append(fullscreen);
   }
 });
+
+updateFullscreenButton();
+document.addEventListener('fullscreenchange', () => updateFullscreenButton());
+fullscreenButton.addEventListener('click', toggleFullscreen);
+homeFullscreenShortcut?.addEventListener('click', toggleFullscreen);
+function exitFullscreenOnEscape(event) {
+  if (event.key !== 'Escape' || !document.fullscreenElement) return;
+  // Handle Esc before a module or a search input uses it to clear a filter.
+  event.preventDefault();
+  event.stopImmediatePropagation();
+  document.exitFullscreen().catch(() => updateFullscreenButton());
+}
+
+window.addEventListener('keydown', exitFullscreenOnEscape, true);
+if (dashboardFrame) {
+  const bindFrameShortcuts = () => {
+    dashboardFrame.contentDocument?.defaultView?.addEventListener('keydown', exitFullscreenOnEscape, true);
+    syncFramePlayback();
+  };
+  dashboardFrame.addEventListener('load', bindFrameShortcuts);
+  bindFrameShortcuts();
+}
 
 const source = window.systemNavigationData || window.systemData;
 if (source) {

@@ -4,12 +4,12 @@
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <title>财务经营分析大屏 · 资金、利润与盈亏平衡</title>
-  <link rel="stylesheet" href="./global-navigation.css" />
   <link rel="stylesheet" href="./finance.css" />
+  <link rel="stylesheet" href="./global-navigation.css" />
 </head>
-<body>
+<body data-ui-controls>
 
-  <div id="fin-app" class="fin-shell">
+  <div id="fin-app" class="fin-shell" data-dashboard-motion>
     <!-- Top Command Header -->
     <header class="fin-header" role="banner">
       <div class="global-menu-heading">
@@ -27,41 +27,30 @@
           </div>
         </nav>
         <div class="fin-header-title-group">
-          <div class="fin-eyebrow">
-            <span class="fin-pulse-dot" aria-hidden="true"></span>
-            <span>经营分析 / 财务</span>
-          </div>
-          <h1>财务经营分析大屏</h1>
+          <h1>财务经营分析</h1>
           <div class="fin-meta-strip" aria-label="数据状态与时间范围">
             <span id="fin-mode-badge" class="fin-badge fin-badge-info">待加载</span>
-            <span class="fin-meta-item">数据截至：<strong id="fin-asof" class="mono">待补</strong></span>
-            <span class="fin-meta-item">快照：<strong id="fin-snapshot-id" class="mono">待补</strong></span>
-            <span class="fin-meta-item">账期与时区：<strong id="fin-period-range" class="mono">待补</strong></span>
-            <span class="fin-meta-item">当前主币种：<strong id="fin-active-currency" class="mono">--</strong></span>
-            <span id="fin-prev-snapshot" class="fin-meta-item fin-hidden"></span>
+            <span>数据截至 <strong id="fin-asof" class="mono">待补</strong></span>
+            <span>主币种 <strong id="fin-active-currency" class="mono">--</strong></span>
           </div>
         </div>
       </div>
 
-      <div class="fin-header-actions" role="toolbar" aria-label="视图与动效控制">
-        <button id="btn-pause-anim" type="button" class="fin-btn fin-btn-ghost" aria-pressed="false">
-          暂停动画
-        </button>
-        <button id="btn-reduce-motion" type="button" class="fin-btn fin-btn-ghost" aria-pressed="false">
-          减少动态效果
-        </button>
-        <button id="btn-table-view" type="button" class="fin-btn fin-btn-ghost" aria-pressed="false">
-          表格视图
-        </button>
-        <button id="btn-fullscreen" type="button" class="fin-btn fin-btn-outline" title="全屏显示（Esc 退出）">
-          全屏 (Esc)
-        </button>
+      <div class="fin-header-actions" role="toolbar" aria-label="页面工具">
+        <button type="button" class="fin-btn" popovertarget="fin-context">数据口径</button>
+        <div id="fin-context" popover class="fin-popup" aria-label="数据口径">
+          <h2>数据口径</h2>
+          <dl><dt>账期与时区</dt><dd id="fin-period-range">待补</dd>
+          <dt>数据快照</dt><dd id="fin-snapshot-id">待补</dd></dl>
+          <span id="fin-prev-snapshot" class="fin-meta-item fin-hidden"></span>
+        </div>
+        <dashboard-shortcuts data-fullscreen-id="btn-fullscreen"></dashboard-shortcuts>
       </div>
     </header>
     <div data-product-navigation></div>
 
     <!-- Sticky Filter Bar -->
-    <section class="fin-filter-bar" aria-label="多维财务筛选">
+    <section class="fin-filter-bar" data-ui-fields data-ui-filter-panel aria-label="多维财务筛选">
       <div class="fin-filter-group">
         <label for="filter-month">账务月份</label>
         <select id="filter-month" class="fin-control mono"></select>
@@ -75,13 +64,13 @@
         <select id="filter-currency" class="fin-control mono"></select>
       </div>
       <div class="fin-filter-group fin-filter-sku">
-        <label for="filter-sku-input">SKU 检索 <kbd>/</kbd></label>
+        <label for="filter-sku-input">SKU / ASIN <kbd>/</kbd></label>
         <input
           id="filter-sku-input"
           class="fin-control mono"
           type="search"
           list="filter-sku-list"
-          placeholder="输入或选择 SKU（Esc 清除）"
+          placeholder="检索商品或 ASIN"
           autocomplete="off"
         />
         <datalist id="filter-sku-list"></datalist>
@@ -104,8 +93,12 @@
     <!-- Multi-currency Breakdown Strip -->
     <section id="fin-currency-bar" class="fin-currency-bar fin-hidden" aria-label="分币种汇总"></section>
 
+    <nav id="finance-tabs" class="ledger-tabs" data-ui-tabs aria-label="财务工作区"></nav>
+
     <!-- Main Flow (Responsive Order Controlled via CSS) -->
     <main id="fin-main-flow" class="fin-main-flow">
+      <section id="ledger-hero" aria-label="经营利润与收支流向"></section>
+      <section id="ledger-detail" class="fin-panel"></section>
       <!-- Level 1: Core KPIs -->
       <section id="fin-kpi-section" class="fin-section" aria-label="经营总览核心指标">
         <div class="fin-section-head">
@@ -124,7 +117,15 @@
       <section id="fin-primary-charts" class="fin-section" aria-label="利润瀑布与 3D 成本分层">
         <div class="fin-section-head">
           <h2>利润趋势与成本拆解</h2>
-          <span class="fin-hint">点击 3D 柱或瀑布图项可同步更新右侧明细与分析范围</span>
+          <div class="fin-inline-tools">
+            <button type="button" class="fin-btn fin-btn-xs" popovertarget="fin-display">图表设置</button>
+          </div>
+          <div id="fin-display" popover class="fin-popup" aria-label="图表设置">
+            <h2>图表设置</h2>
+            <button id="btn-pause-anim" type="button" class="fin-btn fin-btn-ghost" aria-pressed="false">暂停动画</button>
+            <button id="btn-reduce-motion" type="button" class="fin-btn fin-btn-ghost" aria-pressed="false">减少动态效果</button>
+            <button id="btn-table-view" type="button" class="fin-btn fin-btn-ghost" aria-pressed="false">表格视图</button>
+          </div>
         </div>
 
         <div class="fin-stage-grid">
@@ -133,7 +134,7 @@
             <div class="fin-panel-head">
               <div>
                 <h3>SKU 投入 3D 成本分层柱</h3>
-                <p id="cost-3d-selected-hint" class="fin-sub">拖拽旋转视角，点击柱体钻取单 SKU</p>
+                <p id="cost-3d-selected-hint" class="fin-sub">拖拽旋转，点击柱体查看该 SKU 的来源明细</p>
               </div>
               <div class="fin-inline-tools">
                 <button id="btn-3d-rotate-left" type="button" class="fin-btn fin-btn-xs" title="向左旋转">⟲</button>
@@ -158,7 +159,7 @@
               </div>
             </div>
             <div class="fin-svg-wrap">
-              <svg id="waterfall-svg" viewBox="0 0 640 360" role="img" aria-label="利润瀑布图"></svg>
+              <svg id="waterfall-svg" viewBox="0 0 640 360" role="group" aria-label="利润瀑布图"></svg>
             </div>
             <div id="waterfall-table-wrap" class="fin-table-wrap fin-table-fallback fin-hidden"></div>
           </article>
@@ -174,7 +175,7 @@
               </div>
             </div>
             <div class="fin-svg-wrap">
-              <svg id="trend-svg" viewBox="0 0 640 240" role="img" aria-label="月度利润趋势图"></svg>
+              <svg id="trend-svg" viewBox="0 0 640 240" role="group" aria-label="月度利润趋势图"></svg>
             </div>
           </article>
 
@@ -230,6 +231,7 @@
               </div>
             </div>
             <div id="sku-capital-grid" class="fin-capital-grid"></div>
+            <div id="finance-asset-table" class="ledger-scroll"></div>
           </article>
 
           <article class="fin-panel">
@@ -240,6 +242,7 @@
               </div>
             </div>
             <div id="sku-returns-panel" class="fin-returns-grid"></div>
+            <div id="finance-return-table" class="ledger-scroll"></div>
           </article>
         </div>
 
@@ -272,7 +275,7 @@
 
           <div id="sc-alert-box" class="fin-alert fin-hidden" role="alert"></div>
           <div id="sc-mix-box" class="fin-mix-box fin-hidden"></div>
-          <div id="sc-cards-grid" class="fin-sc-cards"></div>
+          <div id="sc-cards-grid" class="ledger-scroll"></div>
 
           <div class="fin-curve-wrap">
             <div class="fin-panel-head">
@@ -291,7 +294,7 @@
               <p id="raw-fees-count" class="fin-sub">按当前筛选条件展示</p>
             </div>
             <div class="fin-inline-tools">
-              <select id="raw-fees-cost-filter" class="fin-control fin-control-sm">
+              <select data-ui-field id="raw-fees-cost-filter" class="fin-control fin-control-sm">
                 <option value="all">全部费用项</option>
                 <option value="purchase">采购成本</option>
                 <option value="freight">物流履约</option>
@@ -304,7 +307,7 @@
                 <option value="missing">仅看缺项/暂估行</option>
               </select>
               <input
-                id="raw-fees-search"
+                data-ui-field id="raw-fees-search"
                 type="search"
                 class="fin-control fin-control-sm mono"
                 placeholder="筛选 SKU / 来源 ID / 批次"
@@ -351,7 +354,9 @@
           </div>
         </div>
 
-        <div id="ai-status-banner" class="fin-callout fin-hidden" role="status"></div>
+        <div id="ai-finance-alerts"></div>
+        <section id="ai-asin-ledger" class="fin-panel" aria-label="ASIN 盈亏核对"></section>
+        <div id="review-steps" class="review-steps" aria-label="分析进度"></div><div id="ai-status-banner" class="fin-callout fin-hidden" role="status"></div>
 
         <div class="fin-ai-grid">
           <!-- Left: Live Analysis & Verification -->
@@ -387,6 +392,18 @@
     </main>
   </div>
 
+  <dialog id="income-proof" aria-labelledby="income-proof-title">
+    <header><div><small id="proof-scope"></small><h2 id="income-proof-title">收入来源明细</h2></div>
+    <form method="dialog"><button class="fin-btn">关闭</button></form></header>
+    <div id="proof-totals"></div><p id="proof-count"></p>
+    <div class="ledger-scroll"><table id="proof-table" class="fin-table"><thead><tr><th data-default-sort="desc">归属日期 / 账期</th><th>科目</th><th>店铺 / ASIN / SKU</th><th>订单与来源凭证</th><th>销售件数</th><th>入账金额</th></tr></thead><tbody id="proof-rows"></tbody></table></div>
+    <footer><button class="fin-btn" id="proof-prev">上一页</button><span id="proof-page"></span><button class="fin-btn" id="proof-next">下一页</button></footer>
+  </dialog>
+  <dialog id="finance-origin" class="fin-popup fin-origin" aria-labelledby="origin-title">
+    <header><h2 id="origin-title">原始记录</h2><button type="button" class="fin-btn" id="origin-back">返回来源明细</button></header>
+    <p id="origin-identity" class="mono"></p>
+    <div id="origin-body" aria-live="polite"></div>
+  </dialog>
   <script src="./global-navigation.js"></script>
   <script type="module" src="./finance.js"></script>
 </body>

@@ -6,7 +6,7 @@ import {productDrillUrl} from './product-scope.mjs';
  * analysis/verification/replay (./finance-ai.mjs).
  */
 
-import { summarize } from './finance-ledger.mjs';
+import { summarize, requiredSaleCosts, criticalCostIssues, financeAlertGroups, financePriorityNames, financeTableNumber, financeTableFilter } from './finance-ledger.mjs';
 import {
   buildStandardScenarios,
   deriveScenarioParamsFromSummary,
@@ -67,7 +67,7 @@ const state = {
   latestSnapshot: null,
   latestScenarios: null,
   aiState: loadAiState(),
-  aiLoading: false,
+  aiRequest: null,
   aiBanner: null,
   chart3d: {
     yaw: -0.58,
@@ -168,10 +168,10 @@ function isUnallocatedLine(line) {
  */
 async function loadFinanceData() {
   if (window.systemData?.finance && Array.isArray(window.systemData.finance.lines)) {
-    return window.systemData.finance;
+    return identifyFinanceLines(window.systemData.finance, window.systemData);
   }
   try {
-    const res = await fetch('/api/workspace', { credentials: 'same-origin' });
+    const res = await fetch('/api/workspace?module=finance', { credentials: 'same-origin' });
     if (res.ok) {
       const payload = await res.json();
       const fin =
@@ -181,7 +181,7 @@ async function loadFinanceData() {
         null;
       if (fin && Array.isArray(fin.lines)) {
         window.systemData = { ...(window.systemData || {}), finance: fin };
-        return fin;
+        return identifyFinanceLines(fin, payload.data || payload.systemData || payload);
       }
     }
   } catch {
@@ -337,6 +337,7 @@ function getFilteredLines(overrideMonth = null) {
     ) {
       return false;
     }
+    if (state.asin && (line.asin || unresolved) !== state.asin) return false;
     if (skuNeedle) {
       const hay = `${line.sku || ''} ${line.asin || ''} ${line.productName || ''}`.toLowerCase();
       if (!hay.includes(skuNeedle)) return false;
@@ -562,7 +563,7 @@ function getBiggestDragItem(summary) {
   return entries[0];
 }
 
-function renderKpiCards(summary, currency) {
+function renderKpiCards(summary, currency, lines) {
   const grid = $('kpi-grid');
   if (!summary) {
     grid.innerHTML = `<div class="fin-kpi-card"><div class="fin-kpi-label">暂无数据</div><div class="fin-kpi-value missing mono">待补</div></div>`;
@@ -582,6 +583,7 @@ function renderKpiCards(summary, currency) {
   const cards = [
     {
       label: '净销售额 (Net Sales)',
+      metric: 'netSales',
       value: formatCurrency(summary.netSales, currency),
       cls: '',
       badge: `${formatInt(summary.units)} 件`,
@@ -592,16 +594,18 @@ function renderKpiCards(summary, currency) {
     },
     {
       label: '贡献利润 (Contribution)',
+      metric: 'contribution',
       value: formatCurrency(summary.contribution, currency),
       cls: summary.contribution < 0 ? 'neg' : 'pos',
       badge: contribMargin !== null ? `贡献率 ${formatPct(contribMargin)}` : '待补',
       badgeCls: summary.contribution < 0 ? 'fin-badge-danger' : 'fin-badge-live',
-      footLeft: `总成本 ${formatCurrency(summary.costTotal, currency)}`,
+      footLeft: `纳入贡献利润的成本 ${formatCurrency(summary.netSales - summary.contribution, currency)}`,
       footRight: `单件净销 ${summary.units > 0 ? formatCurrency(summary.netSales / summary.units, currency) : '待补'}`,
       cardCls: summary.contribution < 0 ? 'is-negative' : '',
     },
     {
       label: '期间经营利润 (Operating Profit)',
+      metric: 'profit',
       value: formatCurrency(summary.profit, currency),
       cls: summary.profit < 0 ? 'neg' : 'pos',
       badge: prov ? '暂估' : profitMargin !== null ? `利润率 ${formatPct(profitMargin)}` : '已确认',
@@ -612,6 +616,7 @@ function renderKpiCards(summary, currency) {
     },
     {
       label: '库存资金占用 (Inventory Value)',
+      metric: 'inventoryValue',
       value: formatCurrency(summary.inventoryValue, currency, invMissing),
       cls: invMissing ? 'missing' : '',
       badge: invMissing ? '待补' : '期末账面',
@@ -629,7 +634,7 @@ function renderKpiCards(summary, currency) {
           <span class="fin-kpi-label">${escapeHtml(c.label)}</span>
           <span class="fin-badge ${c.badgeCls} mono">${escapeHtml(c.badge)}</span>
         </div>
-        <div class="fin-kpi-value mono ${c.cls}">${escapeHtml(c.value)}</div>
+        <button type="button" class="fin-kpi-value mono ${c.cls}" data-kpi="${c.metric}" aria-label="查看${escapeHtml(c.label)}明细">${escapeHtml(c.value)}</button>
         <div class="fin-kpi-foot">
           <span>${escapeHtml(c.footLeft)}</span>
           <span>${escapeHtml(c.footRight)}</span>
@@ -637,9 +642,41 @@ function renderKpiCards(summary, currency) {
       </article>`,
     )
     .join('');
+  grid.querySelectorAll('.fin-kpi-card').forEach(card => {
+    const metric=card.querySelector('[data-kpi]').dataset.kpi;
+    card.addEventListener('click', () => {
+      if (metric === 'inventoryValue') {
+        openAssetSources(metric,lines,summary,currency);
+      } else {
+        openMetricSources(metric,lines,summary,currency);
+      }
+    });
+  });
 }
 
-function renderAnomalyBanner(summary, skuRows, currency, baselineScenario) {
+function renderFinanceAlerts(target, groups, currency, fromDashboard) {
+  const priorities=Object.entries(financePriorityNames);
+  const rules={P0:'同一已入账商品行的采购和头程均异常',P1:'已入账商品行只有一项采购或头程异常',P2:'其他账务来源或覆盖待核'};
+  const hasAlerts=priorities.some(([id])=>groups[id].length);
+  target.innerHTML='<div class="fin-alert-priorities" aria-label="财务异常优先级">'+priorities.map(([id,name])=>
+    '<button type="button" class="fin-alert-priority '+id+'" data-fin-priority="'+id+'" '+(groups[id].length?'':'disabled')+
+    ' title="'+rules[id]+'"><b>'+id+'</b> '+name+' <strong>'+groups[id].length+'</strong></button>').join('')+
+    '<button type="button" class="fin-btn fin-btn-primary" data-fin-alert-ai '+(!hasAlerts || state.aiRequest?'disabled':'')+
+    ' title="将当前范围的财务汇总、商品样本与异常计数发送至已配置的 OpenAI 模型">AI 分析异常</button></div>';
+  target.querySelectorAll('[data-fin-priority]').forEach(button=>{
+    button.addEventListener('click',()=>{
+      const id=button.dataset.finPriority;
+      showProof({rows:groups[id].flat(),currency,label:id+' · '+financePriorityNames[id],expected:null,auditOnly:true,
+        auditNote:rules[id]+'。'+(id==='P2'?'核对缺项后刷新当前账期。':'点击订单号核对领星原始字段。')});
+    });
+  });
+  target.querySelector('[data-fin-alert-ai]').addEventListener('click',()=>{
+    if (fromDashboard) selectWorkspace('ai');
+    handleRunAiAnalysis(true);
+  });
+}
+
+function renderAnomalyBanner(summary, skuRows, currency, lines) {
   const banner = $('fin-anomaly-banner');
   if (!summary) {
     banner.innerHTML = `<div class="fin-anomaly-col"><small>首屏诊断</small><strong>暂无账务数据</strong></div>`;
@@ -651,24 +688,40 @@ function renderAnomalyBanner(summary, skuRows, currency, baselineScenario) {
   const highReturnSku = [...skuRows]
     .filter((r) => r.returnRate >= 0.08)
     .sort((a, b) => b.returnRate - a.returnRate)[0];
-  const nonViableUnit = baselineScenario && baselineScenario.volume?.viable === false;
+  const nonViableUnit = summary.units>0 && summary.contribution<=0;
+  const costIssues = sourceEntries(lines,'costIssues');
 
-  let what = '当前期间经营利润为正，主要关注最大成本项结构';
+  let what = summary.profit>0 ? '当前账本经营盈利' : summary.profit<0 ? '当前账本经营亏损' : '当前账本经营持平';
   let impact = `${drag.label} 占用 ${formatCurrency(drag.val, currency)}（占总成本 ${summary.costTotal > 0 ? formatPct(drag.val / summary.costTotal) : '0.0%'}）`;
   let where = '查看利润瀑布图与成本构成表';
   let targetSkuKey = null;
   let healthy = true;
+  let action = 'expense';
 
-  if (nonViableUnit) {
+  if (costIssues.length) {
     healthy = false;
-    what = '单件贡献 ≤ 0，增加销量无法覆盖固定成本';
-    impact = `当前单件贡献 ${formatCurrency(baselineScenario.volume.unitContribution, currency)}，期间经营利润 ${formatCurrency(summary.profit, currency)}`;
-    where = '立即查看盈亏平衡模拟器，调整售价、折扣或退货/变动成本';
+    const zeros = costIssues.filter(row=>row.status==='零值待核').length;
+    what = '已入账销售的采购或头程存在异常';
+    impact = Object.entries(requiredSaleCosts).map(([type,label])=>{
+      const rows=costIssues.filter(row=>row.type===type);
+      const zero=rows.filter(row=>row.status==='零值待核').length;
+      return label+'：'+zero+' 条为零，'+(rows.length-zero)+' 条缺失';
+    }).join(' · ');
+    where = '逐笔核对订单。待核成本影响经营利润确认';
+    if (!zeros) where = '逐笔核对缺失成本的订单与领星原始记录';
+    action = 'costIssues';
+  } else if (nonViableUnit && !worstLossSku) {
+    healthy = false;
+    what = '实际账本的单件贡献利润 ≤ 0';
+    impact = `每件贡献 ${formatCurrency(summary.contribution / summary.units, currency)}，期间经营利润 ${formatCurrency(summary.profit, currency)}`;
+    action = 'contribution';
+    where = '核对销售收入、退款及计入贡献利润的成本';
   } else if (worstLossSku) {
     healthy = false;
     what = `SKU ${worstLossSku.sku}（${worstLossSku.sid}）期间亏损`;
     impact = `经营利润 ${formatCurrency(worstLossSku.profit, currency)}，退货率 ${formatPct(worstLossSku.returnRate)}`;
-    where = `点击钻取 ${worstLossSku.sku} 的资金实付、退货与保本曲线`;
+    where = `核对 ${worstLossSku.sku} 的成本与原始凭证`;
+    action = 'sku';
     targetSkuKey = worstLossSku.key;
   } else if (highReturnSku) {
     healthy = false;
@@ -676,11 +729,13 @@ function renderAnomalyBanner(summary, skuRows, currency, baselineScenario) {
     impact = `退货 ${formatInt(highReturnSku.returnUnits)} 件，退货处理费 ${formatCurrency(highReturnSku.costs.returns, currency)}`;
     where = `钻取 ${highReturnSku.sku} 核查销售批次与退款扣减`;
     targetSkuKey = highReturnSku.key;
+    action = 'returns';
   } else if (summary.provisional || (summary.missing && summary.missing.length > 0)) {
     healthy = false;
     what = '存在缺项或未覆盖成本，当前经营利润为「暂估」';
     impact = `缺失字段：${(summary.missing || []).join('、') || '成本未完整覆盖'}`;
-    where = '查看原始费用明细表中标注「待补/暂估」的行并补录同步';
+    where = '查看费用来源和缺项';
+    action = 'missing';
   }
 
   banner.className = `fin-anomaly-banner ${healthy ? 'is-healthy' : ''}`;
@@ -697,30 +752,41 @@ function renderAnomalyBanner(summary, skuRows, currency, baselineScenario) {
       <small>3. 应查看哪里</small>
       <strong>${escapeHtml(where)}</strong>
     </div>
-    <div>
-      ${
-        targetSkuKey
-          ? `<button type="button" class="fin-btn fin-btn-primary" id="btn-jump-anomaly">立即钻取该 SKU</button>`
-          : `<button type="button" class="fin-btn fin-btn-outline" id="btn-jump-scenario">查看保本测算</button>`
-      }
-    </div>
+    <div><button type="button" class="fin-btn ${healthy?'fin-btn-outline':'fin-btn-primary'}" id="btn-jump-anomaly">
+      ${{costIssues:'查看采购与头程异常',sku:'查看亏损 SKU 凭证',returns:'查看退货批次',missing:'查看缺项明细',contribution:'查看贡献利润凭证',expense:'查看最大成本项'}[action]}
+    </button></div>
+    <div class="fin-alert-row" data-fin-alerts></div>
   `;
+  renderFinanceAlerts(banner.querySelector('[data-fin-alerts]'),state.financeAlerts,currency,true);
 
-  const jumpSkuBtn = $('btn-jump-anomaly');
-  if (jumpSkuBtn && targetSkuKey) {
-    jumpSkuBtn.addEventListener('click', () => {
+  $('btn-jump-anomaly').addEventListener('click', () => {
+    if (action === 'costIssues') {
+      showProof({rows:costIssues,currency,label:'采购与头程异常',expected:null,auditOnly:true});
+      return;
+    }
+    if (action === 'sku') {
+      openSkuSources(targetSkuKey);
+      return;
+    }
+    if (action === 'missing') {
+      openSkuSources(state.focusedSkuKey, 'missing');
+      return;
+    }
+    if (action === 'returns') {
       state.focusedSkuKey = targetSkuKey;
       state.scenarioOverride = null;
-      renderAll();
-      $('fin-deepdive-section').scrollIntoView({ behavior: state.reduceMotion ? 'auto' : 'smooth' });
-    });
-  }
-  const jumpScBtn = $('btn-jump-scenario');
-  if (jumpScBtn) {
-    jumpScBtn.addEventListener('click', () => {
-      $('scenario-section').scrollIntoView({ behavior: state.reduceMotion ? 'auto' : 'smooth' });
-    });
-  }
+    }
+    if (action === 'contribution') {
+      $('kpi-grid').querySelector('[data-kpi="contribution"]')?.click();
+      return;
+    }
+    if (action === 'expense') {
+      selectedGroup.expense = '全部支出';
+      selectedCategory.expense = drag.key;
+      freightPart = 'all';
+    }
+    selectWorkspace(action);
+  });
 }
 
 /* ============================================================================
@@ -822,8 +888,8 @@ function prepare3DBars(skuRows, currency) {
           const pa = toNum(r.costs.platform, 0) + toNum(r.costs.ads, 0);
           const selected = state.focusedSkuKey === r.key;
           const productLink=productDrillUrl('finance.html',r);
-          return `<tr class="${selected ? 'is-selected' : ''}" data-select-sku="${escapeHtml(r.key)}">
-            <td class="mono">${escapeHtml(r.sku)} ${productLink?'<a href="'+escapeHtml(productLink)+'">关联模块</a>':''}</td>
+          return `<tr class="${selected ? 'is-selected' : ''}">
+            <td class="mono"><button type="button" class="ledger-link" data-select-sku="${escapeHtml(r.key)}">${escapeHtml(r.sku)}</button> ${productLink?'<a href="'+escapeHtml(productLink)+'">关联模块</a>':''}</td>
             <td>${escapeHtml(r.sid)}</td>
             <td class="num">${escapeHtml(formatCurrency(r.netSales, currency))}</td>
             <td class="num">${escapeHtml(formatCurrency(r.costs.purchase, currency))}</td>
@@ -838,11 +904,8 @@ function prepare3DBars(skuRows, currency) {
     </tbody>
   </table>`;
 
-  wrap.querySelectorAll('[data-select-sku]').forEach((tr) => {
-    tr.addEventListener('click', event => {
-      if(event.target.closest('a'))return;
-      toggleFocusSku(tr.dataset.selectSku);
-    });
+  wrap.querySelectorAll('[data-select-sku]').forEach(button => {
+    button.addEventListener('click', () => openSkuSources(button.dataset.selectSku));
   });
 }
 
@@ -1023,7 +1086,7 @@ function draw3DChart() {
 }
 
 function tick3DAnimation() {
-  if (!state.animPaused && !state.reduceMotion && !state.chart3d.dragging && !state.tableView) {
+  if (workspacePage === 'expense' && !state.animPaused && !state.reduceMotion && !state.chart3d.dragging && !state.tableView) {
     state.chart3d.yaw += 0.0022;
     draw3DChart();
   }
@@ -1033,7 +1096,7 @@ function tick3DAnimation() {
 /* ============================================================================
  * 2D Profit Waterfall SVG
  * ============================================================================ */
-function renderWaterfall(summary, currency) {
+function renderWaterfall(summary, currency, lines) {
   const svg = $('waterfall-svg');
   const tableWrap = $('waterfall-table-wrap');
   if (!summary) {
@@ -1047,7 +1110,7 @@ function renderWaterfall(summary, currency) {
   const netSales = toNum(summary.netSales, 0);
   const refundAmt = toNum(summary.sales, 0) - netSales;
   $('waterfall-subtitle').textContent =
-    `退款前 ${formatCurrency(summary.sales, currency)} − 退款 ${formatCurrency(refundAmt, currency)} = 净销售额 ${formatCurrency(netSales, currency)}（点击费用柱可筛选明细）`;
+    `退款前 ${formatCurrency(summary.sales, currency)} − 退款 ${formatCurrency(refundAmt, currency)} = 净销售额 ${formatCurrency(netSales, currency)}（点击任一柱查看构成与凭证）`;
 
   const steps = [
     { key: 'netSales', label: '净销售额', delta: netSales, type: 'total' },
@@ -1120,14 +1183,13 @@ function renderWaterfall(summary, currency) {
       html += `<line x1="${prevX}" y1="${connY}" x2="${x}" y2="${connY}" stroke="rgba(148,163,184,0.35)" stroke-dasharray="2 2" />`;
     }
 
-    const clickable = d.type === 'step' ? `data-wf-cost="${escapeHtml(d.key)}" style="cursor:pointer"` : '';
     const pctText = netSales > 0 ? formatPct(Math.abs(d.delta) / netSales) : '';
     const valText =
       d.type === 'step' && d.delta > 0
         ? `+${formatCurrency(d.delta, currency)} (冲回)`
         : formatCurrency(d.delta, currency);
 
-    html += `<g ${clickable}>
+    html += `<g role="button" tabindex="0" aria-label="查看${escapeHtml(d.label)}凭证" data-wf-item="${d.key}" style="cursor:pointer">
       <rect x="${x}" y="${yTop}" width="${barW}" height="${h}" rx="4" fill="${fill}" fill-opacity="0.88" stroke="rgba(255,255,255,0.16)" />
       <text x="${x + barW / 2}" y="${yTop - 13}" text-anchor="middle" fill="#e6f1ff" font-size="9.5" class="mono">${escapeHtml(valText)}</text>
       ${pctText ? `<text x="${x + barW / 2}" y="${yTop - 3}" text-anchor="middle" fill="#9bb1cf" font-size="8.5" class="mono">${escapeHtml(pctText)}</text>` : ''}
@@ -1136,12 +1198,22 @@ function renderWaterfall(summary, currency) {
   });
 
   svg.innerHTML = html;
-  svg.querySelectorAll('[data-wf-cost]').forEach((g) => {
-    g.addEventListener('click', () => {
-      state.rawCostFilter = g.dataset.wfCost;
-      $('raw-fees-cost-filter').value = state.rawCostFilter;
-      renderRawFeesTable(getActiveCurrencyLines(), state.activeChartCurrency);
-      $('raw-fees-section').scrollIntoView({ behavior: state.reduceMotion ? 'auto' : 'smooth' });
+  function openWaterfallSources(key) {
+    const step = steps.find(item => item.key === key);
+    if (step.type !== 'step') {
+      openMetricSources(key, lines, summary, currency);
+      return;
+    }
+    const components = {freight:['head','fulfillment'],storage:['storage','agedStorage']}[key] || [key];
+    const rows = sourceEntries(lines,'costSources').filter(row => components.includes(row.type));
+    showProof({rows,currency,label:step.label,expected:-step.delta});
+  }
+  svg.querySelectorAll('[data-wf-item]').forEach(group => {
+    group.addEventListener('click', () => openWaterfallSources(group.dataset.wfItem));
+    group.addEventListener('keydown', event => {
+      if (event.key !== 'Enter' && event.key !== ' ') return;
+      event.preventDefault();
+      openWaterfallSources(group.dataset.wfItem);
     });
   });
 
@@ -1151,7 +1223,7 @@ function renderWaterfall(summary, currency) {
       ${computed
         .map(
           (d) => `<tr>
-            <td>${escapeHtml(d.label)}</td>
+            <td><button type="button" class="ledger-link" data-wf-item="${d.key}">${escapeHtml(d.label)}</button></td>
             <td class="num ${d.delta < 0 ? 'fin-text-neg' : 'fin-text-pos'}">${escapeHtml(formatCurrency(d.delta, currency))}</td>
             <td class="num">${netSales > 0 ? escapeHtml(formatPct(Math.abs(d.delta) / netSales)) : '待补'}</td>
           </tr>`,
@@ -1159,6 +1231,9 @@ function renderWaterfall(summary, currency) {
         .join('')}
     </tbody>
   </table>`;
+  tableWrap.querySelectorAll('[data-wf-item]').forEach(button => {
+    button.addEventListener('click', () => openWaterfallSources(button.dataset.wfItem));
+  });
 }
 
 /* ============================================================================
@@ -1176,7 +1251,7 @@ function renderMonthlyTrend(currency) {
     ...new Set([...(fin.months || []), ...(fin.lines || []).map((l) => l.month).filter(Boolean)]),
   ].sort();
 
-  const points = months.map((m) => {
+  const points = months.flatMap((m) => {
     const mLines = getFilteredLines(m).filter((l) => {
       if (l.currency !== currency) return false;
       if (state.focusedSkuKey) {
@@ -1184,18 +1259,13 @@ function renderMonthlyTrend(currency) {
       }
       return true;
     });
-    const s = mLines.length > 0 ? summarize(mLines) : null;
-    return {
-      month: m,
-      netSales: s ? toNum(s.netSales, 0) : 0,
-      profit: s ? toNum(s.profit, 0) : 0,
-      costTotal: s ? toNum(s.costTotal, 0) : 0,
-      hasData: mLines.length > 0,
-    };
+    if (!mLines.length) return [];
+    const summary = summarize(mLines);
+    return [{month:m,netSales:summary.netSales,profit:summary.profit,summary,lines:mLines}];
   });
 
   $('trend-subtitle').textContent =
-    `${currency} · ${state.focusedSkuKey ? `当前 SKU (${state.focusedSkuKey.split('::')[1]})` : '当前筛选范围'} 月度趋势（点击节点切换月份）`;
+    `${currency} · ${state.focusedSkuKey ? `当前 SKU (${state.focusedSkuKey.split('::')[1]})` : '当前筛选范围'} 月度趋势（点击柱或节点核对该月明细）`;
 
   if (points.length === 0) {
     svg.innerHTML = `<text x="320" y="120" text-anchor="middle" fill="#9bb1cf" font-size="13">无可用月份</text>`;
@@ -1232,7 +1302,7 @@ function renderMonthlyTrend(currency) {
     const yTop = Math.min(yOf(p.netSales), zeroY);
     const h = Math.max(1, Math.abs(zeroY - yOf(p.netSales)));
     const isActive = p.month === state.filters.month;
-    html += `<rect x="${x - barW / 2}" y="${yTop}" width="${barW}" height="${h}" rx="3" fill="${isActive ? 'rgba(56,189,248,0.42)' : 'rgba(56,189,248,0.18)'}" stroke="${isActive ? '#38bdf8' : 'none'}" />`;
+    html += `<rect role="button" tabindex="0" data-trend-month="${p.month}" data-metric="netSales" aria-label="${p.month} 净销售额凭证" style="cursor:pointer" x="${x - barW / 2}" y="${yTop}" width="${barW}" height="${h}" rx="3" fill="${isActive ? 'rgba(56,189,248,0.42)' : 'rgba(56,189,248,0.18)'}" stroke="${isActive ? '#38bdf8' : 'none'}" />`;
   });
 
   const profitPath = points
@@ -1244,21 +1314,33 @@ function renderMonthlyTrend(currency) {
     const x = xOf(idx);
     const y = yOf(p.profit);
     const isActive = p.month === state.filters.month;
-    html += `<g data-trend-month="${escapeHtml(p.month)}" style="cursor:pointer">
-      <circle cx="${x}" cy="${y}" r="${isActive ? 6 : 4.5}" fill="${p.profit < 0 ? '#f43f5e' : '#22c55e'}" stroke="#050a14" stroke-width="1.5" />
+    html += `<g style="cursor:pointer">
+      <circle role="button" tabindex="0" data-trend-month="${p.month}" data-metric="profit" aria-label="${p.month} 经营利润凭证" cx="${x}" cy="${y}" r="${isActive ? 6 : 4.5}" fill="${p.profit < 0 ? '#f43f5e' : '#22c55e'}" stroke="#050a14" stroke-width="1.5" />
       <text x="${x}" y="${y - 10}" text-anchor="middle" fill="${p.profit < 0 ? '#fda4af' : '#86efac'}" font-size="9.5" class="mono">${escapeHtml(formatCurrency(p.profit, currency))}</text>
-      <text x="${x}" y="${H - 12}" text-anchor="middle" fill="${isActive ? '#7dd3fc' : '#9bb1cf'}" font-size="10.5" class="mono">${escapeHtml(p.month)}</text>
+      <text role="button" tabindex="0" data-trend-month="${p.month}" aria-label="切换到 ${p.month}" x="${x}" y="${H - 12}" text-anchor="middle" fill="${isActive ? '#7dd3fc' : '#9bb1cf'}" font-size="10.5" class="mono">${escapeHtml(p.month)}</text>
     </g>`;
   });
 
   svg.innerHTML = html;
-  svg.querySelectorAll('[data-trend-month]').forEach((g) => {
-    g.addEventListener('click', () => {
-      state.filters.month = g.dataset.trendMonth;
-      $('filter-month').value = state.filters.month;
+  svg.querySelectorAll('[data-trend-month]').forEach(node => {
+    function activate() {
+      const point = points.find(item=>item.month===node.dataset.trendMonth);
+      if (node.dataset.metric) {
+        openMetricSources(node.dataset.metric, point.lines, point.summary, currency, point.month);
+        return;
+      }
+      state.filters.month = point.month;
+      $('filter-month').value = point.month;
+      state.focusedSkuKey = null;
       state.scenarioOverride = null;
       syncUrlParams();
       renderAll();
+    }
+    node.addEventListener('click',activate);
+    node.addEventListener('keydown',event=>{
+      if (event.key !== 'Enter' && event.key !== ' ') return;
+      event.preventDefault();
+      activate();
     });
   });
 }
@@ -1285,9 +1367,9 @@ function renderCostStructure(summary, currencyLines, skuRows, unallocated, unall
 
   storageCallout.innerHTML = `
     <strong>仓储费口径对齐：</strong>
-    常规仓储 <span class="mono">${escapeHtml(formatCurrency(c.storage, currency))}</span> +
-    长期库存 <span class="mono">${escapeHtml(formatCurrency(c.agedStorage, currency))}</span> =
-    财务仓储总成本 <strong class="mono">${escapeHtml(formatCurrency(storageTotal, currency))}</strong>
+    常规仓储 <button type="button" class="ledger-link mono" data-cost-source="storage">${escapeHtml(formatCurrency(c.storage, currency))}</button> +
+    长期库存 <button type="button" class="ledger-link mono" data-cost-source="agedStorage">${escapeHtml(formatCurrency(c.agedStorage, currency))}</button> =
+    财务仓储总成本 <button type="button" class="ledger-link mono" data-cost-source="storageTotal">${escapeHtml(formatCurrency(storageTotal, currency))}</button>
     （占净销售额 <strong class="mono">${escapeHtml(formatPct(storageOfNetSales))}</strong> ·
     长期库存占仓储费 <strong class="mono">${escapeHtml(formatPct(agedOfStorage))}</strong>）
   `;
@@ -1320,8 +1402,8 @@ function renderCostStructure(summary, currencyLines, skuRows, unallocated, unall
       const shareCost = totalCost !== 0 ? r.val / totalCost : null;
       const shareSales = summary.netSales > 0 ? r.val / summary.netSales : null;
       return `<tr>
-        <td>${escapeHtml(r.label)}</td>
-        <td class="num">${escapeHtml(formatCurrency(r.val, currency))}</td>
+        <td><button type="button" class="ledger-link" data-cost-source="${r.key}">${escapeHtml(r.label)}</button></td>
+        <td class="num"><button type="button" class="ledger-link mono" data-cost-source="${r.key}" aria-label="${escapeHtml(r.label)}金额">${escapeHtml(formatCurrency(r.val, currency))}</button></td>
         <td class="num">${escapeHtml(formatCurrency(r.pos, currency))}</td>
         <td class="num ${r.neg < 0 ? 'fin-text-pos' : 'fin-text-muted'}">${escapeHtml(formatCurrency(r.neg, currency))}</td>
         <td class="num">${shareCost !== null ? escapeHtml(formatPct(shareCost)) : '0.0%'}</td>
@@ -1329,6 +1411,16 @@ function renderCostStructure(summary, currencyLines, skuRows, unallocated, unall
       </tr>`;
     })
     .join('');
+
+  $('cost-structure-section').querySelectorAll('[data-cost-source]').forEach(button=>{
+    button.addEventListener('click',()=>{
+      const key=button.dataset.costSource;
+      const types=key==='storageTotal' ? ['storage','agedStorage'] : key==='freight' ? ['head','fulfillment'] : [key];
+      const rows=sourceEntries(currencyLines,'costSources').filter(row=>types.includes(row.type));
+      showProof({rows,currency,label:auditAccounts[key] || (key==='freight'?'物流履约':'仓储总成本'),
+        expected:key==='storageTotal'?storageTotal:c[key]});
+    });
+  });
 
   const skuCostSum = skuRows.reduce((s, r) => s + toNum(r.costTotal, 0), 0);
   const unallocCost = unallocatedSummary ? toNum(unallocatedSummary.costTotal, 0) : 0;
@@ -1391,13 +1483,13 @@ function renderSkuDeepDive(focusSummary, focusLines, focusedRow, currency, allCu
     capGrid.innerHTML = `
       <div class="fin-cap-box">
         <h4>① 现金流 · 期间采购与物流实付</h4>
-        <div class="fin-kv"><span>期间采购实付</span><strong class="mono">${escapeHtml(formatCurrency(focusSummary.cashPurchase, currency))}</strong></div>
-        <div class="fin-kv"><span>期间物流实付</span><strong class="mono">${escapeHtml(formatCurrency(focusSummary.cashFreight, currency))}</strong></div>
+        <div class="fin-kv"><span>期间采购实付</span><button type="button" class="ledger-link mono" data-asset="cashPurchase">${escapeHtml(formatCurrency(focusSummary.cashPurchase, currency))}</button></div>
+        <div class="fin-kv"><span>期间物流实付</span><button type="button" class="ledger-link mono" data-asset="cashFreight">${escapeHtml(formatCurrency(focusSummary.cashFreight, currency))}</button></div>
         <div class="fin-kv"><span>实付资金合计</span><strong class="mono">${escapeHtml(formatCurrency(cashTotal, currency))}</strong></div>
       </div>
       <div class="fin-cap-box">
         <h4>② 资产 · 期末存货账面成本</h4>
-        <div class="fin-kv"><span>期末存货价值</span><strong class="mono ${invMissing ? 'fin-text-warn' : ''}">${escapeHtml(formatCurrency(focusSummary.inventoryValue, currency, invMissing))}</strong></div>
+        <div class="fin-kv"><span>期末存货价值</span><button type="button" class="ledger-link mono" data-asset="inventoryValue">${escapeHtml(formatCurrency(focusSummary.inventoryValue, currency, invMissing))}</button></div>
         <div class="fin-kv"><span>头程结转说明</span><span>含在批次落地成本中随销量结转</span></div>
         <div class="fin-kv"><span>覆盖状态</span><span>${invMissing ? '<span class="fin-badge fin-badge-warn">库存待补</span>' : '<span class="fin-badge fin-badge-live">已同步</span>'}</span></div>
       </div>
@@ -1410,6 +1502,9 @@ function renderSkuDeepDive(focusSummary, focusLines, focusedRow, currency, allCu
       </div>
     `;
   }
+  capGrid.querySelectorAll('[data-asset]').forEach(button => {
+    button.addEventListener('click', () => openAssetSources(button.dataset.asset,focusLines,focusSummary,currency));
+  });
 
   // Return Impact Panel
   const retPanel = $('sku-returns-panel');
@@ -1440,12 +1535,40 @@ function renderSkuDeepDive(focusSummary, focusLines, focusedRow, currency, allCu
       </div>
       <div class="fin-cap-box">
         <h4>账务扣减与残值确认</h4>
-        <div class="fin-kv"><span>期间退款扣减（单次）</span><strong class="mono fin-text-neg">${escapeHtml(formatCurrency(refundAmt, currency))}</strong></div>
-        <div class="fin-kv"><span>退货处理费</span><strong class="mono">${escapeHtml(formatCurrency(focusSummary.costs?.returns, currency))}</strong></div>
+        <div class="fin-kv"><span>期间实际退回（按售后日期）</span><strong>${focusLines.some(l=>l.periodReturnUnits!=null) ? formatInt(focusLines.reduce((n,l)=>n+(l.periodReturnUnits||0),0))+' 件' : '待补'}</strong></div>
+        <div class="fin-kv"><span>期间退款扣减（单次）</span><button type="button" class="ledger-link mono" data-return-source="refund">${escapeHtml(formatCurrency(refundAmt, currency))}</button></div>
+        <div class="fin-kv"><span>退货处理费</span><button type="button" class="ledger-link mono" data-return-source="returns">${escapeHtml(formatCurrency(focusSummary.costs?.returns, currency))}</button></div>
         <div class="fin-kv"><span>可回收库存价值</span><strong class="mono">${escapeHtml(formatCurrency(recovVal, currency, recovVal === null))}</strong></div>
         <div class="fin-kv"><span>报废损失</span><strong class="mono">${escapeHtml(formatCurrency(scrapVal, currency, scrapVal === null))}</strong></div>
       </div>
     `;
+  }
+  retPanel.querySelectorAll('[data-return-source]').forEach(button=>{
+    button.addEventListener('click',()=>{
+      const type=button.dataset.returnSource;
+      const isRefund=type==='refund';
+      const rows=sourceEntries(focusLines,isRefund?'incomeSources':'costSources').filter(row=>row.type===type);
+      if (isRefund) for (const row of rows) if (row.amount!=null) row.amount=-row.amount;
+      showProof({rows,currency,label:auditAccounts[type],
+        expected:isRefund ? focusSummary.sales-focusSummary.netSales : focusSummary.costs.returns});
+    });
+  });
+
+  const money = value=>escapeHtml(formatCurrency(value,currency));
+  function scopeTable(id,headers,render) {
+    $(id).innerHTML='<table class="fin-table"><thead><tr>'+headers.map(label=>'<th>'+label+'</th>').join('')+
+      '</tr></thead><tbody>'+focusLines.map(line=>'<tr>'+render(line).map(cell=>'<td>'+cell+'</td>').join('')+'</tr>').join('')+
+      (!focusLines.length?'<tr><td colspan="'+headers.length+'">当前筛选范围没有账务记录</td></tr>':'')+'</tbody></table>';
+  }
+  const identity = line=>[line.month,line.sid,line.asin || unresolved,line.sku].map(escapeHtml);
+  if (workspacePage==='assets') {
+    scopeTable('finance-asset-table',['账期','店铺','ASIN','SKU','采购实付','物流实付','期末存货价值'],
+      line=>[...identity(line),money(line.cashPurchase),money(line.cashFreight),money(line.inventoryValue)]);
+  }
+  if (workspacePage==='returns') {
+    scopeTable('finance-return-table',['账期','店铺','ASIN','SKU','期间实物退货件数','退款扣减','退货处理费','售后凭证'],
+      line=>[...identity(line),escapeHtml(formatInt(line.periodReturnUnits)),money(line.refund),money(line.returns),
+        (line.refs || []).filter(ref=>ref.startsWith('退货 ')).map(ref=>sourceReference(ref,line)).join('<br>') || '—']);
   }
 
   // Scenario & Breakeven Panel
@@ -1533,33 +1656,18 @@ function renderScenarioPanel(summary, lines, currency) {
     mixBox.classList.add('fin-hidden');
   }
 
-  $('sc-cards-grid').innerHTML = scenarios
-    .map((sc) => {
-      const volText = sc.volume.viable
-        ? `${formatInt(sc.volume.breakevenUnits)} 件 / 盈利 ${formatInt(sc.volume.firstProfitableUnits)} 件`
-        : '不可覆盖固定成本 (C≤0)';
-      const priceText = sc.pricing.viable
-        ? `${formatCurrency(sc.pricing.breakevenPrice, currency)} / 盈利 ${formatCurrency(sc.pricing.firstProfitablePrice, currency)}`
-        : '无可行保本售价';
-      const deltaProfit =
-        sc.id === 'baseline'
-          ? '基准'
-          : `较基准 ${sc.deltaVsBaseline.profit >= 0 ? '+' : ''}${formatCurrency(sc.deltaVsBaseline.profit, currency)}`;
-
-      return `<div class="fin-sc-card ${sc.id === 'baseline' ? 'is-baseline' : ''}">
-        <div class="fin-sc-card-head">
-          <strong>${escapeHtml(sc.name)}</strong>
-          <span class="fin-badge ${sc.id === 'baseline' ? 'fin-badge-cyan' : 'fin-badge-warn'} mono">${escapeHtml(sc.tag)}</span>
-        </div>
-        <div class="fin-kv"><span>单件贡献 C</span><strong class="mono ${sc.atCurrent.unitContribution <= 0 ? 'fin-text-neg' : 'fin-text-pos'}">${escapeHtml(formatCurrency(sc.atCurrent.unitContribution, currency))}</strong></div>
-        <div class="fin-kv"><span>保本 / 首次正盈利销量</span><strong class="mono">${escapeHtml(volText)}</strong></div>
-        <div class="fin-kv"><span>保本 / 最小单位盈利价</span><strong class="mono">${escapeHtml(priceText)}</strong></div>
-        <div class="fin-kv"><span>预计 Q 期间利润</span><strong class="mono ${sc.atCurrent.profit < 0 ? 'fin-text-neg' : 'fin-text-pos'}">${escapeHtml(formatCurrency(sc.atCurrent.profit, currency))}</strong></div>
-        <div class="fin-kv"><span>情景变化</span><span class="mono fin-text-muted">${escapeHtml(deltaProfit)}</span></div>
-        <ul>${sc.assumptions.map((a) => `<li>${escapeHtml(a)}</li>`).join('')}</ul>
-      </div>`;
-    })
-    .join('');
+  $('sc-cards-grid').innerHTML = '<table class="fin-table"><thead><tr><th>情景</th><th class="num">单件贡献</th><th class="num">保本件数</th>'+
+    '<th class="num">首次正盈利件数</th><th class="num">保本价</th><th class="num">最小盈利价</th><th class="num">预计期间利润</th>'+
+    '<th class="num">较基准利润变动</th><th>测算条件</th></tr></thead><tbody>'+scenarios.map(sc=>{
+      const money=value=>escapeHtml(formatCurrency(value,currency));
+      return '<tr><td>'+escapeHtml(sc.name)+'</td><td>'+money(sc.atCurrent.unitContribution)+'</td><td>'+
+        (sc.volume.viable?formatInt(sc.volume.breakevenUnits):'不可保本')+'</td><td>'+
+        (sc.volume.viable?formatInt(sc.volume.firstProfitableUnits):'—')+'</td><td>'+
+        (sc.pricing.viable?money(sc.pricing.breakevenPrice):'不可保本')+'</td><td>'+
+        (sc.pricing.viable?money(sc.pricing.firstProfitablePrice):'—')+'</td><td>'+money(sc.atCurrent.profit)+'</td><td>'+
+        (sc.id==='baseline'?'基准':money(sc.deltaVsBaseline.profit))+'</td><td><details><summary>查看测算条件</summary><ul>'+
+        sc.assumptions.map(item=>'<li>'+escapeHtml(item)+'</li>').join('')+'</ul></details></td></tr>';
+    }).join('')+'</tbody></table>';
 
   renderBreakevenCurve(base, currency);
 }
@@ -1687,6 +1795,7 @@ function renderRawFeesTable(currencyLines, currency) {
 
   if (filtered.length === 0) {
     tbody.innerHTML = `<tr><td colspan="12" class="fin-text-muted">当前筛选条件下无匹配原始费用事实行</td></tr>`;
+    enhanceFinanceTables($('raw-fees-section'));
     return;
   }
 
@@ -1729,7 +1838,7 @@ function renderRawFeesTable(currencyLines, currency) {
         <td class="num ${invMissing ? 'fin-text-warn' : ''}">${escapeHtml(formatCurrency(line.inventoryValue, cur, invMissing))}</td>
         <td class="num ${singleSum.profit < 0 ? 'fin-text-neg' : 'fin-text-pos'}">${escapeHtml(formatCurrency(singleSum.profit, cur))}</td>
         <td>
-          <details><summary>来源明细（${line.refs?.length || 0}）</summary><ul>${(line.refs || []).map(ref=>'<li>'+escapeHtml(ref)+'</li>').join('')}</ul></details>
+          <details><summary>来源明细（${line.refs?.length || 0}）</summary><ul>${(line.refs || []).map(ref=>'<li>'+sourceReference(ref,line)+'</li>').join('')}</ul></details>
           <div>
             ${prov ? `<span class="fin-badge fin-badge-warn">暂估${line.missing?.length ? `: ${escapeHtml(line.missing.join(','))}` : ''}</span>` : ''}
             ${hasRev ? '<span class="fin-badge fin-badge-live">含冲回</span>' : ''}
@@ -1739,13 +1848,13 @@ function renderRawFeesTable(currencyLines, currency) {
     })
     .join('');
 
-  tbody.querySelectorAll('details').forEach(el=>el.addEventListener('click',event=>event.stopPropagation()));
-  tbody.querySelectorAll('[data-raw-sku]').forEach((tr) => {
-    tr.addEventListener('click', () => {
-      const k = tr.dataset.rawSku;
-      if (k) toggleFocusSku(k);
+  tbody.querySelectorAll('[data-raw-sku]').forEach(tr => {
+    tr.addEventListener('click', event => {
+      if (event.target.closest('details')) return;
+      if (tr.dataset.rawSku) toggleFocusSku(tr.dataset.rawSku);
     });
   });
+  enhanceFinanceTables($('raw-fees-section'));
 }
 
 /* ============================================================================
@@ -1765,7 +1874,15 @@ function renderAiSection() {
   $('ai-strategy-badge').textContent = `策略版本：${activeStrategy.id} (${activeStrategy.version})`;
 
   const snap = state.latestSnapshot;
+  const runButton = $('btn-run-ai');
+  runButton.disabled = !snap || Boolean(state.aiRequest);
+  runButton.textContent = state.aiRequest ? 'AI 分析中...' : '分析利润与成本';
+  const anomalyButton = document.querySelector('[data-fin-alert-ai]');
+  if (anomalyButton) anomalyButton.disabled = !snap || Boolean(state.aiRequest) || !Object.values(state.financeAlerts).some(rows=>rows.length);
+  const alerts=$('ai-finance-alerts');
+  alerts.hidden=!snap;
   if (snap) {
+    renderFinanceAlerts(alerts,state.financeAlerts,snap.scope.currency,false);
     const preview = buildLlmPayload(snap, activeStrategy);
     $('ai-payload-meta').textContent =
       `快照 ${snap.snapshotId} · 输入 ${preview.meta.charCount}/${preview.meta.maxChars} 字符 · 样本 ${preview.meta.sampleCount}/${preview.meta.totalCount}（覆盖率 ${formatPct(preview.meta.coverageRate)}）`;
@@ -1775,33 +1892,43 @@ function renderAiSection() {
 
   // Status banner
   const statusEl = $('ai-status-banner');
-  if (state.aiBanner) {
+  if (state.aiBanner && (!state.aiBanner.scope || state.aiBanner.scope === snap?.snapshotId)) {
     statusEl.classList.remove('fin-hidden');
     statusEl.className = `fin-callout ${state.aiBanner.level === 'warn' ? 'is-warn' : state.aiBanner.level === 'danger' ? 'is-danger' : ''}`;
     statusEl.textContent = state.aiBanner.text;
   } else {
     statusEl.classList.add('fin-hidden');
+    statusEl.textContent = '';
   }
 
   // Analysis Summary & Verified Recommendations
-  const last = state.aiState.lastAnalysis?.scopeKey === snap?.snapshotId ? state.aiState.lastAnalysis : null;
+  const last = snap && state.aiState.lastAnalysis?.scopeKey === snap.snapshotId ? state.aiState.lastAnalysis : null;
+  const stages = [['锁定数据', snap ? [snap.scope.month === 'ALL' ? '全部月份' : snap.scope.month,
+    snap.scope.sid === 'ALL' ? '全部店铺' : snap.scope.sid, snap.scope.currency, snap.scope.asin === 'ALL' ? '全部 ASIN' : snap.scope.asin].join(' · ') : '等待快照'],
+    ['模型归因', state.aiRequest ? '分析中' : last?.ok ? last.model : last ? '请求失败' : '等待分析'],
+    ['证据核验', last?.ok ? last.verification.stats.verifiedCount + ' / ' + last.verification.stats.totalItems + ' 条通过' : '等待模型结果'],
+    ['执行复盘', '采纳建议后按账期核对实际结果']];
+  $('review-steps').innerHTML = stages.map(([title, detail]) => '<div><strong>'+escapeHtml(title)+'</strong><small>'+escapeHtml(detail)+'</small></div>').join('');
   const summaryBox = $('ai-summary-box');
   const recsList = $('ai-recs-list');
   const rawDetails = $('ai-raw-details');
   const rawPre = $('ai-raw-pre');
+  if (!last?.ok) {
+    rawDetails.classList.add('fin-hidden');
+    rawDetails.open = false;
+    rawPre.textContent = '';
+  }
 
   const unitAlert = snap?.unitContributionWarning
     ? `<div class="fin-callout is-danger">${escapeHtml(snap.unitContributionWarning)}</div>`
     : '';
 
   if (!last) {
-    summaryBox.innerHTML = `${unitAlert}<div>点击「执行 AI 分析」，系统将先锁定确定性指标快照，再通过同源 <code>POST /api/llm/responses</code> 生成利润偏差归因并逐条程序核验。</div>`;
+    summaryBox.innerHTML = `${unitAlert}<div>点击「分析利润与成本」，系统将先锁定确定性指标快照，再通过同源 <code>POST /api/llm/responses</code> 生成利润偏差归因并逐条程序核验。</div>`;
     recsList.innerHTML = '';
-    rawDetails.classList.add('fin-hidden');
   } else if (!last.ok) {
     summaryBox.innerHTML = `${unitAlert}<div><strong>降级保护模式：</strong>${escapeHtml(last.error)}</div>`;
     recsList.innerHTML = '';
-    rawDetails.classList.add('fin-hidden');
   } else {
     const v = last.verification;
     summaryBox.innerHTML = `
@@ -1871,7 +1998,11 @@ function renderAiSection() {
 
 function renderAdviceRecords() {
   const list = $('ai-records-list');
-  const records = state.aiState.adviceRecords || [];
+  const allRecords = state.aiState.adviceRecords || [];
+  const scope = state.latestSnapshot?.scope;
+  const records = scope ? allRecords.filter(rec => ['sid','currency','sku','asin'].every(k =>
+    (rec.baselineScope?.[k] || 'ALL') === (scope[k] || 'ALL')) &&
+    (scope.month === 'ALL' || rec.baselineScope?.month === scope.month || rec.reviewDate?.slice(0,7) === scope.month)) : [];
   if (records.length === 0) {
     list.innerHTML = `<div class="fin-text-muted">尚无已采纳或留档的建议记录。执行 AI 分析并采纳/拒绝后将在此进入复盘闭环。</div>`;
     return;
@@ -1879,8 +2010,10 @@ function renderAdviceRecords() {
 
   list.innerHTML = records
     .slice(0, 8)
-    .map((rec, idx) => {
-      const rev = rec.review;
+    .map(rec => {
+      const idx = allRecords.indexOf(rec);
+      const reviewMonth = rec.reviewDate?.slice(0,7);
+      const rev = scope.month === 'ALL' || scope.month === reviewMonth ? rec.review : null;
       const statusBadge = rev
         ? `<span class="fin-badge ${rev.status === 'reviewed' ? 'fin-badge-live' : 'fin-badge-warn'}">${escapeHtml(rev.statusLabel)}</span>`
         : `<span class="fin-badge fin-badge-info">${rec.decision === 'adopted' ? '观察中' : rec.decision === 'rejected' ? '已拒绝' : '待决策'}</span>`;
@@ -1907,7 +2040,7 @@ function renderAdviceRecords() {
           <strong>${escapeHtml(rec.action || rec.judgment)}</strong>
           ${statusBadge}
         </div>
-        <div class="fin-text-muted">负责人：${escapeHtml(rec.owner || '待补')} · 策略 <span class="mono">${escapeHtml(rec.strategyVersion)}</span> · 复盘日 <span class="mono">${escapeHtml(rec.reviewDate || '待补')}</span></div>
+        <div class="fin-text-muted">负责人：${escapeHtml(rec.owner || '待补')} · 策略 <span class="mono">${escapeHtml(rec.strategyVersion)}</span> · 基线账期 <span class="mono">${escapeHtml(rec.baselineScope?.month === 'ALL' ? '全部月份' : rec.baselineScope?.month || '待补')}</span> · 复盘日 <span class="mono">${escapeHtml(rec.reviewDate || '待补')}</span></div>
         <div class="fin-text-muted">决策理由：${escapeHtml(rec.decisionReason || '无')}</div>
         ${revHtml}
         <div class="fin-rec-actions">
@@ -1940,7 +2073,7 @@ function renderAdviceRecords() {
 }
 
 async function buildHeldOutCasesFromHistory(active, candidate) {
-  const {lines, months, asOf, snapshotId} = state.finance;
+  const {months, asOf, snapshotId} = state.finance;
   const currency = state.activeChartCurrency;
   const sid = state.filters.sid;
   const current = asOf.slice(0, 7);
@@ -1951,11 +2084,11 @@ async function buildHeldOutCasesFromHistory(active, candidate) {
     const month = eligible[i], next = eligible[i+1];
     const monthIndex = m => Number(m.slice(0,4))*12 + Number(m.slice(5,7));
     if (monthIndex(next) !== monthIndex(month)+1) continue;
-    const scoped = period => lines.filter(l => l.month===period && l.currency===currency && (sid==='ALL'||l.sid===sid));
+    const scoped = period => getFilteredLines(period).filter(l => l.currency===currency && (!state.focusedSkuKey || l.sid+'::'+l.sku===state.focusedSkuKey));
     const before=scoped(month), after=scoped(next);
     const summary=summarize(before), actual=summarize(after);
     if (!summary.units || !actual.units || summary.provisional || actual.provisional) continue;
-    const snapshot=buildAnalysisSnapshot({scope:{month,sid,currency,sku:'ALL'},summary,lines:before,
+    const snapshot=buildAnalysisSnapshot({scope:{month,sid:state.latestSnapshot?.scope.sid || sid,currency,sku:state.latestSnapshot?.scope.sku || 'ALL',asin:state.asin || 'ALL'},summary,lines:before,
       asOf:new Date(Date.UTC(Number(month.slice(0,4)),Number(month.slice(5,7)),0)).toISOString().slice(0,10),
       snapshotId:snapshotId+'-'+month});
     const outputsByVersion={};
@@ -2092,30 +2225,34 @@ function renderStrategyPanel() {
   });
 }
 
-async function handleRunAiAnalysis() {
-  if (!state.latestSnapshot || state.aiLoading) return;
-  state.aiLoading = true;
-  const btn = $('btn-run-ai');
-  btn.disabled = true;
-  btn.textContent = 'AI 分析中...';
-  state.aiBanner = { level: 'info', text: '正在发送确定性指标快照至同源 POST /api/llm/responses...' };
+async function handleRunAiAnalysis(anomalyOnly=false) {
+  anomalyOnly=anomalyOnly===true;
+  const requestedSnapshot=state.latestSnapshot;
+  if (!requestedSnapshot || state.aiRequest) return;
+  const request={snapshotId:requestedSnapshot.snapshotId,controller:new AbortController()};
+  state.aiRequest=request;
+  state.aiBanner = {level:'info',scope:request.snapshotId,
+    text:anomalyOnly?'AI 正在按 P0、P1、P2 分析当前账期异常…':'正在分析当前财务快照…'};
   renderAiSection();
 
-  const requestedSnapshot=state.latestSnapshot;
   const res = await requestFinanceAnalysis(requestedSnapshot, {
+    signal:request.controller.signal,
     strategy: getActiveStrategy(),
+    extraContext: anomalyOnly
+      ? '按 P0/P1/P2 给简短中文诊断及最多两条核查建议。引用 FIN.ALERT.P0/P1/P2 的数值。P0 为同一已入账商品行采购及头程均异常，P1 为其中一项异常，P2 为其他账务覆盖缺项。等级以系统为准。零值待核与缺失待补均不可推算成已发生成本，也不可宣称已修复。'
+      : '用中文给出简短总结及最多两条建议。用实际 ASIN 举例说明盈利和亏损，对照引用的 SKU 利润指标。区分暂估与已确认。',
   });
 
-  state.aiLoading = false;
-  btn.disabled = false;
-  btn.textContent = '分析利润与成本';
+  if (state.aiRequest !== request) return;
+  state.aiRequest = null;
   state.aiState.lastAnalysis = {...res, scopeKey:requestedSnapshot.snapshotId};
   state.aiBanner = res.ok
     ? {
         level: 'info',
-        text: `AI 分析完成（模型 ${res.model}，已核验 ${res.verification.stats.verifiedCount}/${res.verification.stats.totalItems} 条）`,
+        text: `AI ${anomalyOnly?'异常':''}分析完成（模型 ${res.model}，已核验 ${res.verification.stats.verifiedCount}/${res.verification.stats.totalItems} 条）`,
       }
     : { level: 'warn', text: res.error };
+  state.aiBanner.scope = requestedSnapshot.snapshotId;
   persistAi();
   renderAiSection();
 }
@@ -2127,6 +2264,19 @@ function getActiveCurrencyLines() {
   const filtered = getFilteredLines();
   if (!state.activeChartCurrency) return filtered;
   return filtered.filter((l) => (l.currency || 'UNKNOWN') === state.activeChartCurrency);
+}
+
+function openSkuSources(skuKey, costFilter = 'all') {
+  state.focusedSkuKey = skuKey;
+  state.scenarioOverride = null;
+  state.rawCostFilter = costFilter;
+  state.rawSearch = '';
+  $('raw-fees-cost-filter').value = costFilter;
+  $('raw-fees-search').value = '';
+  selectWorkspace('sources');
+  const source = $('raw-fees-tbody').querySelector('details');
+  if (source) source.open = true;
+  $('raw-fees-section').scrollIntoView({behavior:state.reduceMotion ? 'auto' : 'smooth'});
 }
 
 function toggleFocusSku(skuKey) {
@@ -2157,7 +2307,7 @@ function renderAll() {
     !state.activeChartCurrency ||
     !currencyGroups.some((g) => g.currency === state.activeChartCurrency)
   ) {
-    state.activeChartCurrency = currencyGroups[0]?.currency || '';
+    state.activeChartCurrency = [...currencyGroups].sort((a,b) => b.summary.units - a.summary.units)[0]?.currency || '';
   }
 
   const activeGroup =
@@ -2165,6 +2315,7 @@ function renderAll() {
   const activeCurrency = activeGroup?.currency || '';
   const activeLines = activeGroup?.lines || [];
   const activeSummary = activeGroup?.summary || null;
+  syncFinanceTableScope(activeCurrency);
 
   const { rows: skuRows, unallocated, unallocatedSummary } = buildSkuAggregates(
     activeLines,
@@ -2182,20 +2333,21 @@ function renderAll() {
   const focusLines = focusedRow ? focusedRow.lines : activeLines;
   const focusSummary = focusedRow ? focusedRow.summary : activeSummary;
 
+  renderLedger(focusLines, focusSummary, activeCurrency);
   $('fin-scope-summary').textContent = hasLines
     ? `命中 ${filtered.length} 行 · ${currencyGroups.length} 个币种 · ${skuRows.length} 个 SKU`
     : '无有效账务行';
 
   $('cost-3d-selected-hint').textContent = focusedRow
-    ? `当前选中：${focusedRow.sku} (${focusedRow.sid}) · 再次点击取消聚焦`
-    : '拖拽旋转视角，点击柱体钻取单 SKU';
+    ? `当前选中：${focusedRow.sku} (${focusedRow.sid}) · 点击柱体查看来源明细`
+    : '拖拽旋转，点击柱体查看该 SKU 的来源明细';
 
   renderHeaderMeta();
   renderCurrencyBar(currencyGroups);
-  renderKpiCards(focusSummary, activeCurrency);
+  renderKpiCards(focusSummary, activeCurrency, focusLines);
   prepare3DBars(skuRows, activeCurrency);
   draw3DChart();
-  renderWaterfall(focusSummary, activeCurrency);
+  renderWaterfall(focusSummary, activeCurrency, focusLines);
   renderMonthlyTrend(activeCurrency);
   renderCostStructure(
     focusSummary,
@@ -2213,7 +2365,7 @@ function renderAll() {
     activeSummary,
     skuRows,
   );
-  renderAnomalyBanner(focusSummary, skuRows, activeCurrency, state.latestScenarios?.[0]);
+  state.financeAlerts = financeAlertGroups(focusLines);
   renderRawFeesTable(activeLines, activeCurrency);
 
   // Build authoritative deterministic snapshot for AI closed loop
@@ -2224,23 +2376,33 @@ function renderAll() {
           sid: focusedRow ? focusedRow.sid : state.filters.sid,
           currency: activeCurrency,
           sku: focusedRow ? focusedRow.sku : state.filters.sku || 'ALL',
+          asin: state.asin || 'ALL',
         },
         summary: focusSummary,
         lines: focusLines,
-        skuRows,
+        skuRows: focusedRow ? [focusedRow] : skuRows,
         scenarioBundle: state.latestScenarios,
+        alertCounts: Object.fromEntries(Object.entries(state.financeAlerts).map(([key,rows])=>[key,rows.length])),
         asOf: fin?.asOf || '',
-        snapshotId: [fin?.snapshotId,state.filters.month,focusedRow?.sid || state.filters.sid,activeCurrency,focusedRow?.sku || state.filters.sku || 'ALL'].join('/'),
+        snapshotId: [fin?.snapshotId,state.filters.month,focusedRow?.sid || state.filters.sid,activeCurrency,focusedRow?.sku || state.filters.sku || 'ALL',state.asin || 'ALL',...(focusLines.some(line=>line.costIssues?.length)?['cost-check-v2']:[])].join('/'),
       })
     : null;
 
+  if (state.aiRequest && state.aiRequest.snapshotId !== state.latestSnapshot?.snapshotId) {
+    state.aiRequest.controller.abort();
+    state.aiRequest = null;
+    state.aiBanner = null;
+  }
+  renderAnomalyBanner(focusSummary, focusedRow ? [focusedRow] : skuRows, activeCurrency, focusLines);
   applyTableViewMode();
   renderAiSection();
+  enhanceFinanceTables($('fin-app'));
 }
 
 function bindEvents() {
   $('filter-month').addEventListener('change', (e) => {
     state.filters.month = e.target.value;
+    state.focusedSkuKey = null;
     state.scenarioOverride = null;
     syncUrlParams();
     renderAll();
@@ -2277,10 +2439,12 @@ function bindEvents() {
   });
 
   $('btn-clear-filters').addEventListener('click', () => {
+    resetFinanceTablePreferences();
     state.filters.month = detectLatestOrderMonth(state.finance);
     state.filters.sid = 'ALL';
     state.filters.currency = 'ALL';
     state.filters.sku = '';
+    state.asin = '';
     state.focusedSkuKey = null;
     state.scenarioOverride = null;
     state.rawCostFilter = 'all';
@@ -2302,11 +2466,15 @@ function bindEvents() {
   });
 
   // Display & accessibility controls
-  $('btn-pause-anim').addEventListener('click', (e) => {
-    state.animPaused = !state.animPaused;
-    e.currentTarget.setAttribute('aria-pressed', String(state.animPaused));
-    e.currentTarget.textContent = state.animPaused ? '恢复动画' : '暂停动画';
-  });
+  const pauseAnimation = $('btn-pause-anim');
+  function showPlayback(playing) {
+    state.animPaused = !playing;
+    pauseAnimation.setAttribute('aria-pressed', String(state.animPaused));
+    pauseAnimation.textContent = playing ? '暂停动画' : '恢复动画';
+  }
+  window.addEventListener('dashboardplaybackchange', event => showPlayback(event.detail));
+  pauseAnimation.addEventListener('click', () => window.dashboardPlayback.setPlaying(state.animPaused));
+  showPlayback(window.dashboardPlayback.playing);
 
   $('btn-reduce-motion').addEventListener('click', (e) => {
     state.reduceMotion = !state.reduceMotion;
@@ -2321,19 +2489,17 @@ function bindEvents() {
     if (!state.tableView) draw3DChart();
   });
 
-  $('btn-fullscreen').addEventListener('click', () => {
-    if (!document.fullscreenElement) {
-      document.documentElement.requestFullscreen?.().catch(() => {});
-    } else {
-      document.exitFullscreen?.().catch(() => {});
-    }
-  });
-
   // 3D canvas drag, hover, click, buttons
   const canvas = $('cost-3d-canvas');
   const tooltip = $('cost-3d-tooltip');
   let downX = 0;
   let downY = 0;
+
+  function hitTest(event) {
+    const rect = canvas.getBoundingClientRect();
+    const x = event.clientX - rect.left, y = event.clientY - rect.top;
+    return state.chart3d.hitBoxes.findLast(box => box.polys.some(poly => pointInPoly(x,y,poly)))?.bar;
+  }
 
   canvas.addEventListener('pointerdown', (e) => {
     state.chart3d.dragging = true;
@@ -2361,16 +2527,7 @@ function bindEvents() {
       return;
     }
 
-    // Hit test front-to-back (reverse painter order)
-    let hit = null;
-    const boxes = state.chart3d.hitBoxes;
-    for (let i = boxes.length - 1; i >= 0; i -= 1) {
-      if (boxes[i].polys.some((poly) => pointInPoly(px, py, poly))) {
-        hit = boxes[i].bar;
-        break;
-      }
-    }
-
+    const hit = hitTest(e);
     const nextKey = hit ? hit.key : null;
     if (nextKey !== state.chart3d.hoveredKey) {
       state.chart3d.hoveredKey = nextKey;
@@ -2386,7 +2543,7 @@ function bindEvents() {
         <div class="fin-kv"><span>净销售额</span><span class="mono">${escapeHtml(formatCurrency(hit.netSales, hit.currency))}</span></div>
         <div class="fin-kv"><span>总成本</span><span class="mono">${escapeHtml(formatCurrency(hit.costTotal, hit.currency))}</span></div>
         <div class="fin-kv"><span>经营利润</span><span class="mono ${hit.profit < 0 ? 'fin-text-neg' : 'fin-text-pos'}">${escapeHtml(formatCurrency(hit.profit, hit.currency))}</span></div>
-        <div class="fin-text-muted" style="margin-top:4px;">点击钻取明细与保本曲线</div>
+        <div class="fin-text-muted" style="margin-top:4px;">点击查看该 SKU 的来源明细</div>
       `;
     } else {
       tooltip.classList.add('fin-hidden');
@@ -2396,8 +2553,10 @@ function bindEvents() {
   canvas.addEventListener('pointerup', (e) => {
     const moved = Math.hypot(e.clientX - downX, e.clientY - downY);
     state.chart3d.dragging = false;
-    if (moved < 6 && state.chart3d.hoveredKey) {
-      toggleFocusSku(state.chart3d.hoveredKey);
+    const hit = moved < 6 ? hitTest(e) : null;
+    if (hit) {
+      tooltip.classList.add('fin-hidden');
+      openSkuSources(hit.key);
     }
   });
 
@@ -2425,12 +2584,7 @@ function bindEvents() {
   // Scenario inputs live update
   $('scenario-form').addEventListener('input', () => {
     state.scenarioOverride = true;
-    const activeLines = getActiveCurrencyLines();
-    const focused = state.focusedSkuKey
-      ? activeLines.filter((l) => `${l.sid || ''}::${l.sku}` === state.focusedSkuKey)
-      : activeLines;
-    const summary = focused.length > 0 ? summarize(focused) : null;
-    renderScenarioPanel(summary, focused, state.activeChartCurrency);
+    renderAll();
   });
 
   $('btn-sc-reset').addEventListener('click', () => {
@@ -2494,11 +2648,229 @@ async function refresh() {
   renderAll();
 }
 
+let tableColumns = new WeakMap();
+const tablePreferences = new Map();
+const tableCollator = new Intl.Collator('zh-CN',{numeric:true,sensitivity:'base'});
+let tableFilterPopup;
+let financeTableScope;
+
+function resetFinanceTablePreferences() {
+  if (tableFilterPopup?.matches(':popover-open')) tableFilterPopup.hidePopover();
+  tableFilterPopup?.remove();
+  tableFilterPopup=undefined;
+  tablePreferences.clear();
+  tableColumns=new WeakMap();
+}
+
+function syncFinanceTableScope(activeCurrency) {
+  const {month,sid,currency,sku}=state.filters;
+  const key=JSON.stringify([month,sid,currency,activeCurrency,sku,state.asin || '']);
+  if (key===financeTableScope) return;
+  financeTableScope=key;
+  resetFinanceTablePreferences();
+  state.rawSearch='';
+  state.rawCostFilter='all';
+  $('raw-fees-search').value='';
+  $('raw-fees-cost-filter').value='all';
+}
+
+function enhanceFinanceTables(root=document) {
+  for (const table of root.querySelectorAll('table.fin-table')) {
+    if (table.id==='proof-table') continue;
+    const body=table.tBodies[0];
+    if (!body) continue;
+    const view=tableColumns.get(table);
+    if (view && view.rows.length===body.rows.length && [...body.rows].every(row=>view.rowSet.has(row))) continue;
+    const rows=[...body.rows].filter(row=>row.dataset.filterEmpty!=='yes');
+    const empty=document.createElement('tr');
+    empty.innerHTML='<td class="fin-text-muted">没有匹配的记录</td>';
+    empty.firstElementChild.colSpan=table.tHead?.rows[0]?.cells.length || 1;
+    empty.hidden=true;
+    setupFinanceTable(table,rows,(row,index)=>row.cells[index]?.textContent || '',filtered=>{
+      for (const row of rows) row.hidden=true;
+      for (const row of filtered) {row.hidden=false;body.append(row);}
+      empty.hidden=!rows.some(row=>row.cells.length>1) || filtered.length>0;
+      empty.dataset.filterEmpty='yes';
+      body.append(empty);
+    });
+    const active=tableColumns.get(table);
+    if (active) {
+      active.rows=[...body.rows];
+      active.rowSet=new Set(active.rows);
+    }
+  }
+}
+
+function setupFinanceTable(table,rows,read,paint,fresh=false) {
+  const headers=[...(table.tHead?.rows[0]?.cells || [])];
+  if (!headers.length) return;
+  const labels=headers.map(th=>th.dataset.columnLabel || th.textContent.trim());
+  const id=(table.closest('[id]')?.id || workspacePage)+'/'+labels.join('|');
+  const prefs=!fresh && tablePreferences.get(id) || {filters:new Map(),sort:null};
+  if (!fresh) tablePreferences.set(id,prefs);
+  const columns=headers.map((th,index)=>{
+    const label=labels[index];
+    const numeric=th.classList.contains('num') ||
+      /金额|实付|价值|利润|成本|仓储|销量|数量|销售额|销售收入|净收入|收入笔数|销售件数|退款|占比|占总|占净|贡献|保本件数|保本价|[^类]费用$/.test(label) &&
+      !/来源|科目|日期|币种|订单|SKU|编号|凭证|状态/.test(label);
+    return {th,index,label,numeric};
+  });
+  const values=new Map(rows.map(row=>[row,columns.map((_,column)=>read(row,column).trim())]));
+  const data=rows.filter(row=>!row.cells || row.cells.length>1);
+  const placeholders=rows.filter(row=>row.cells?.length===1);
+  const primary=columns.find(({th})=>th.hasAttribute('data-default-sort'));
+  const defaultSort=primary && {index:primary.index,direction:primary.th.dataset.defaultSort==='asc'?1:-1};
+  const scopedRows=beforeIndex=>{
+    const filters=[...prefs.filters].filter(([index])=>index<beforeIndex);
+    return data.filter(row=>filters.every(([index,criterion])=>{
+      const value=values.get(row)[index];
+      return criterion.exact===undefined ? financeTableFilter(value,criterion.query,columns[index].numeric) : value===criterion.exact;
+    }));
+  };
+  const apply=()=>{
+    const filtered=scopedRows(columns.length);
+    const sort=prefs.sort || defaultSort;
+    if (sort) {
+      const {index,direction}=sort;
+      const {numeric}=columns[index];
+      filtered.sort((a,b)=>compareFinanceTableValues(values.get(a)[index],values.get(b)[index],numeric,direction));
+    }
+    for (const {th,index,sortButton,filterButton} of columns) {
+      if (sort?.index===index) {
+        const direction=sort.direction===1?'ascending':'descending';
+        th.setAttribute('aria-sort',direction);
+        sortButton.dataset.sortDirection=direction;
+      } else {
+        th.removeAttribute('aria-sort');
+        delete sortButton.dataset.sortDirection;
+      }
+      filterButton.setAttribute('aria-pressed',String(prefs.filters.has(index)));
+    }
+    paint(filtered.length || data.length ? filtered : placeholders);
+  };
+  for (const column of columns) {
+    const {th,index,label,numeric}=column;
+    th.dataset.columnLabel=label;
+    th.scope='col';
+    th.replaceChildren();
+    const tools=document.createElement('div');
+    tools.className='fin-th-tools';
+    const sortButton=document.createElement('button');
+    sortButton.type='button';
+    sortButton.className='fin-th-sort ui-sort-button';
+    sortButton.setAttribute('aria-label','排序'+label);
+    sortButton.append(label);
+    const arrow=document.createElement('span');
+    arrow.className='ui-sort-indicator';
+    arrow.setAttribute('aria-hidden','true');
+    sortButton.append(arrow);
+    sortButton.onclick=()=>{
+      const first=numeric?-1:1;
+      const sort=prefs.sort || defaultSort;
+      const current=sort?.index===index ? sort.direction : null;
+      const direction=current==null ? first : -current;
+      const reset=defaultSort?.index===index ? direction===defaultSort.direction : current===-first;
+      prefs.sort=reset ? null : {index,direction};
+      apply();
+    };
+    const filterButton=document.createElement('button');
+    filterButton.type='button';
+    filterButton.className='fin-th-filter ui-button ui-compact';
+    filterButton.textContent='筛选';
+    filterButton.setAttribute('aria-label','筛选'+label);
+    filterButton.onclick=()=>{
+      const choices=[...new Set(scopedRows(index).map(row=>values.get(row)[index]).filter(Boolean))];
+      choices.sort((a,b)=>compareFinanceTableValues(a,b,numeric,numeric?-1:1));
+      openFinanceTableFilter(filterButton,column,choices,prefs,apply);
+    };
+    column.sortButton=sortButton;column.filterButton=filterButton;
+    tools.append(sortButton,filterButton);
+    th.append(tools);
+  }
+  tableColumns.set(table,{rows,rowSet:new Set(rows)});
+  apply();
+  return apply;
+}
+
+function compareFinanceTableValues(a,b,numeric,direction) {
+  if (!numeric) return direction*tableCollator.compare(a,b);
+  const left=financeTableNumber(a),right=financeTableNumber(b);
+  if (left==null || right==null) return (left==null)-(right==null) || tableCollator.compare(a,b);
+  return direction*(left-right);
+}
+
+function openFinanceTableFilter(button,{index,label,numeric},choices,prefs,apply) {
+  if (tableFilterPopup?.matches(':popover-open')) tableFilterPopup.hidePopover();
+  tableFilterPopup?.remove();
+  const popup=document.createElement('div');
+  tableFilterPopup=popup;
+  popup.className='fin-column-popup';
+  popup.setAttribute('popover','auto');
+  popup.setAttribute('aria-label','筛选'+label);
+  const selectLabel=document.createElement('label');
+  selectLabel.textContent=label;
+  const select=document.createElement('select');
+  select.className='fin-control';
+  const maxChoices=100;
+  function fillSelect(values) {
+    const active=prefs.filters.get(index)?.exact;
+    const first=values.slice(0,maxChoices);
+    select.replaceChildren(new Option('全部'+label,''));
+    for (const value of first) select.add(new Option(value.length>75?value.slice(0,74)+'…':value,value));
+    if (active && !first.includes(active)) {
+      select.add(new Option(values.includes(active) ? active : active+' · 当前范围无明细',active));
+    }
+    select.value=active || '';
+  }
+  fillSelect(choices);
+  selectLabel.append(select);
+  const searchLabel=document.createElement('label');
+  searchLabel.textContent=choices.length>maxChoices?'搜索全部值':'搜索或输入条件';
+  const input=document.createElement('input');
+  input.type='search';
+  input.className='fin-control';
+  input.placeholder=numeric?'输入值或条件，如 >=100':'输入关键词';
+  input.setAttribute('aria-label','筛选条件');
+  input.value=prefs.filters.get(index)?.query || '';
+  searchLabel.append(input);
+  const actions=document.createElement('div');
+  actions.className='fin-column-actions';
+  const clear=document.createElement('button');
+  clear.type='button';
+  clear.className='fin-btn fin-btn-xs';
+  clear.textContent='清除本列';
+  const reset=document.createElement('button');
+  reset.type='button';
+  reset.className='fin-btn fin-btn-xs';
+  reset.textContent='清除本表筛选';
+  function change(criterion) {
+    if (criterion) prefs.filters.set(index,criterion);
+    else if (!prefs.filters.delete(index)) return;
+    for (const child of prefs.filters.keys()) if (child>index) prefs.filters.delete(child);
+    apply();
+  }
+  select.onchange=()=>{input.value='';change(select.value ? {exact:select.value} : null);};
+  input.oninput=()=>{select.value='';change(input.value.trim() ? {query:input.value} : null);};
+  clear.onclick=()=>{input.value='';select.value='';change(null);select.focus();};
+  reset.onclick=()=>{prefs.filters.clear();apply();popup.hidePopover();button.focus();};
+  actions.append(clear,reset);
+  popup.append(selectLabel,searchLabel,actions);
+  (button.closest('dialog') || document.body).append(popup);
+  const rect=button.getBoundingClientRect();
+  popup.showPopover();
+  const {width,height}=popup.getBoundingClientRect();
+  popup.style.left=Math.max(8,Math.min(rect.right-width,window.innerWidth-width-8))+'px';
+  popup.style.top=Math.max(8,rect.bottom+height+13<=window.innerHeight?rect.bottom+5:rect.top-height-5)+'px';
+  select.focus();
+}
+
 async function init() {
   if (state.reduceMotion) {
     document.body.classList.add('reduce-motion');
     $('btn-reduce-motion').setAttribute('aria-pressed', 'true');
   }
+  setupLedger();
+  bindFinanceOrigin();
   readInitialUrlParams();
   bindEvents();
   await refresh();
@@ -2509,6 +2881,601 @@ async function init() {
     getState: () => state,
     getSnapshot: () => state.latestSnapshot,
   };
+}
+
+const unresolved = '待归属';
+const pages = {
+  home:'经营大盘', income:'收入', expense:'支出', asin:'ASIN 盈亏', assets:'资金与库存',
+  returns:'退货批次', scenario:'保本测算', sources:'来源明细', ai:'AI 复盘'
+};
+const categories = {
+  income: {sales:'销售收入', refund:'销售退款'},
+  expense: {purchase:'采购成本', freight:'物流履约', storage:'常规仓储', agedStorage:'长期仓储',
+    platform:'平台费用', ads:'广告投入', returns:'退货处理', other:'其他费用'}
+};
+const accountGroups = {
+  income: {'净销售收入':['sales','refund'], '商品销售':['sales'], '销售调整':['refund']},
+  expense: {'全部支出':Object.keys(categories.expense), '商品与履约':['purchase','freight'],
+    '库存持有':['storage','agedStorage'], '渠道与营销':['platform','ads'], '售后与其他':['returns','other']}
+};
+const selectedGroup = {income:'净销售收入', expense:'全部支出'};
+const selectedCategory = {income:'total', expense:'total'};
+let freightPart = 'all';
+let workspacePage = 'home';
+
+function identifyFinanceLines(fin, source) {
+  const productKey = r => JSON.stringify([String(r.sid), r.sku]);
+  const identities = new Map();
+  for (const item of [...(source.products || []), ...(source.rows || [])]) {
+    if (!item.asin || !item.sku) continue;
+    const key = productKey(item);
+    if (!identities.has(key)) identities.set(key, new Set());
+    identities.get(key).add(item.asin);
+  }
+  const orderByRef = new Map((source.rows || []).map(r =>
+    [JSON.stringify([String(r.sid),r.sku,'订单 '+r.orderId+' / '+r.itemId]), r]));
+  const productsById = new Map((source.products || []).map(product=>[product.id,product]));
+  const adReports = new Map((source.performance || []).flatMap(report=>{
+    const product=productsById.get(report.linkId);
+    return report.id && product ? [[JSON.stringify([String(product.sid),String(report.id)]),{report,product}]] : [];
+  }));
+  const adAccounts = source.liveAdvertisingAccounts || {};
+  return {...fin, payments:source.payments, adReports, adAccounts, lines: fin.lines.map(line => {
+    const choices = identities.get(productKey(line));
+    const asin = line.asin || (choices?.size === 1 ? [...choices][0] : '');
+    let head = 0, fulfillment = 0, headKnown = false, fulfillmentKnown = false;
+    for (const ref of line.refs || []) {
+      const boundary = ref.indexOf(' · ');
+      if (boundary < 0 || !ref.startsWith('订单 ')) continue;
+      const row = orderByRef.get(JSON.stringify([String(line.sid),line.sku,ref.slice(0,boundary)]));
+      if (!row) continue;
+      if (row.firstLeg != null && row.firstLeg !== '' && Number.isFinite(Number(row.firstLeg))) {
+        head -= Number(row.firstLeg); headKnown = true;
+      }
+      if (row.fba != null && row.fba !== '' && Number.isFinite(Number(row.fba))) {
+        fulfillment -= Number(row.fba); fulfillmentKnown = true;
+      }
+    }
+    const costIssues=criticalCostIssues(line);
+    const missing=[...new Set([...(line.missing || []),...costIssues.map(row=>requiredSaleCosts[row.type]+' '+row.status)])];
+    const costSources=line.costSources?.map(cost=>{
+      if (cost.type!=='ads' || cost.sourceKind) return cost;
+      const id=/^广告 (.+?) · /.exec(cost.reference)?.[1];
+      const matched=adReports.get(JSON.stringify([String(line.sid),id]));
+      return matched?.product.sku===line.sku ? {...cost,sourceKind:'advertising',sourceId:id} : cost;
+    });
+    return {...line, asin, missing, costIssues, costSources, head:line.head ?? (headKnown ? head : null), fulfillment:line.fulfillment ?? (fulfillmentKnown ? fulfillment : null)};
+  })};
+}
+
+let incomeContext;
+let expenseContext;
+let auditContext;
+
+const assetSourceLabels = {inventoryValue:'期末存货价值', cashPurchase:'采购实付', cashFreight:'物流实付'};
+const auditAccounts = {
+  coverage: '来源覆盖', refund: '销售退款', purchase: '已售商品采购', head: '头程运输', fulfillment: '尾程配送（FBA）',
+  residual: '物流待拆分', returns: '退货处理及净损失', storage: '常规仓储',
+  agedStorage: '长期仓储', platform: '平台费', ads: '广告费', other: '其他费用'
+};
+
+function sourceEntries(lines, source) {
+  return lines.flatMap(l => (l[source] || []).map(r => ({...r, sid:l.sid, sku:l.sku,
+    asin:r.asin || l.asin || unresolved})));
+}
+
+function openMetricSources(metric, lines, summary, currency, period) {
+  const rows = sourceEntries(lines,'incomeSources');
+  const showCosts = metric !== 'netSales';
+  if (showCosts) {
+    const contributionCosts = ['purchase','head','fulfillment','platform','returns'];
+    const costs = sourceEntries(lines,'costSources').filter(row=>metric==='profit' || contributionCosts.includes(row.type));
+    rows.push(...costs.map(row=>({...row,amount:row.amount==null ? null : -row.amount})));
+  }
+  const label = {netSales:'净销售额',contribution:'贡献利润',profit:'经营利润'}[metric];
+  showProof({rows,currency,label,expected:summary[metric],split:true,showCosts,period,
+    missing:summary.provisional ? summary.missing : []});
+}
+
+function openIncomeProof(asin='',lineIndex=null,sid='',netRevenue=false) {
+  const {lines,currency,label,keys} = incomeContext;
+  const selectedTypes = netRevenue ? ['sales','refund'] : keys;
+  const scope = lineIndex!=null ? [lines[Number(lineIndex)]] :
+    lines.filter(line=>(!asin || (line.asin || unresolved)===asin) && (!sid || String(line.sid)===sid));
+  const rows = sourceEntries(scope,'incomeSources').filter(r=>selectedTypes.includes(r.type));
+  const ledger = summarize(scope);
+  const expected = (selectedTypes.includes('sales') ? ledger.sales : 0)+(selectedTypes.includes('refund') ? ledger.netSales-ledger.sales : 0);
+  showProof({rows,currency,label:netRevenue?'净销售收入':label,expected,split:selectedTypes.length>1,scopeLabel:asin,
+    shopSid:sid || state.filters.sid,missing:ledger.missing.filter(item=>/销售金额|退款|期间覆盖/.test(item))});
+}
+
+function openExpenseSources(asin='') {
+  const {lines,currency,label,keys,valueOf} = expenseContext;
+  const scope = asin ? lines.filter(line=>(line.asin || unresolved)===asin) : lines;
+  const rows = sourceEntries(scope,'costSources').filter(row=>keys.includes(row.type));
+  const summary=scope.length ? summarize(scope) : null;
+  showProof({rows,currency,label,expected:summary ? valueOf(summary,scope) : null,scopeLabel:asin,missing:summary?.missing || []});
+}
+
+function openAssetSources(type,lines,summary,currency) {
+  const closingMonth=lines.map(line=>line.month).sort().at(-1);
+  const inventory=type==='inventoryValue';
+  const rows=inventory ? lines.filter(line=>line.month===closingMonth).map(line=>({
+    type,date:line.month,sid:line.sid,asin:line.asin || unresolved,sku:line.sku,amount:line[type],
+    reference:(line.refs || []).filter(ref=>ref.startsWith('库存 ')).join(' · ') || '当前账务行无对应库存估值凭证'
+  })) : (state.finance.payments || []).flatMap(payment=>{
+    if (payment.type!==(type==='cashPurchase'?'purchase':'freight') || payment.currency!==currency) return [];
+    const line=lines.find(item=>item.month===payment.paidAt?.slice(0,7) && String(item.sid)===String(payment.sid) && item.sku===payment.sku);
+    if (!line) return [];
+    return [{type,date:payment.paidAt,sid:line.sid,asin:line.asin || unresolved,sku:line.sku,
+      amount:payment.amount==null ? null : Number(payment.amount),reference:payment.id}];
+  });
+  showProof({rows,currency,label:assetSourceLabels[type],expected:summary[type]});
+}
+
+function sourceLink(kind,sid,id,text=id) {
+  if (!id || !sid) return escapeHtml(text);
+  const query=new URLSearchParams({kind,sid,id});
+  const target=escapeHtml('/api/finance/source?'+query.toString());
+  if (kind==='advertising') return '<button type="button" class="ledger-link" data-origin-link="'+target+'">'+escapeHtml(text)+'</button>';
+  return '<a data-origin-link href="'+target+'">'+escapeHtml(text)+'</a>';
+}
+
+function sourceReference(ref,line) {
+  const order=/^(订单 |领星售后 \d{4}-\d{2}-\d{2} )(\d{3}-\d{7}-\d{7})/.exec(ref);
+  if (order) return escapeHtml(order[1])+sourceLink('order',line.sid,order[2])+escapeHtml(ref.slice(order[0].length));
+  const refund=/^退货 (.+?) · /.exec(ref);
+  if (refund) return sourceLink('refund',line.sid,refund[1],ref);
+  const fee=(line.costSources || []).find(row=>row.sourceKind==='warehouse' && ref.startsWith(row.sourceId+' · ') ||
+    row.sourceKind==='advertising' && ref.startsWith('广告 '+row.sourceId+' · '));
+  return fee ? sourceLink(fee.sourceKind,line.sid,fee.sourceId,ref) : escapeHtml(ref);
+}
+
+function financeAdvertisingOrigin(sid,id) {
+  const source=state.finance?.adReports?.get(JSON.stringify([sid,id]));
+  if (!source) throw new Error('当前快照没有匹配的广告来源记录');
+  const {report,product}=source;
+  const currency=report.currency || product.currency;
+  const account=state.finance.adAccounts[sid];
+  const spend=formatCurrency(report.adSpend,currency);
+  const sections=[{title:'财务分摊所用的领星广告产品汇总',records:[{'报告标识':id,'开始日期':report.from,'结束日期':report.to,
+    'ASIN':product.asin,'SKU':product.sku,'币种':currency,'报告期间广告花费':spend}]}];
+  if (account?.period?.start===report.from && account.period.end===report.to && Number.isInteger(account.minorUnits)) {
+    const records=(account.facts || []).filter(row=>row.sku===product.sku && row.asin===product.asin).map(row=>({
+      '广告活动':row.name,'活动 ID':row.campaign,'广告组 ID':row.group,'类型':row.type,
+      'ASIN':row.asin,'SKU':row.sku,'币种':currency,'报告期间花费':formatCurrency(row.spend==null ? null : row.spend/10**account.minorUnits,currency)
+    }));
+    if (records.length) sections.push({title:'领星广告活动商品报表行',records});
+  }
+  return {title:'领星广告费用来源',sid,id,sections};
+}
+
+function bindFinanceOrigin() {
+  const dialog=$('finance-origin');
+  let request;
+  async function render() {
+    request?.abort();
+    const url=history.state?.financeOrigin;
+    if (!url?.startsWith('/api/finance/source?')) {
+      if (dialog.open) dialog.close();
+      return;
+    }
+    const controller=new AbortController();
+    request=controller;
+    $('origin-title').textContent='原始记录';
+    $('origin-identity').textContent='';
+    $('origin-body').textContent='正在读取原始记录…';
+    if (!dialog.open) dialog.showModal();
+    try {
+      const params=new URL(url,location.origin).searchParams;
+      let data;
+      if (params.get('kind')==='advertising') {
+        data=financeAdvertisingOrigin(params.get('sid'),params.get('id'));
+      } else {
+        const response=await fetch(url,{signal:controller.signal});
+        data=await response.json();
+        if (!response.ok) throw new Error(data.error || '读取原始记录失败');
+      }
+      if (controller.signal.aborted) return;
+      $('origin-title').textContent=data.title;
+      $('origin-identity').textContent='店铺 '+data.sid+' · '+data.id;
+      const order=data.order ? '<p>关联订单 '+sourceLink('order',data.sid,data.order)+'</p>' : '';
+      $('origin-body').innerHTML=order+data.sections.map(section=>{
+        const fields=Object.keys(section.records[0] || {});
+        return '<section><h3>'+escapeHtml(section.title)+'</h3><div class="ledger-scroll"><table class="fin-table"><thead><tr>'+
+          fields.map(key=>'<th>'+escapeHtml(key)+'</th>').join('')+'</tr></thead><tbody>'+
+          section.records.map(row=>'<tr>'+fields.map(key=>'<td>'+(key==='凭证号' && data.title!=='原始仓储结算账单' ? sourceLink('settlement',data.sid,row[key]) : escapeHtml(row[key] ?? '待补'))+'</td>').join('')+'</tr>').join('')+
+          '</tbody></table></div></section>';
+      }).join('');
+      enhanceFinanceTables($('origin-body'));
+    } catch (error) {
+      if (!controller.signal.aborted) $('origin-body').textContent=error.message;
+    }
+  }
+  document.addEventListener('click',event=>{
+    const link=event.target.closest('[data-origin-link]');
+    if (!link || event.button!==0 || event.ctrlKey || event.metaKey || event.shiftKey || event.altKey) return;
+    event.preventDefault();
+    history.pushState({financeOrigin:link.dataset.originLink || link.getAttribute('href')},'', '#finance-origin');
+    render();
+  });
+  $('origin-back').onclick=()=>history.back();
+  dialog.addEventListener('cancel',event=>{event.preventDefault();history.back();});
+  window.addEventListener('popstate',render);
+}
+
+function showProof({rows,currency,label,expected,split=false,showCosts=false,scopeLabel='',missing=[],period=state.filters.month,shopSid=state.filters.sid,auditOnly=false,auditNote=''}) {
+  rows.sort((a,b)=>String(b.date).localeCompare(String(a.date)));
+  const covered=rows.reduce((n,row)=>n+(row.amount ?? 0),0);
+  const subtotal = type => rows.reduce((sum,row)=>sum+(row.type===type ? row.amount ?? 0 : 0),0);
+  const sales=subtotal('sales'), refund=subtotal('refund');
+  const fmt = x=>formatCurrency(x!=null && Math.abs(x)<0.000001 ? 0 : x,currency);
+  const shop=state.finance?.shops?.find(s=>String(s.sid)===String(shopSid));
+  $('proof-scope').textContent=[period,shop?.name || '全部店铺',currency,scopeLabel || state.focusedSkuKey?.split('::').join(' / ') || state.asin || '全部 ASIN'].join(' / ');
+  $('income-proof-title').textContent=label+' · 来源明细';
+  $('proof-totals').innerHTML=auditOnly ? [...new Set(rows.map(row=>row.status))].map(status=>
+    '<div>'+status+'<strong>'+rows.filter(row=>row.status===status).length+' 条</strong></div>').join('') : [['所选金额',expected],...(split?[['销售入账',sales],['退款扣减',refund]]:[]),
+    ...(showCosts?[['成本扣减及冲回',covered-sales-refund]]:[]),
+    ['明细合计',rows.some(row=>row.amount!=null) ? covered : null],['核对差额',expected==null ? null : expected-covered]]
+    .map(([name,value])=>'<div>'+name+'<strong>'+escapeHtml(fmt(value))+'</strong></div>').join('');
+  const unknown=rows.filter(r=>r.amount==null).length;
+  $('proof-count').textContent=auditOnly ? auditNote || '核查范围为有正向入账销售额的订单商品行。点击订单号核对采购或头程字段。' : rows.length+' 条来源记录'+(unknown?' · '+unknown+' 条金额待补，合计仅含已知金额':'')+
+    (missing.length?' · 当前账本待补：'+missing.join('、'):'');
+  let page=0, visibleRows=rows, pageCount=1;
+  const size=40;
+  const proofRows=$('proof-rows');
+  const values=r=>[r.date,r.type==='sales'?'商品销售':auditAccounts[r.type] || assetSourceLabels[r.type] || r.type,
+    [r.sid,r.asin,r.sku].join(' / '),[r.order,r.reference].filter(Boolean).join(' '),r.quantity??'—',fmt(r.amount)];
+  function show() {
+    pageCount=Math.max(1,Math.ceil(visibleRows.length/size));
+    proofRows.innerHTML=visibleRows.slice(page*size,(page+1)*size).map(r=>{
+      const [date,type,product,,quantity,amount]=values(r);
+      return '<tr><td>'+escapeHtml(date)+'</td><td>'+escapeHtml(type)+'</td><td>'+escapeHtml(product)+'</td><td>'+
+        sourceLink('order',r.sid,r.order)+'<small>'+(r.sourceKind ? sourceLink(r.sourceKind,r.sid,r.sourceId,r.reference) : escapeHtml(r.reference))+
+        '</small></td><td>'+escapeHtml(quantity)+'</td><td>'+escapeHtml(amount)+(r.status?' · '+escapeHtml(r.status):'')+'</td></tr>';
+    }).join('') || '<tr><td colspan="6">'+(rows.length?'没有匹配的记录':'当前范围没有关联来源记录')+'</td></tr>';
+    $('proof-prev').disabled=page===0;
+    $('proof-next').disabled=page+1===pageCount;
+    $('proof-page').textContent=(page+1)+' / '+pageCount;
+    proofRows.closest('.ledger-scroll').scrollTop=0;
+  }
+  $('proof-prev').onclick=()=>{page--;show();};
+  $('proof-next').onclick=()=>{page++;show();};
+  setupFinanceTable($('proof-table'),rows,(row,index)=>String(values(row)[index]??''),filtered=>{
+    visibleRows=filtered;page=0;show();
+  },true);
+  $('income-proof').showModal();
+}
+
+function openAuditProof(button) {
+  const {lines,currency,charges,days} = auditContext;
+  if (button.dataset.day) {
+    const day=days.get(button.dataset.day);
+    const hasAmount=day.rows.some(row=>row.amount!=null);
+    showProof({rows:[...day.rows],currency,label:button.dataset.day+' 已记录净收入',
+      expected:hasAmount || day.covered && day.refundCovered && !day.rows.length ? day.sales+day.refund : null,split:hasAmount});
+    return;
+  }
+  const code=button.dataset.charge;
+  const charge=charges.find(item=>item.code===code);
+  const rows=sourceEntries(lines,code==='refund'?'incomeSources':'costSources').filter(r=>r.type===code);
+  if (code==='refund') for (const row of rows) if (row.amount!=null) row.amount=-row.amount;
+  showProof({rows,currency,label:charge.label,expected:charge.value});
+}
+
+function renderDeductions(lines, summary, amount) {
+  const sum = key => lines.some(l=>l[key]!=null) ? lines.reduce((total,l)=>total+(l[key]??0),0) : null;
+  const head=sum('head'), tail=sum('fulfillment');
+  const values={...summary.costs,refund:summary.sales-summary.netSales,head,fulfillment:tail,
+    residual:Number((summary.costs.freight-(head??0)-(tail??0)).toFixed(6))};
+  const deduction=summary.sales-summary.profit;
+  const ranked=Object.entries(auditAccounts).map(([code,label])=>({code,label,value:values[code]}))
+    .sort((a,b)=>(b.value??-Infinity)-(a.value??-Infinity));
+  auditContext.charges=ranked;
+  const largest=ranked.find(r=>r.value>0);
+  const pace=Math.max(...ranked.map(r=>Math.abs(r.value??0)),1);
+  const share=(value,base)=>base>0 && value!=null ? formatPct(value/base) : '—';
+  return '<section class="fin-panel fin-deductions"><header><h2>利润扣减溯源</h2><span>合计 <strong>'+amount(deduction)+'</strong></span></header>'+
+    (largest ? '<p>最大已入账扣减为 <strong>'+largest.label+' '+amount(largest.value)+'</strong>，占扣减 '+share(largest.value,deduction)+'。</p>' : '')+
+    '<div class="ledger-scroll"><table class="fin-table"><thead><tr><th>科目</th><th data-default-sort="desc">金额</th><th>占总扣减</th><th>占退款前销售</th></tr></thead><tbody>'+
+    ranked.map(({code,label,value})=>'<tr><td><button class="ledger-link" data-charge="'+code+'">'+label+'</button></td><td><button class="ledger-link" data-charge="'+code+'" aria-label="'+label+' '+amount(value)+'">'+amount(value)+'</button></td>'+
+        '<td><div class="fin-share"><i aria-hidden="true"><b style="width:'+Math.abs(value??0)/pace*100+'%"></b></i>'+share(value,deduction)+'</div></td><td>'+share(value,summary.sales)+'</td></tr>').join('')+
+    '</tbody></table></div><p class="fin-hint">总扣减 = 退款 + 已入账成本。冲回为负，未知项显示待补。库存资产金额在「资金与库存」查看。</p></section>';
+}
+
+function renderDailyIncome(lines, amount) {
+  const days=new Map();
+  const months=state.filters.month==='ALL' ? state.finance.months : [state.filters.month];
+  const salesSpans=state.finance.orderCoverage || [];
+  const refundsSpans=state.finance.afterSalesCoverage || [];
+  for (const month of months) {
+    if (!/^\d{4}-\d{2}$/.test(month)) continue;
+    const through=[endOfMonth(month),state.finance.asOf || endOfMonth(month)].sort()[0];
+    for(let time=Date.parse(month+'-01');time<=Date.parse(through);time+=86400000) {
+      const date=new Date(time).toISOString().slice(0,10);
+      days.set(date,{rows:[],orders:new Set(),sales:0,refund:0,covered:salesSpans.some(span=>date>=span.from && date<=span.to),
+        refundCovered:refundsSpans.some(span=>date>=span.from && date<=span.to),missingSales:0,missingRefund:0});
+    }
+  }
+  for (const row of sourceEntries(lines,'incomeSources')) {
+    const day=days.get(row.date);
+    if (!day) continue;
+    day.rows.push(row);
+    if (row.type==='sales') {
+      if (row.amount==null) day.missingSales++;
+      else day.sales+=row.amount;
+      if (row.amount>0 && row.order) day.orders.add(JSON.stringify([row.sid,row.order]));
+    } else if (row.amount==null) day.missingRefund++;
+    else day.refund+=row.amount;
+  }
+  auditContext.days=days;
+  const peak=Math.max(...[...days.values()].map(day=>Math.abs(day.sales)),1);
+  return '<section class="fin-panel fin-daily"><header><h2>每日收入流水</h2></header><p class="fin-hint">收入笔数按当天有正向销售金额的订单去重，同一店铺同一订单计一笔。点击日期看订单与退款。</p>'+
+    '<div class="ledger-scroll"><table class="fin-table"><thead><tr><th data-default-sort="desc">当地日期</th><th>收入笔数</th><th class="num">退款前销售</th><th>退款扣减</th><th>已记录净收入</th></tr></thead><tbody>'+
+    [...days].reverse().map(([date,day])=>{
+      const isObserved=day.covered || day.rows.some(row=>row.type==='sales');
+      const refundObserved=day.refundCovered || day.rows.some(row=>row.type==='refund');
+      const partial=day.missingSales || day.missingRefund || !isObserved || !refundObserved;
+      const salesAvailable=isObserved && (!day.missingSales || day.rows.some(row=>row.type==='sales' && row.amount!=null));
+      const refundAvailable=refundObserved && (!day.missingRefund || day.rows.some(row=>row.type==='refund' && row.amount!=null));
+      return '<tr><td><button class="ledger-link" data-day="'+date+'">'+date+'</button></td><td>'+
+        (salesAvailable ? day.orders.size+(day.missingSales?'（部分待补）':'') : '待补')+'</td><td><div class="fin-share"><i aria-hidden="true"><b style="width:'+Math.abs(day.sales)/peak*100+'%"></b></i>'+amount(salesAvailable?day.sales:null)+'</div></td><td>'+
+        amount(refundAvailable?day.refund:null)+'</td><td>'+amount(salesAvailable||refundAvailable?day.sales+day.refund:null)+(partial?' <small>待补</small>':'')+'</td></tr>';
+    }).join('')+'</tbody></table></div></section>';
+}
+
+function incomeRanking(lines) {
+  const groups = new Map();
+  for (const line of lines) {
+    const sid = String(line.sid);
+    if (!groups.has(sid)) groups.set(sid,[]);
+    groups.get(sid).push(line);
+  }
+  const names = new Map((state.finance?.shops || []).map(shop=>[String(shop.sid),shop.name]));
+  return [...groups].map(([sid,rows])=>({sid,name:names.get(sid)||sid,s:summarize(rows)}))
+    .sort((a,b)=>b.s.netSales-a.s.netSales);
+}
+
+function incomeBreakdown(accounts, products, summary, amount) {
+  const rankingTable = (title,entries,dimension) => '<section><h3>'+title+'</h3><div class="ledger-scroll"><table class="fin-table"><thead><tr><th>'+
+    (dimension==='shop'?'店铺账号':'ASIN')+'</th><th class="num">退款前销售</th><th>退款</th><th data-default-sort="desc">净收入</th><th>占总净收入</th></tr></thead><tbody>'+
+    entries.map(({sid,asin,name,s})=>'<tr><td><button type="button" class="ledger-link" '+
+      (dimension==='shop'?'data-income-shop="'+escapeHtml(sid)+'"':'data-income-leader="'+escapeHtml(asin)+'"')+'>'+
+      escapeHtml(name || asin)+'</button></td><td>'+amount(s.sales)+'</td><td>'+amount(s.sales-s.netSales)+'</td><td>'+amount(s.netSales)+'</td><td>'+
+      (summary.netSales>0 ? formatPct(s.netSales/summary.netSales) : '—')+'</td></tr>').join('')+'</tbody></table></div></section>';
+  const active=entries=>entries.filter(({s})=>s.sales!==0 || s.netSales!==0);
+  return '<section class="fin-panel fin-deductions"><h2>净收入来源排名</h2><p class="fin-hint">占比 = 本行净销售收入 ÷ 当前币种净销售收入。退款可能使部分来源为负。</p><div class="fin-income-ranks">'+
+    rankingTable('按 ASIN',active(products),'asin')+rankingTable('按店铺账号',active(accounts),'shop')+'</div></section>';
+}
+
+function renderDashboard(summary, currency, balances, products, accounts, amount) {
+  const colors = ['#54d9bd','#80acf9','#b497e9','#e2a079','#e5c473','#75bdce','#ee91a2','#91a3ba'];
+  const metric = (page,title,value) => `<button class="fin-metric-link" ${page==='profit'?'data-home-profit':`data-page="${page}"${page==='expense'?' data-expense-proof=""':''}`}>
+    <span>${title}<i aria-hidden="true">↗</i></span><strong${value<0?' class="fin-negative-value"':''}>${amount(value)}</strong></button>`;
+  const bar = (page, key, name, value, peak, color, product='') => {
+    const width = Math.min(100,Math.abs(value || 0)/peak*100);
+    return `<button class="fin-chart-row" data-page="${page}" data-account="${key}" data-product="${escapeHtml(product)}">
+      <span>${escapeHtml(name)}</span><i aria-hidden="true"><b style="width:${width}%;background:${color}"></b></i><em>${amount(value)}</em></button>`;
+  };
+  const gross = summary?.sales, refund = summary ? summary.netSales-summary.sales : null;
+  const revenuePeak = Math.max(Math.abs(gross || 0),Math.abs(refund || 0),1);
+  const costs = Object.entries(categories.expense).map(([key,name],i) =>
+    ({key,name,color:colors[i],value:summary?.costs[key]})).sort((a,b)=>Math.abs(b.value || 0)-Math.abs(a.value || 0));
+  const chartCosts = costs.filter(item=>item.value);
+  const costMagnitude = chartCosts.reduce((sum,item)=>sum+Math.abs(item.value),0);
+  const costSegments = chartCosts.map(item=>
+    `<button data-page="expense" data-expense-proof="" data-account="${item.key}" aria-label="${item.name} ${amount(item.value)}" title="${item.name} ${amount(item.value)}" style="flex:${Math.abs(item.value)/costMagnitude};background:${item.color}"></button>`).join('');
+  const greatestLoss=balances.find(item=>item.s.profit<0);
+  const leadingProfit=balances.filter(item=>item.s.profit>0);
+  const drivers=greatestLoss && leadingProfit.length ? [...leadingProfit.slice(0,2),greatestLoss] : balances.slice(0,3);
+  const profitBars = drivers.map(({asin,s})=>bar('asin','',asin,s.profit,
+    Math.abs(balances[0].s.profit)||1,s.profit<0?'#ee91a2':'#80acf9',asin)).join('');
+  const status = !summary ? '待补' : (summary.provisional?'暂估':'账本已确认')+' · '+(summary.profit>0?'盈利':summary.profit<0?'亏损':'持平');
+  const margin = summary?.netSales>0 ? ' · 利润率 '+formatPct(summary.profit/summary.netSales,2) : '';
+  const product=products.find(item=>item.s.netSales>0);
+  const account=accounts.find(item=>item.s.netSales>0);
+  const leaderTag = (name,value,attr) => `<button type="button" ${attr} title="${escapeHtml(name)}" aria-label="${escapeHtml(name)} ${amount(value)}">
+    <small>${escapeHtml(name)}</small><b>${amount(value)}</b></button>`;
+  const incomeLeaders = (product ? leaderTag('首位 ASIN · '+product.asin,product.s.netSales,
+    'data-page="income" data-income-leader="'+escapeHtml(product.asin)+'"') : '')+(account ?
+    leaderTag('首位店铺 · '+account.name,account.s.netSales,'data-page="income" data-income-shop="'+escapeHtml(account.sid)+'"') : '');
+  const shop = state.finance?.shops?.find(item=>String(item.sid)===String(state.filters.sid));
+  return `<header class="fin-flow-head"><h2>收支与利润</h2><span>${escapeHtml(state.filters.month)}　/　${escapeHtml(shop?.name || (state.filters.sid==='ALL'?'全部店铺':state.filters.sid))}　/　${escapeHtml(currency || '待选币种')}${summary?.provisional?'　·　暂估':''}</span></header>
+    <article class="fin-flow-card fin-income">${metric('income','净销售收入',summary?.netSales)}
+      <h3>销售与退款</h3>${bar('income','sales','商品销售',gross,revenuePeak,colors[0])}${bar('income','refund','销售退款',refund,revenuePeak,colors[6])}
+      ${incomeLeaders ? '<div class="fin-income-leaders">'+incomeLeaders+'</div>' : ''}</article>
+    <article class="fin-flow-card fin-cost">${metric('expense','支出 · 已入账成本',summary?.costTotal)}
+      <h3>费用构成 <small>按金额绝对值占比</small></h3><div class="fin-mix">${costSegments}</div><div class="fin-cost-keys">${chartCosts.map(item=>`<button data-page="expense" data-expense-proof="" data-account="${item.key}"><i style="background:${item.color}"></i>${item.name} ${formatPct(Math.abs(item.value)/costMagnitude)}</button>`).join('') || '暂无非零费用'}</div></article>
+    <article class="fin-flow-card fin-profit">${metric('profit','经营利润',summary?.profit)}
+      <h3>${status}${margin}</h3>${profitBars || '暂无商品账务行'}</article>`;
+}
+
+function renderProfitDetail(summary, balances, amount) {
+  const margin=summary.netSales>0 ? formatPct(summary.profit/summary.netSales,2) : '—';
+  const losses=balances.filter(b=>b.s.profit<-0.000001);
+  return '<div class="fin-profit-detail">'+
+    '<span>净销售收入 <strong>'+amount(summary.netSales)+'</strong></span>'+
+    '<span>已入账成本 <strong>'+amount(summary.costTotal)+'</strong></span>'+
+    '<span>经营利润率 <strong>'+margin+'</strong> <small>经营利润 ÷ 净销售收入</small></span>'+
+    (summary.provisional?'<p>利润暂估。待补：'+escapeHtml(summary.missing.join('、'))+'</p>':'')+'</div>'+
+    '<section class="fin-panel fin-loss-list"><h3>亏损 ASIN · '+losses.length+' 项</h3>'+
+    losses.slice(0,5).map(({asin,s})=>'<button class="fin-loss-row" data-page="asin" data-product="'+escapeHtml(asin)+'"><span>'+escapeHtml(asin)+'</span><b>'+amount(s.profit)+'</b><small>查看该 ASIN 扣减明细 ↗</small></button>').join('')+'</section>';
+}
+
+function setupLedger() {
+  $('finance-tabs').innerHTML = Object.entries(pages).map(([key,label]) =>
+    '<button type="button" data-page="'+key+'">'+label+'</button>').join('');
+  const filter = document.createElement('div');
+  filter.className = 'fin-filter-group';
+  filter.innerHTML = '<label for="ledger-asin">ASIN 归属</label><select class="fin-control mono" id="ledger-asin"></select>';
+  document.querySelector('.fin-filter-sku').before(filter);
+  $('ledger-asin').onchange = e => changeAsin(e.target.value);
+  document.querySelector('#fin-app').addEventListener('click', event => {
+    const btn = event.target.closest('button');
+    if (!btn) return;
+    if (btn.dataset.page) {
+      if (btn.closest('#ledger-hero') && selectedGroup[btn.dataset.page]) {
+        selectedGroup[btn.dataset.page] = Object.keys(accountGroups[btn.dataset.page])[0];
+        selectedCategory[btn.dataset.page] = 'total';
+      }
+      const destination = btn.dataset.page;
+      if (btn.dataset.account && categories[destination]?.[btn.dataset.account]) {
+        selectedCategory[destination] = btn.dataset.account;
+        freightPart = 'all';
+      }
+      if (btn.dataset.product) {
+        state.asin = btn.dataset.product;
+        state.focusedSkuKey = null;
+        state.scenarioOverride = null;
+      }
+      const traceIncome = destination === 'income' && btn.closest('#ledger-hero');
+      selectWorkspace(destination);
+      if (traceIncome && !btn.hasAttribute('data-income-leader') && !btn.hasAttribute('data-income-shop')) openIncomeProof();
+      if (btn.dataset.product) {
+        const evidence = $('ledger-detail').querySelector('tbody details');
+        if (evidence) evidence.open = true;
+      }
+    }
+    if (btn.dataset.group) {
+      selectedGroup[workspacePage] = btn.dataset.group;
+      selectedCategory[workspacePage] = 'total';
+      renderAll();
+    }
+    if (btn.dataset.part) {freightPart = btn.dataset.part; renderAll();}
+    if (btn.dataset.category) {freightPart = 'all'; selectedCategory[workspacePage] = btn.dataset.category; renderAll();}
+    if (btn.dataset.charge || btn.dataset.day) openAuditProof(btn);
+    if (btn.hasAttribute('data-income-leader') || btn.hasAttribute('data-income-shop')) {
+      openIncomeProof(btn.dataset.incomeLeader || '',null,btn.dataset.incomeShop || '',true);
+    }
+    if (btn.hasAttribute('data-expense-proof')) openExpenseSources(btn.dataset.expenseProof);
+    if (btn.hasAttribute('data-income-proof')) openIncomeProof(btn.dataset.incomeProof,btn.dataset.line);
+    if (btn.dataset.asin) changeAsin(btn.dataset.asin);
+  });
+  selectWorkspace('home', false);
+}
+
+function changeAsin(value) {
+  state.asin = value;
+  state.focusedSkuKey = null;
+  state.scenarioOverride = null;
+  renderAll();
+}
+
+function selectWorkspace(page, redraw = true) {
+  workspacePage = page;
+  for (const button of $('finance-tabs').children) button.setAttribute('aria-current', button.dataset.page === page ? 'page' : 'false');
+  const home = page === 'home', expense = page === 'expense';
+  const show = (id, condition) => $(id).hidden = !condition;
+  show('ledger-hero',home);
+  show('ledger-detail',['income','expense','asin'].includes(page));
+  show('fin-kpi-section',home); show('fin-anomaly-section',home);
+  show('fin-primary-charts',home || expense);
+  show('cost-3d-section',expense); show('cost-structure-section',expense);
+  show('waterfall-section',home); show('trend-section',home);
+  show('fin-deepdive-section',['assets','returns','scenario','sources'].includes(page));
+  $('sku-capital-grid').closest('article').hidden = page !== 'assets';
+  $('sku-returns-panel').closest('article').hidden = page !== 'returns';
+  show('scenario-section',page === 'scenario'); show('raw-fees-section', page === 'sources');
+  show('ai-section',page === 'ai');
+  if (redraw) renderAll();
+}
+
+function renderLedger(lines, summary, currency) {
+  const options = [...new Set((state.finance?.lines || []).map(l => l.asin || unresolved))].sort();
+  const select = $('ledger-asin');
+  select.innerHTML = '<option value="">全部 ASIN</option>'+options.map(a => '<option>'+escapeHtml(a)+'</option>').join('');
+  select.value = state.asin || '';
+  const amount = value => escapeHtml(formatCurrency(value != null && Math.abs(value) < 0.000001 ? 0 : value,currency));
+  const groups = new Map();
+  for (const line of lines) {
+    const key = line.asin || unresolved;
+    if (!groups.has(key)) groups.set(key, []);
+    groups.get(key).push(line);
+  }
+  const balances = [...groups].map(([asin,rows]) => ({asin,rows,s:summarize(rows)}))
+    .sort((a,b) => Math.abs(b.s.profit)-Math.abs(a.s.profit));
+  const heading = $('fin-deepdive-section').querySelector('h2');
+  heading.textContent = pages[workspacePage];
+  if (workspacePage === 'ai') {
+    $('ai-asin-ledger').innerHTML='<h3>ASIN 盈亏核对</h3><p>按当前账本汇总，点击商品核对成本构成和来源凭证。</p>'+
+      '<div class="ledger-scroll"><table class="fin-table"><thead><tr><th>ASIN</th><th>盈亏状态</th><th>数据状态</th>'+
+      '<th class="num">净销售收入</th><th class="num">总成本</th><th class="num">经营利润</th></tr></thead><tbody>'+
+      balances.map(({asin,s})=>'<tr><td><button class="ledger-link" data-page="asin" data-product="'+escapeHtml(asin)+'">'+
+        escapeHtml(asin)+'</button></td><td class="'+(s.profit<0?'fin-text-neg':s.profit>0?'fin-text-pos':'')+'">'+
+        (s.profit<0?'亏损':s.profit>0?'盈利':'持平')+'</td><td>'+(s.provisional?'暂估':'已确认')+'</td><td>'+
+        amount(s.netSales)+'</td><td>'+amount(s.costTotal)+'</td><td>'+amount(s.profit)+'</td></tr>').join('')+
+      (!balances.length?'<tr><td colspan="6">当前筛选范围没有账务记录</td></tr>':'')+'</tbody></table></div>';
+    return;
+  }
+  const revenueProducts = [...balances].sort((a,b)=>b.s.netSales-a.s.netSales);
+  if (workspacePage === 'home') {
+    $('ledger-hero').innerHTML = renderDashboard(summary,currency,balances,revenueProducts,incomeRanking(lines),amount);
+    const profitButton=$('ledger-hero').querySelector('[data-home-profit]');
+    profitButton.disabled=!summary;
+    if (summary) profitButton.addEventListener('click',()=>openMetricSources('profit',lines,summary,currency));
+    return;
+  }
+  if (!['income','expense','asin'].includes(workspacePage)) return;
+  const byAsin = workspacePage === 'asin';
+  const category = selectedCategory[workspacePage];
+  const fields = categories[workspacePage];
+  const group = selectedGroup[workspacePage];
+  const keys = byAsin ? [] : accountGroups[workspacePage][group];
+  const partLabels = {all:'物流合计', head:'领星头程', fulfillment:'尾程配送（FBA）', residual:'待拆分余额'};
+  const label = category === 'total' ? group : category === 'freight' ? partLabels[freightPart] : fields?.[category];
+  function valueOf(s, facts) {
+    if (byAsin) return s.profit;
+    if (category === 'freight' && freightPart !== 'all') {
+      if (freightPart === 'residual') return s.costs.freight - facts.reduce((n,l)=>n+(l.head || 0)+(l.fulfillment || 0),0);
+      if (!facts.some(l=>l[freightPart]!=null)) return null;
+      return facts.reduce((n,l)=>n+(l[freightPart] || 0),0);
+    }
+    const selected = category === 'total' ? keys : [category];
+    return selected.reduce((n,k)=>n+(k==='sales' ? s.sales : k==='refund' ? s.netSales-s.sales : s.costs[k]),0);
+  }
+  const total = summary ? valueOf(summary,lines) : null;
+  const income = workspacePage === 'income';
+  const expense = workspacePage === 'expense';
+  auditContext = {lines,currency};
+  if (income) incomeContext = {lines,currency,label,keys:category === 'total' ? keys : [category]};
+  if (expense) {
+    const fields = category === 'total' ? keys : [category];
+    const expanded = fields.flatMap(field=>field==='freight' ? (category!=='freight' || freightPart==='all'
+      ? ['head','fulfillment'] : [freightPart]) : [field]);
+    expenseContext = {lines,currency,label,keys:expanded,valueOf};
+  }
+  function traceAmount(value, asin='') {
+    if (!income && !expense) return amount(value);
+    return '<button type="button" class="ledger-link" data-'+(income?'income':'expense')+'-proof="'+escapeHtml(asin)+'">'+amount(value)+'</button>';
+  }
+  const rows = balances.map(({asin,rows,s}) => {
+    const status = s.missing.join('、');
+    return '<tr><td><button class="ledger-link" data-asin="'+escapeHtml(asin)+'">'+escapeHtml(asin)+'</button></td>'+
+      (byAsin ? '<td>'+amount(s.netSales)+'</td><td>'+amount(s.costTotal)+'</td>' : '')+
+      '<td>'+traceAmount(valueOf(s,rows),asin)+'</td><td><details><summary>'+rows.length+' 条账务行 · '+(s.provisional?'暂估':'已确认')+'</summary>'+
+      '<div class="fin-account-breakdown">'+Object.entries(categories.expense).map(([key,name])=>'<span>'+name+' <b>'+amount(s.costs[key])+'</b></span>').join('')+'</div>'+
+      rows.map(l => income ? '<button class="ledger-link" data-income-proof="'+escapeHtml(asin)+'" data-line="'+lines.indexOf(l)+'">'+escapeHtml([l.month,l.sid,l.sku].join(' / '))+'　'+amount(valueOf(summarize([l]),[l]))+'</button>' : '<details><summary>'+escapeHtml([l.month,l.sid,l.sku].join(' / '))+'　'+amount(valueOf(summarize([l]),[l]))+'</summary>'+
+        (l.refs || []).map(ref => '<div>'+sourceReference(ref,l)+'</div>').join('')+'</details>').join('')+
+      (status ? '<small>缺项　'+escapeHtml(status)+'</small>' : '')+'</details></td></tr>';
+  }).join('');
+  let sub = '';
+  if (category === 'freight') {
+    const sumKnown = k => lines.some(l=>l[k]!=null) ? lines.reduce((n,l)=>n+(l[k] || 0),0) : null;
+    const head = sumKnown('head'), fba = sumKnown('fulfillment');
+    sub = '<div class="ledger-source">领星订单明细　已取得头程 '+amount(head)+'　／　尾程配送（FBA） '+amount(fba)+'　／　待拆分余额 '+amount(summary ? summary.costs.freight-(head||0)-(fba||0) : null)+'</div>';
+    sub += '<nav class="ledger-subtabs" aria-label="物流分项">'+Object.entries(partLabels).map(([key,name])=>'<button data-part="'+key+'" aria-pressed="'+(key===freightPart)+'">'+name+'</button>').join('')+'</nav>';
+  } else if (category === 'purchase') sub = '<div class="ledger-source">领星订单明细 · 已售采购成本（cg_price）</div>';
+  const difference = summary ? summary.profit-balances.reduce((a,b)=>a+b.s.profit,0) : null;
+  $('ledger-detail').innerHTML = '<div class="ledger-heading"><div><small>'+escapeHtml(currency || '待选币种')+'　／　'+escapeHtml(state.filters.month)+'</small><h2>'+pages[workspacePage]+'</h2></div><div><small>'+ (byAsin ? '经营利润' : label)+'</small><strong>'+traceAmount(total)+'</strong></div></div>'+
+    (!byAsin ? '<nav class="ledger-subtabs" aria-label="二级科目">'+Object.keys(accountGroups[workspacePage]).map(name=>'<button data-group="'+name+'" aria-pressed="'+(group===name)+'">'+name+'</button>').join('')+'</nav><nav class="ledger-subtabs" aria-label="三级明细">'+[['total','合计'],...keys.map(k=>[k,fields[k]])].map(([key,label])=>'<button data-category="'+key+'" aria-pressed="'+(category===key)+'">'+label+'</button>').join('')+'</nav>' :
+    '<p>ASIN 已归属与待归属合计对账差额　'+amount(difference)+'</p>')+sub+
+    (byAsin && summary ? renderProfitDetail(summary,balances,amount) : '')+
+    (summary && ((byAsin && state.asin) || (workspacePage==='expense' && category==='total' && group==='全部支出'))
+      ? renderDeductions(lines,summary,amount) : '')+
+    '<div class="ledger-scroll"><table class="fin-table"><thead><tr><th>ASIN</th>'+(byAsin?'<th>净销售收入</th><th>总成本</th>':'')+
+    '<th class="num"'+(byAsin?'':' data-default-sort="'+(category==='refund' || group==='销售调整'?'asc':'desc')+'"')+'>'+(byAsin?'经营利润':label)+'</th><th>店铺 / SKU / 来源凭证</th></tr></thead><tbody>'+rows+'</tbody></table></div>'+
+    (!rows ? '<p>当前筛选范围没有账务行</p>' : '')+
+    (income && summary ? incomeBreakdown(incomeRanking(lines),revenueProducts,summary,amount)+renderDailyIncome(lines,amount) : '');
 }
 
 init();

@@ -1,3 +1,4 @@
+import {financeResponseFormat} from './finance-response-format.mjs';
 import {missingCapability,quotaExceeded} from './mcp-errors.mjs';
 import {hourlyPath,performancePath,reportRequest} from './tracker-reports.mjs';
 import {globalSource} from './source.mjs';
@@ -118,14 +119,18 @@ export function connections(env=process.env,{fetchImpl=fetch,sourceFactory=globa
       }
       return {ok:true};
     },
-    async generate(input, research){
+    async generate(input, research, format){
       const domains=['com','co.uk','co.jp','ca','de','fr','it','es','com.au','com.mx'].flatMap(site=>['sell.amazon.'+site,'sellercentral.amazon.'+site]);
       const lookup=research==='warehouse-amazon';
       const search=lookup ? {tools:[{type:'web_search',filters:{allowed_domains:domains}}],tool_choice:'required'} : {};
       const {key,model}=requireModel();
-      const result=await openai(key,'responses',{method:'POST',body:JSON.stringify({model,input,...search,store:false,max_output_tokens:2048})});
-      const text=result.output?.filter(o=>o.type==='message').flatMap(o=>o.content||[]).filter(c=>c.type==='output_text').map(c=>c.text).join('\n');
-      if(result.status!=='completed'||!text)throw Error('模型未返回完整文本');
+      const structured = !lookup && format==='finance-attribution';
+      const textConfig = structured ? {text:{format:financeResponseFormat(input)}} : {};
+      const result=await openai(key,'responses',{method:'POST',body:JSON.stringify({model,input,...search,...textConfig,store:false,max_output_tokens:2048})});
+      const content=result.output?.filter(o=>o.type==='message').flatMap(o=>o.content||[]) || [];
+      const text=content.filter(c=>c.type==='output_text').map(c=>c.text).join('\n') ||
+        (structured ? content.find(c=>c.type==='refusal')?.refusal : '');
+      if ((!structured && result.status!=='completed') || !text) throw Error('模型未返回完整文本');
       const answer={text,model:result.model||model};
       if (lookup) {
         const searched=result.output.some(o=>o.type==='web_search_call' && o.status==='completed');

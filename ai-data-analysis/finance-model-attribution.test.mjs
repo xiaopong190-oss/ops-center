@@ -37,7 +37,7 @@ test('raw attribution reconciles three anonymized vouchers, signed amounts and s
   const cur=snapshot(),input=packet(cur),a=input.requiredAttribution;
   assert.match(a.summary,/3 笔补账订单对利润的影响为 \$87\.16/);
   assert.match(a.summary,/采购待核 1 项零值、1 项缺金额。头程待核 2 项零值、0 项缺金额/);
-  assert.deepEqual(a.attribution.backfillEvidence.map(r=>r.impact),[43.58,21.79,21.79]);
+  assert.deepEqual(a.attribution.backfillEvidence,{V1:43.58,V2:21.79,V3:21.79});
   assert.deepEqual(a.attribution.bookingByAccount,{sales:136.4,fulfillment:-28.76,platform:-20.48});
   assert.ok(!JSON.stringify(input).includes('LOCAL-'));
   const raw=JSON.stringify(response(input)),v=parseAndVerifyAiResponse(raw,cur,{requireEvidence:true});
@@ -74,7 +74,7 @@ test('wrong receipt totals, contradicted cost gaps, unsupported advice and prose
   const cur=snapshot(),input=packet(cur),good=response(input);
   const cases=[
     JSON.stringify({...good,attribution:{...good.attribution,backfillOrders:2}}),
-    JSON.stringify({...good,attribution:{...good.attribution,backfillEvidence:[{ref:'V1',impact:87.16}]}}),
+    JSON.stringify({...good,attribution:{...good.attribution,backfillEvidence:{V1:87.16}}}),
     JSON.stringify({...good,attribution:{...good.attribution,pendingCosts:{...good.attribution.pendingCosts,head:{zero:0,missing:0}}}}),
     JSON.stringify(response(input,{action:'建议保持调价策略'})),
     '利润源于结构优化。'+JSON.stringify(good),
@@ -143,8 +143,8 @@ test('structured Responses API requests require the receipt facts and leave ordi
   const proof=format.schema.properties.attribution.properties;
   assert.equal(proof.backfillOrders.minimum,3);
   assert.equal(proof.backfill.maximum,87.16);
-  assert.equal(proof.backfillEvidence.minItems,3);
-  assert.equal(proof.backfillEvidence.items.anyOf[0].properties.impact.minimum,43.58);
+  assert.deepEqual(proof.backfillEvidence.required,['V1','V2','V3']);
+  assert.equal(proof.backfillEvidence.properties.V1.minimum,43.58);
   assert.ok(JSON.stringify(recorded[0]).includes('V1'));
   assert.ok(!JSON.stringify(recorded[0]).includes('LOCAL-'));
   const verified=parseAndVerifyAiResponse(answer.text,snap,{requireEvidence:true});

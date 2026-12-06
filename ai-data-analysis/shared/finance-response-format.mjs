@@ -9,11 +9,6 @@ function exactSchema(value,depth=0) {
   if (depth>5) throw Error('Finance attribution shape is too deep');
   if (typeof value==='number' && Number.isFinite(value)) return {type:'number',minimum:value,maximum:value};
   if (typeof value==='string' && value.length<700) return {type:'string',enum:[value]};
-  if (Array.isArray(value) && value.length<=3) {
-    const alternatives=value.map(entry=>exactSchema(entry,depth+1));
-    const items=alternatives.length>1 ? {anyOf:alternatives} : alternatives[0] || string;
-    return {...array(items,value.length),minItems:value.length};
-  }
   if (value && typeof value==='object' && !Array.isArray(value)) {
     const entries=Object.entries(value);
     if (entries.length<=16 && entries.every(([field])=>/^[a-zA-Z][a-zA-Z0-9_]{0,40}$/.test(field))) {

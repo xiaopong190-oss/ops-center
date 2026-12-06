@@ -16,6 +16,7 @@ import {
   buildAnalysisSnapshot,
   buildLlmPayload,
   requestFinanceAnalysis,
+  recheckFinanceCostEvidence,
   createAdviceRecord,
   recordAdviceDecision,
   evaluateReviewOutcome,
@@ -1903,6 +1904,13 @@ function renderAiSection() {
 
   // Analysis Summary & Verified Recommendations
   const last = snap && state.aiState.lastAnalysis?.scopeKey === snap.snapshotId ? state.aiState.lastAnalysis : null;
+  if (last?.ok && last.verification.parsedOk) {
+    const checked=recheckFinanceCostEvidence(last.verification,snap);
+    if (checked!==last.verification) {
+      last.verification=checked;
+      persistAi();
+    }
+  }
   const stages = [['锁定数据', snap ? [snap.scope.month === 'ALL' ? '全部月份' : snap.scope.month,
     snap.scope.sid === 'ALL' ? '全部店铺' : snap.scope.sid, snap.scope.currency, snap.scope.asin === 'ALL' ? '全部 ASIN' : snap.scope.asin].join(' · ') : '等待快照'],
     ['模型归因', state.aiRequest ? '分析中' : last?.ok ? last.model : last ? '请求失败' : '等待分析'],
@@ -1931,17 +1939,28 @@ function renderAiSection() {
     recsList.innerHTML = '';
   } else {
     const v = last.verification;
+    const repair = last.rangeRepair;
     summaryBox.innerHTML = `
       ${unitAlert}
       <div><strong>模型（${escapeHtml(last.model)}）总体诊断：</strong>${escapeHtml(v.summary)}</div>
       <div class="fin-text-muted mono" style="margin-top:6px;">
         共 ${v.stats.totalItems} 条建议 · 已核验 ${v.stats.verifiedCount} · 待核验 ${v.stats.pendingCount} · 无效指标引用 ${v.stats.invalidRefCount} · 可执行比例 ${formatPct(v.stats.actionableRate)}
       </div>
+      ${repair ? `<div class="fin-text-muted">已重新生成 ${repair.attempted} 条 · 通过复核 ${repair.repaired} 条${repair.error ? ' · '+escapeHtml(repair.error) : ''}</div>` : ''}
     `;
 
     recsList.innerHTML = v.items
-      .map(
-        (rec, idx) => `<div class="fin-rec-card ${rec.verified ? '' : 'is-pending'}">
+      .map((rec, idx) => {
+        const evidence = rec.costEvidenceRows || (rec.costEvidence ? [rec.costEvidence] : []);
+        const links = evidence.map((item,index)=>`<div><button type="button" class="ledger-link" data-ai-cost-proof="${idx}:${index}">${escapeHtml(item.asin+' · '+auditAccounts[item.fee]+' '+formatCurrency(item.amount,snap.scope.currency)+' · 查看凭证')}</button></div>`).join('');
+        const effect = rec.expectedEffect;
+        const metric = snap.metrics[effect?.metricId];
+        const min=Number(effect?.predictedMin), max=Number(effect?.predictedMax);
+        const valid=metric && !rec.predictionRangeInvalid && Number.isFinite(min) && Number.isFinite(max) && min<=max;
+        const format = value => metric?.unit==='ratio' ? formatPct(value) : metric?.unit===snap.scope.currency
+          ? formatCurrency(value,metric.unit) : `${value} ${metric?.unit || ''}`.trim();
+        const interval = valid ? `${metric.label} ${format(min)} 至 ${format(max)}` : '区间待核验';
+        return `<div class="fin-rec-card ${rec.verified ? '' : 'is-pending'}">
           <div class="fin-rec-head">
             <strong>${escapeHtml(rec.judgment || `建议 #${idx + 1}`)}</strong>
             <span class="fin-badge ${rec.verified ? 'fin-badge-live' : 'fin-badge-warn'}">${escapeHtml(rec.verificationLabel)}</span>
@@ -1949,23 +1968,33 @@ function renderAiSection() {
           <div><strong>建议动作：</strong>${escapeHtml(rec.action || '待补')}</div>
           <div class="fin-text-muted"><strong>适用范围：</strong>${escapeHtml(rec.scope || '待补')} · <strong>复盘日期：</strong><span class="mono">${escapeHtml(rec.reviewDate || '待补')}</span></div>
           <div class="fin-text-muted"><strong>引用指标：</strong><span class="mono">${escapeHtml((rec.metricRefs || []).join(', ') || '无')}</span></div>
+          <div class="fin-text-muted"><strong>预测区间：</strong>${escapeHtml(interval)}${rec.regeneratedRange ? ' · 重生成后已核验' : ''}</div>
+          ${evidence.length>1 ? `<details><summary>${evidence[0].basis==='store'?'店铺费用对应的 ASIN 明细':'ASIN 费用明细'}（${evidence.length} 项）</summary>${links}</details>` : links}
           <div class="fin-text-muted"><strong>不确定性：</strong>${escapeHtml(rec.uncertainty || '待补')}</div>
           ${rec.issues?.length ? `<div class="fin-text-warn" style="margin-top:4px;">核验提示：${escapeHtml(rec.issues.join('；'))}</div>` : ''}
           <div class="fin-rec-actions">
             <input type="text" class="fin-control fin-control-sm" placeholder="负责人" data-rec-owner="${idx}" value="财务负责人" style="width:110px;" />
             <input type="text" class="fin-control fin-control-sm" placeholder="采纳/拒绝理由" data-rec-reason="${idx}" style="flex:1;min-width:140px;" />
-            <button type="button" class="fin-btn fin-btn-xs fin-btn-primary" data-rec-adopt="${idx}">采纳并执行</button>
+            <button type="button" class="fin-btn fin-btn-xs fin-btn-primary" data-rec-adopt="${idx}" ${rec.verified ? '' : 'disabled'}>采纳并执行</button>
             <button type="button" class="fin-btn fin-btn-xs fin-btn-danger" data-rec-reject="${idx}">拒绝留档</button>
           </div>
-        </div>`,
-      )
+        </div>`;
+      })
       .join('');
 
+    recsList.querySelectorAll('[data-ai-cost-proof]').forEach(btn=>{
+      btn.addEventListener('click',()=>{
+        const [item,index]=btn.dataset.aiCostProof.split(':').map(Number);
+        const rec=v.items[item];
+        openReviewCostProof(rec.costEvidenceRows?.[index] || rec.costEvidence);
+      });
+    });
     recsList.querySelectorAll('[data-rec-adopt], [data-rec-reject]').forEach((btn) => {
       btn.addEventListener('click', () => {
         const isAdopt = btn.hasAttribute('data-rec-adopt');
         const idx = Number(isAdopt ? btn.dataset.recAdopt : btn.dataset.recReject);
         const rec = v.items[idx];
+        if (isAdopt && !rec.verified) return;
         const owner = recsList.querySelector(`[data-rec-owner="${idx}"]`)?.value || '未指定';
         const reason =
           recsList.querySelector(`[data-rec-reason="${idx}"]`)?.value ||
@@ -1989,7 +2018,7 @@ function renderAiSection() {
     });
 
     rawDetails.classList.remove('fin-hidden');
-    rawPre.textContent = v.rawResponse || '';
+    rawPre.textContent = (v.rawResponse || '')+(repair?.rawResponse ? '\n\n重新生成的原始响应\n'+repair.rawResponse : '');
   }
 
   renderAdviceRecords();
@@ -2093,7 +2122,7 @@ async function buildHeldOutCasesFromHistory(active, candidate) {
       snapshotId:snapshotId+'-'+month});
     const outputsByVersion={};
     for (const strategy of [active,candidate]) {
-      const result=await requestFinanceAnalysis(snapshot,{strategy,extraContext:'仅用该期事实预测下一完整月份的 FIN.CONTRIBUTION。'});
+      const result=await requestFinanceAnalysis(snapshot,{strategy,regenerateInvalidRange:false,extraContext:'仅用该期事实预测下一完整月份的 FIN.CONTRIBUTION。'});
       if(!result.ok) break;
       outputsByVersion[strategy.id]=result.rawText;
     }
@@ -2238,6 +2267,12 @@ async function handleRunAiAnalysis(anomalyOnly=false) {
   const res = await requestFinanceAnalysis(requestedSnapshot, {
     signal:request.controller.signal,
     strategy: getActiveStrategy(),
+    requireEvidence:!anomalyOnly,
+    onRegenerate:count=>{
+      if (state.aiRequest!==request) return;
+      state.aiBanner={level:'info',scope:request.snapshotId,text:`${count} 条建议的预测区间不合法，正在重新生成并核验…`};
+      renderAiSection();
+    },
     extraContext: anomalyOnly
       ? '按 P0/P1/P2 给简短中文诊断及最多两条核查建议。引用 FIN.ALERT.P0/P1/P2 的数值。P0 为同一已入账商品行采购及头程均异常，P1 为其中一项异常，P2 为其他账务覆盖缺项。等级以系统为准。零值待核与缺失待补均不可推算成已发生成本，也不可宣称已修复。'
       : '用中文给出简短总结及最多两条建议。用实际 ASIN 举例说明盈利和亏损，对照引用的 SKU 利润指标。区分暂估与已确认。',
@@ -3161,6 +3196,14 @@ function openAuditProof(button) {
   const rows=sourceEntries(lines,code==='refund'?'incomeSources':'costSources').filter(r=>r.type===code);
   if (code==='refund') for (const row of rows) if (row.amount!=null) row.amount=-row.amount;
   showProof({rows,currency,label:charge.label,expected:charge.value});
+}
+
+function openReviewCostProof({sid,asin,fee,amount}) {
+  const lines=getActiveCurrencyLines().filter(line=>String(line.sid)===sid && line.asin===asin &&
+    (!state.focusedSkuKey || `${line.sid}::${line.sku}`===state.focusedSkuKey));
+  const rows=sourceEntries(lines,fee==='refund'?'incomeSources':'costSources').filter(row=>row.type===fee && row.asin===asin);
+  if (fee==='refund') for (const row of rows) if (row.amount!=null) row.amount=-row.amount;
+  showProof({rows,currency:state.latestSnapshot.scope.currency,label:auditAccounts[fee],expected:amount,scopeLabel:asin,shopSid:sid});
 }
 
 function renderDeductions(lines, summary, amount) {

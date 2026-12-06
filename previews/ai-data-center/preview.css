@@ -1,0 +1,28 @@
+:root { color-scheme: dark; font: 15px/1.5 system-ui, sans-serif; background: #071121; color: #ecf7ff; }
+* { box-sizing: border-box; }
+body { margin: 0; background: radial-gradient(ellipse at top, #143044, transparent 63%), #071121; min-height: 100vh; }
+main { width: min(1180px, 100% - 32px); margin: auto; padding-block: 26px; }
+header, .toolbar, .actions { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; }
+header, .toolbar { justify-content: space-between; }
+h1, h2, p { margin: 0; }
+h1 { font-size: clamp(1.85rem, 5vw, 3rem); }
+h2 { font-size: 1.25rem; }
+.eyebrow, .notice { color: #9ce8e0; }
+.notice { margin-block: 16px; }
+nav { display: flex; flex-wrap: wrap; gap: 7px; margin-bottom: 14px; }
+button, select { font: inherit; background: #12233b; color: #ecf7ff; border: 1px solid #3b5873; border-radius: 6px; min-height: 40px; padding: 6px 10px; }
+button { cursor: pointer; }
+button:hover, button[aria-pressed="true"] { border-color: #62e0cd; background-color: #153d48; }
+button:disabled { cursor: default; opacity: .5; }
+:focus-visible { outline: 2px solid #80fff0; outline-offset: 3px; }
+.panel { padding: clamp(12px, 3vw, 24px); background: #0d1a2d; border: 1px solid #2a435d; border-radius: 12px; }
+#status { color: #bdcde0; min-height: 2.2em; margin-top: 8px; overflow-wrap: anywhere; }
+.metrics { display: grid; grid-template-columns: repeat(auto-fit, minmax(125px, 1fr)); gap: 10px; margin-bottom: 18px; }
+.metric { min-width: 0; border: 1px solid #35546d; background: linear-gradient(146deg, #163444, #101f39); border-radius: 10px; padding: 12px; }
+.metric span { display: block; color: #b5d4e7; }
+.metric strong { color: #9cfae3; font-size: clamp(1.15rem, 3vw, 1.65rem); font-variant-numeric: tabular-nums; overflow-wrap: anywhere; }
+.scroll { overflow: auto; border: 1px solid #2a435d; border-radius: 8px; }
+table { width: 100%; border-collapse: collapse; text-align: left; font-variant-numeric: tabular-nums; white-space: nowrap; }
+td, th { padding: 9px 12px; border-bottom: 1px solid #243a52; }
+th { background: #142942; color: #c9dff6; font-weight: 600; }
+tr:nth-child(even) { background: #101f34; }

@@ -146,6 +146,10 @@ const staticFiles = [
 for (const f of staticFiles) {
   copyFile(path.join(root, f), path.join(out, f));
 }
+for (const name of ["index.html", "preview.css", "preview.js"]) {
+  const preview = path.join("previews", "ai-data-center", name);
+  if (!copyFile(path.join(root, preview), path.join(out, preview))) throw new Error(`Missing preview asset: ${preview}`);
+}
 
 const ciGist = getCiGistSecrets();
 if (ciGist) {

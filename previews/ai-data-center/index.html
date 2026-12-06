@@ -1,0 +1,39 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <meta name="referrer" content="no-referrer">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'self'; base-uri 'none'; form-action 'none'">
+  <title>AI 数据分析系统 · 模拟试用</title>
+  <link rel="stylesheet" href="./preview.css">
+  <script src="./preview.js" defer></script>
+</head>
+<body>
+  <main>
+    <header>
+      <div><p class="eyebrow">AI 数据分析系统</p><h1>经营数据中心</h1></div>
+      <button id="sample" type="button">下载样例 CSV</button>
+    </header>
+    <p class="notice">模拟试用。请使用样例 CSV。所选文件只在当前浏览器内预览。</p>
+    <nav aria-label="经营模块" id="modules"></nav>
+    <section class="panel" aria-labelledby="title">
+      <div class="toolbar">
+        <h2 id="title">经营首页</h2>
+        <div class="actions">
+          <label>模拟店铺 <select id="shop" aria-label="模拟店铺"></select></label>
+          <label>商品 <select id="product" aria-label="商品"></select></label>
+          <button id="choose" type="button">预览 CSV</button>
+          <input id="upload" type="file" accept=".csv,text/csv" hidden>
+          <button id="download" type="button">导出当前筛选</button>
+        </div>
+      </div>
+      <p id="status" role="status">已载入模拟数据</p>
+      <div id="metrics" class="metrics"></div>
+      <div class="scroll" tabindex="0" role="region" aria-label="商品明细">
+        <table><thead id="columns"></thead><tbody id="rows"></tbody></table>
+      </div>
+    </section>
+  </main>
+</body>
+</html>

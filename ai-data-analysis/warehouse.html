@@ -13,10 +13,10 @@
         ? requested : preferred === 'v1' ? 'v1' : 'v2';
     }
   </script>
-  <link rel="stylesheet" href="./global-navigation.css" />
   <link rel="stylesheet" href="./warehouse.css" />
+  <link rel="stylesheet" href="./global-navigation.css" />
 </head>
-<body class="wh-body">
+<body class="wh-body" data-ui-controls>
   <a class="sr-only sr-only-focusable" href="#mainContent">跳至主内容</a>
 
   <div class="wh-shell">
@@ -51,14 +51,12 @@
           <button type="button" class="wh-btn wh-btn--ghost" id="btnToggleTableView" aria-pressed="false" title="快捷键 T">
             表格视图
           </button>
-          <button type="button" class="wh-btn wh-btn--accent" id="btnFullscreen" aria-pressed="false" title="按 Esc 退出全屏">
-            全屏大屏
-          </button>
+          <dashboard-shortcuts data-fullscreen-id="btnFullscreen"></dashboard-shortcuts>
         </div>
       </div>
 
       <!-- 键盘友好筛选控件 -->
-      <form class="wh-filter-bar" id="filterForm" aria-label="仓库数据筛选">
+      <form class="wh-filter-bar" data-ui-fields data-ui-filter-panel id="filterForm" aria-label="仓库数据筛选">
         <label class="wh-field">
           <span class="wh-field__label">统计月份</span>
           <select id="filterMonth" class="wh-select"></select>
@@ -267,7 +265,7 @@
             <a class="wh-ext-link" data-metric-link="all">查看当前范围的计算明细 →</a>
             <p class="wh-card__desc">展示完整精确数值、原币金额、下期预估及缺项状态</p>
           </div>
-          <label class="wh-inline-sort">
+          <label class="wh-inline-sort" data-ui-fields>
             <span>排序：</span>
             <select id="tableSortSelect" class="wh-select wh-select--sm">
               <option value="ltsf_desc">长期库存费（高→低）</option>
@@ -281,7 +279,7 @@
         </header>
         <div class="age-tools">
           <span class="wh-card__desc">点击表头切换升降序，Shift + 点击可追加排序。金额按原币分组比较。</span>
-          <button id="resetOverviewSort" class="wh-btn wh-btn--ghost" type="button">重置排序</button>
+          <button id="resetOverviewSort" class="ui-quiet wh-btn wh-btn--ghost" type="button">重置排序</button>
         </div>
         <div class="wh-table-wrap">
           <table class="wh-table">

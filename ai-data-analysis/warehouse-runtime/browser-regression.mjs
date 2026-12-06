@@ -177,7 +177,12 @@ try{
   assert.equal(await tab('vouchers').locator('#feeType').inputValue(),'FBALongTermStorageFee');
   assert.doesNotMatch(await tab('vouchers').locator('tbody').innerText(),/move-1/);
   await sameSnapshot('vouchers');
-  await tab('vouchers').locator('th button[data-key="amount"]').click();
+  const voucherSort=tab('vouchers').locator('th button[data-key="amount"]');
+  await voucherSort.click();
+  const voucherDirection=await voucherSort.getAttribute('data-sort-direction');
+  assert.ok(['ascending','descending'].includes(voucherDirection));
+  const voucherArrow=await voucherSort.locator('.ui-sort-indicator').evaluate(el=>getComputedStyle(el,'::before').content);
+  assert.equal(voucherArrow,voucherDirection==='ascending'?'"↑"':'"↓"');
   await tab('vouchers').locator('#reset').click();
   await expectText(tab('vouchers').locator('tbody'),/ledger-2/);
   const vouchers=tab('vouchers');
@@ -251,7 +256,7 @@ try{
   await expectText(fast.locator('tbody'),/HOT-1.*B000000001.*P0/s);
   await fast.getByRole('button',{name:'重置筛选与排序'}).click();
   await expectText(fast.locator('tbody'),/HOT-2/);
-  await fast.getByLabel('补货等级').selectOption('P1');
+  await fast.getByRole('combobox',{name:/补货等级/}).selectOption('P1');
   await expectText(fast.locator('tbody'),/HOT-2.*P1/s);
   await fast.locator('th button[data-key="orders7"]').click({modifiers:['Shift']});
 

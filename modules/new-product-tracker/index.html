@@ -404,6 +404,8 @@ body.orbit{margin:0;padding:18px clamp(12px,2.2vw,40px) 48px}
 @keyframes track-progress{from{transform:scaleX(.14)}to{transform:scaleX(1)}}
 @media(max-width:830px){.track-hero,.track-body{grid-template-columns:minmax(0,1fr)}.track-hero-copy{gap:9px}.track-shell .track-filter{align-items:stretch}}
 @media(max-width:530px){.tracker-v2{padding-inline:10px}.track-stats{grid-template-columns:repeat(2,minmax(0,1fr))}.track-cycle .track-process{grid-template-columns:minmax(0,1fr)}.track-filter .track-sku{max-width:170px}.track-hero-plot{padding-inline:8px}.track-stage{grid-template-columns:minmax(72px,.7fr) minmax(50px,1fr) minmax(65px,.65fr)}}
+:root[data-dashboard-playing="false"] .tracker-v2 .track-hero-plot svg,
+:root[data-dashboard-playing="false"] .tracker-v2 .track-stage .meter i { animation:none }
 @media(prefers-reduced-motion:reduce){.tracker-v2 .track-hero-plot svg,.tracker-v2 .track-stage .meter i{animation:none}}
 @media(max-width:850px){.trend360-grid{grid-template-columns:minmax(0,1fr)}}
 @media(max-width:640px){.orbit .tabs{flex-wrap:nowrap;overflow-x:auto;align-self:stretch}.orbit .tab{flex:none}.o360 .hero360{gap:10px;padding:16px}.hero360 img{width:60px;height:60px}.o360 .metrics360{grid-template-columns:repeat(2,minmax(0,1fr))}.o360 .card360,.o360 .panel{min-width:0}.o360{grid-template-columns:minmax(0,1fr)}}
@@ -477,6 +479,13 @@ function focusProduct(id){state.sel=id;try{localStorage.setItem('xp-focus-produc
 const esc=s=>String(s==null?'':s).replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 let sharedProductScope;
 const trackerProductFocus=window.productFocus;
+if(window.trackerSourceMode){
+  document.body.setAttribute('data-ui-controls','');
+  const controlsStyle=document.createElement('link');
+  controlsStyle.rel='stylesheet';
+  controlsStyle.href='/system/global-navigation.css';
+  document.head.append(controlsStyle);
+}
 if(window.trackerSourceMode)import('/system/product-scope.mjs').then(module=>{
   sharedProductScope=module;
   render(true);
@@ -1071,17 +1080,17 @@ function header(){
     <label class="fld" for="flt-site">站点<select class="in" id="flt-site" data-filter="site"><option value="">全部站点</option>${sites.map(v=>o(v,state.f.site)).join('')}</select></label>`;
   const storage=LOCAL?'<button class="btn" data-act="export">导出数据</button><label class="btn" for="imp-file" style="display:inline-flex;align-items:center">导入数据</label><input type="file" id="imp-file" accept="application/json,.json" hidden data-import>':'';
   const version='<label class="fld">界面版本<select class="in" aria-label="界面版本" data-ui-version><option value="v2" '+(uiVersion==='v2'?'selected':'')+'>V2 经营大盘</option><option value="v1" '+(uiVersion==='v1'?'selected':'')+'>V1 经典版</option></select></label>';
-  const nav=(modern=false)=>`<nav class="tabs${modern?' track-nav':''}" aria-label="视图">${VIEWS.map(([id,n])=>`<button class="tab${state.view===id?' on':''}" ${state.view===id?'aria-current="page"':''} data-act="view" data-v="${id}">${modern&&id==='overview'?'大盘首页':n}</button>`).join('')}</nav>`;
+  const nav=(modern=false)=>`<nav class="tabs${modern?' track-nav':''}" data-ui-tabs aria-label="视图">${VIEWS.map(([id,n])=>`<button class="tab${state.view===id?' on':''}" ${state.view===id?'aria-current="page"':''} data-act="view" data-v="${id}">${modern&&id==='overview'?'大盘首页':n}</button>`).join('')}</nav>`;
   if(uiVersion==='v2'){
     const list=filtered(),l=current(list);
     const product=`<label class="fld track-sku">焦点商品<select class="in" aria-label="焦点商品" data-orbit-product ${list.length?'':'disabled'}>${list.length?list.map(x=>`<option value="${esc(x.id)}" ${l.id===x.id?'selected':''}>${esc(x.sku+' · '+(x.site||x.store))}</option>`).join(''):'<option>没有符合条件的商品</option>'}</select></label>`;
     return `<header class="track-shell"><div class="track-shell-top"><h1>新品跟踪</h1><div class="controls">${storage}<button class="btn" data-act="add-open">新增链接</button>${version}</div></div>
-    <div class="track-filter"><div class="controls">${filters}${product}</div>${syncControl(true)}</div>${nav(true)}</header>`;
+    <div class="track-filter"><div class="controls" data-ui-fields>${filters}${product}</div>${syncControl(true)}</div>${nav(true)}</header>`;
   }
   return `<header class="top">
   <div class="brand"><span class="eyebrow">NEW PRODUCT TRACKING</span><h1>新品跟踪大屏</h1><span class="sub">物流 → 到港交付 → 基础交付 → 推广方案 → 评论维护</span></div>
   ${syncControl()}
-  <div class="controls">
+  <div class="controls" data-ui-fields>
     ${filters}${storage}${version}
     <button class="btn primary" data-act="add-open">新增链接</button>
     <div class="clock"><span class="mono big">${TODAY}</span><span>${WEEK} · ${LOCAL?'<span class="offline">本地模式</span>':state.live?'<span class="live">实时同步</span>':state.loaded?'<span class="offline">未同步</span>':'连接中…'}</span></div>
@@ -2049,7 +2058,7 @@ function perfView(l,editorsOnly=false,previewOnly=false){
   const report=syncedReport(l),selection=window.trackerSourceMode?reportSelection(l):{range:state.range};
   const matched=report&&reportKey(l,report)===reportKey(l,selection);
   const dates=selection.range==='custom'?selection:report;
-  const dateForm=window.trackerSourceMode?'<form class="controls" data-report-dates><label>开始日期 <input class="in" type="date" name="from" value="'+esc(dates?.from||addDays(TODAY,-27))+'" required></label><label>结束日期 <input class="in" type="date" name="to" value="'+esc(dates?.to||TODAY)+'" required></label><button class="btn" '+(syncPending.has(l.id)?'disabled':'')+'>应用自定义日期</button></form>':'';
+  const dateForm=window.trackerSourceMode?'<form class="controls" data-ui-fields data-report-dates><label>开始日期 <input class="in" type="date" name="from" value="'+esc(dates?.from||addDays(TODAY,-27))+'" required></label><label>结束日期 <input class="in" type="date" name="to" value="'+esc(dates?.to||TODAY)+'" required></label><button class="btn" '+(syncPending.has(l.id)?'disabled':'')+'>应用自定义日期</button></form>':'';
   let h=`<div class="panel"><div class="ph"><h2>经营数据</h2>${seg([['4w','近 4 周'],['12w','近 12 周'],['all','全部']],selection.range,'range','时间范围')}</div>${dateForm}
    ${!matched&&window.trackerSourceMode?`<p class="hint" role="status">${syncErrors.has(l.id)?'所选范围同步失败': '正在读取所选范围的领星数据…'}${report?' · 下方保留上次同步结果':''}</p>`:''}
    ${report?`<div class="kpis">${[['orders','订单数'],['units','销售件数'],['sales','销售额'],['profit','领星毛利'],['sessions','访客'],['adSpend','广告花费'],['adSales','广告销售额'],['adOrders','广告订单'],['returns','退货件数']].map(([key,label])=>{

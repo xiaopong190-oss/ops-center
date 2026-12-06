@@ -38,6 +38,54 @@ async function checkGlobalMenu(page) {
   }
 }
 
+async function escapeFullscreenWithFocus(page, control) {
+  await page.getByRole('button', {name: '全局菜单', exact: true}).click();
+  await page.locator('#global-panel .fullscreen-toggle').click();
+  await page.waitForFunction(() => document.fullscreenElement === document.documentElement);
+  await control.focus();
+  await page.keyboard.press('Escape');
+  await page.waitForFunction(() => document.fullscreenElement === null, null, {timeout: 5000});
+}
+
+async function checkModuleShortcuts(page) {
+  const toolbar = page.locator('header dashboard-shortcuts');
+  const play = toolbar.locator('[data-dashboard-playback]');
+  const fullscreen = toolbar.locator('[data-dashboard-fullscreen]');
+  const originalViewport = page.viewportSize();
+
+  for (const viewport of [originalViewport, {width: 375, height: 720}]) {
+    await page.setViewportSize(viewport);
+    for (const button of [play, fullscreen]) {
+      assert.ok(await button.locator('svg').isVisible());
+      const box = await button.boundingBox();
+      assert.ok(box && box.width === 40 && box.height === 40 &&
+        box.x >= 0 && box.x + box.width <= viewport.width, '页头快捷图标保持统一尺寸并位于视口内');
+    }
+  }
+  await page.setViewportSize(originalViewport);
+
+  const original = await play.getAttribute('aria-pressed');
+  const next = original === 'true' ? 'false' : 'true';
+  await play.click();
+  assert.equal(await play.getAttribute('aria-pressed'), next);
+  await page.waitForFunction(value => document.documentElement.dataset.dashboardPlaying === value, next);
+  if (page.url().includes('/tracker.html')) {
+    await page.waitForFunction(value =>
+      document.querySelector('iframe').contentDocument?.documentElement.dataset.dashboardPlaying === value, next);
+  }
+  await play.click();
+  assert.equal(await play.getAttribute('aria-pressed'), original);
+
+  const url = page.url();
+  await fullscreen.click();
+  await page.waitForFunction(() => document.fullscreenElement === document.documentElement);
+  await toolbar.getByRole('button', {name: '退出全屏', exact: true}).waitFor();
+  await page.keyboard.press('Escape');
+  await page.waitForFunction(() => document.fullscreenElement === null);
+  await toolbar.getByRole('button', {name: '进入全屏', exact: true}).waitFor();
+  assert.equal(page.url(), url);
+}
+
 async function checkHomeShortcuts(page) {
   const toolbar = page.locator('.home-toolbar-actions');
   const play = toolbar.locator('#home-playback');
@@ -101,6 +149,86 @@ async function checkHomeShortcuts(page) {
   await toolbar.waitFor();
 }
 
+async function checkFilterStyle(control) {
+  await control.waitFor();
+  const style = await control.evaluate(el => {
+    const css = getComputedStyle(el);
+    return [css.borderRadius,css.backgroundColor,css.borderColor];
+  });
+  assert.deepEqual(style,['7px','rgb(16, 30, 42)','rgb(52, 75, 90)']);
+}
+
+async function checkWorkspaceControls(page,path) {
+  const fields={
+    '/system/advertising.html':'#shop',
+    '/system/Main.dc.html':'[aria-label="筛选服务商"]',
+    '/system/warehouse.html':'#filterStore',
+    '/system/finance.html':'#filter-shop',
+    '/system/logistics.html':'#filter-status',
+  };
+  if (path.endsWith('/tracker.html')) {
+    const board=page.frameLocator('iframe');
+    await checkFilterStyle(board.locator('[data-orbit-product]'));
+    const tab=board.locator('[data-ui-tabs] [aria-current=page]');
+    assert.match((await tab.evaluate(el=>getComputedStyle(el).boxShadow)),/rgb\(112, 229, 196\)/);
+  } else if (fields[path]) await checkFilterStyle(page.locator(fields[path]));
+
+  if (path.endsWith('/logistics.html')) {
+    await page.locator('#tab-ledger').click();
+    const sort=page.locator('#ledger-head .ui-sort-button').first();
+    await sort.press('Enter');
+    assert.equal(await sort.getAttribute('data-sort-direction'),'ascending');
+    await sort.click();
+    assert.equal(await sort.locator('..').getAttribute('aria-sort'),'descending');
+  }
+
+  if (path.endsWith('/warehouse.html')) {
+    await page.locator('#filterSku').fill('NO-RESULT-SKU');
+    await page.locator('#btnResetFilters').click();
+    assert.equal(await page.locator('#filterSku').inputValue(),'');
+    await page.locator('#btnToggleTableView').click();
+    const sort=page.locator('#tableView').getByRole('button',{name:'排序SKU / ASIN',exact:true});
+    await sort.press('Enter');
+    assert.equal(await sort.getAttribute('data-sort-direction'),'ascending');
+    await sort.click();
+    assert.equal(await sort.getAttribute('data-sort-direction'),'descending');
+    assert.equal(await sort.locator('..').getAttribute('aria-sort'),'descending');
+  }
+}
+
+async function checkAdvertisingSort(context,origin) {
+  const page=await context.newPage();
+  try {
+    await page.route('**/api/advertising/report?*',route=>{
+      const scope=Object.fromEntries(new URL(route.request().url()).searchParams);
+      const rows=[
+        {campaign:'11',campaignName:'Spend first',spend:90,sales:100},
+        {campaign:'22',campaignName:'Sales first',spend:30,sales:400},
+        {campaign:'33',campaignName:'Sales missing',spend:10,sales:null},
+      ].map(row=>({...row,profile:'100',group:'1',type:'sb',clicks:12,impressions:70,orders:2}));
+      return route.fulfill({json:{...scope,currency:'USD',retrievedAt:'2026-12-05T00:00:00Z',rows}});
+    });
+    await page.goto(origin+'/system/advertising.html?sid=101&basis=product&view=campaign');
+    const table=page.locator('[data-ad-report]');
+    const displayOrder=()=>table.locator('[data-deep]').allTextContents();
+    const sales=table.getByRole('button',{name:'排序归因销售额',exact:true});
+    await sales.waitFor();
+    assert.match((await displayOrder())[0],/Spend first/);
+    await sales.press('Enter');
+    assert.equal(await sales.locator('..').getAttribute('aria-sort'),'descending');
+    assert.match((await displayOrder())[0],/Sales first/);
+    assert.match((await displayOrder()).at(-1),/Sales missing/);
+    await sales.click();
+    assert.equal(await sales.locator('..').getAttribute('aria-sort'),'ascending');
+    assert.match((await displayOrder())[0],/Spend first/);
+    await sales.click();
+    await table.getByRole('button',{name:/Sales first/}).click();
+    assert.equal(await page.locator('#campaign').inputValue(),'["100","22"]');
+  } finally {
+    await page.close();
+  }
+}
+
 const {chromium} = createRequire(import.meta.url)(process.env.PLAYWRIGHT_PATH || 'playwright');
 const directory = await mkdtemp(join(tmpdir(), 'analysis-browser-'));
 const shopLabel = '演示 <b>品牌</b> & 门店';
@@ -128,6 +256,7 @@ try {
   await home.goto(origin + '/system/');
   await checkGlobalMenu(home);
   await checkHomeShortcuts(home);
+  await checkFilterStyle(home.locator('#shop-filter'));
   console.log('PASS /system/ · 首页图标、全屏与 Esc');
   await home.selectOption('#shop-filter', '101');
   const links = await home.locator('.module-link').evaluateAll(nodes => nodes.map(n => n.href));
@@ -143,7 +272,11 @@ try {
       if (path.endsWith('/warehouse.html')) await page.locator('#kpiGrid > *').first().waitFor();
       if (path.endsWith('/finance.html')) await page.waitForFunction(() => document.querySelector('#fin-snapshot-id')?.textContent.includes('FIN-'));
       if (path.endsWith('/connections.html')) await page.locator('#providers button').first().waitFor();
-      else await checkGlobalMenu(page);
+      else {
+        await checkGlobalMenu(page);
+        await checkModuleShortcuts(page);
+        await checkWorkspaceControls(page,path);
+      }
       if (path.endsWith('/logistics.html')) {
         await page.click('#tab-ratings');
         assert.equal(await page.locator('#tab-ratings').getAttribute('aria-selected'), 'true');
@@ -170,6 +303,8 @@ try {
       await page.close();
     }
   }
+  await checkAdvertisingSort(context,origin);
+  console.log('PASS 广告升降序、空值位置和排序后活动定位');
   const product=demoClient.products.find(item=>item.sid==='101');
   const focused=await context.newPage();
   const focusedErrors=[];
@@ -187,6 +322,10 @@ try {
   await navigation.getByRole('link',{name:'新品跟踪'}).click();
   const board=focused.frameLocator('iframe');
   const actions=board.getByRole('navigation',{name:'当前新品的关联模块'});
+  const contentTab=board.locator('button[data-act="view"][data-v="content"]').first();
+  await contentTab.click();
+  await escapeFullscreenWithFocus(focused,contentTab);
+  assert.equal(await contentTab.getAttribute('aria-current'),'page','内嵌新品页的当前视图保留');
   await actions.getByRole('link',{name:'广告投放'}).click();
   await focused.waitForURL(/advertising\.html/);
   await focused.waitForFunction(()=>document.querySelector('#status')?.textContent.includes('广告商品报表'));
@@ -202,6 +341,18 @@ try {
     const url=new URL(focused.url());
     assert.ok(url.pathname.endsWith(path));
     assert.deepEqual(['productSid','productAsin','productSku'].map(key=>url.searchParams.get(key)),[product.sid,product.asin,product.sku]);
+    const skuFilter = {'warehouse.html':'#filterSku','finance.html':'#filter-sku-input'}[path];
+    if(skuFilter){
+      if(path==='warehouse.html')await focused.locator('#kpiGrid > *').first().waitFor();
+      else await focused.waitForFunction(()=>document.querySelector('#fin-snapshot-id')?.textContent.includes('FIN-'));
+      const field=focused.locator(skuFilter);
+      await field.fill(product.sku);
+      await focused.waitForFunction(sku=>new URL(location.href).searchParams.get('sku')===sku,product.sku);
+      const urlBeforeEscape=focused.url();
+      await escapeFullscreenWithFocus(focused,field);
+      assert.equal(await field.inputValue(),product.sku,label+'的 SKU 搜索条件保留');
+      assert.equal(focused.url(),urlBeforeEscape,label+'的商品范围和筛选 URL 保留');
+    }
     await checkGlobalMenu(focused);
   }
   await focused.getByRole('heading',{name:'关联 FBA 货件'}).waitFor();
@@ -222,12 +373,15 @@ try {
     const body=(await response.text()).replace('window.trackerSourceMode=window.systemData.mode;', 'window.trackerSourceMode="live";');
     await route.fulfill({response,body});
   });
-  await scheduleProbe.addInitScript(()=>{
-    if(location.pathname==='/system/board')localStorage.setItem('ai-tracker-designated-v1-live',localStorage.getItem('ai-tracker-designated-v1-demo')||'{}');
-  });
+  await scheduleProbe.goto(origin+'/system/');
+  await scheduleProbe.evaluate(({sid,sku,asin})=>{
+    const key='ai-tracker-designated-v1-'+(window.systemData?.dataset||'live');
+    localStorage.setItem(key,JSON.stringify({'links/schedule-regression':{sid,sku,asin}}));
+  },product);
   const identity=new URLSearchParams({productSid:product.sid,productAsin:product.asin,productSku:product.sku});
   await scheduleProbe.goto(origin+'/system/tracker.html?'+identity);
   await scheduleProbe.frameLocator('iframe').getByRole('navigation',{name:'当前新品的关联模块'}).waitFor();
+  assert.equal(await scheduleProbe.locator('iframe').evaluate(frame=>frame.contentWindow.trackerSourceMode),'live');
   await scheduleProbe.waitForLoadState('networkidle');
   assert.equal(scheduleWrites,0,'只打开一个新品时不得覆盖完整的定时跟踪名单');
   console.log('PASS 商品联查不修改新品定时配置');

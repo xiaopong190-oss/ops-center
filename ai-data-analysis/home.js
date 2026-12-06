@@ -38,8 +38,7 @@ function operatingPanel(stage,kind) {
 }
 
 function bindHomePlayback(atlas,panels) {
-  const button=document.getElementById('home-playback');
-  const shell=button.closest('.page-shell');
+  const shell=document.querySelector('.page-shell');
   let timer=null;
   function setPlaying(playing){
     clearInterval(timer);
@@ -49,13 +48,10 @@ function bindHomePlayback(atlas,panels) {
       for(const panel of panels)panel.advance();
     },5800):null;
     shell.dataset.homePlaying=String(playing);
-    const label=playing?'暂停全部':'播放全部';
-    button.setAttribute('aria-label',label);
-    button.title=label;
     atlas.setPlaying(playing);
   }
-  button.addEventListener('click',()=>setPlaying(timer===null));
-  matchMedia('(prefers-reduced-motion: reduce)').addEventListener('change',e=>{if(e.matches)setPlaying(false);});
+  window.addEventListener('dashboardplaybackchange',event=>setPlaying(event.detail));
+  setPlaying(window.dashboardPlayback?.playing ?? false);
 }
 
 

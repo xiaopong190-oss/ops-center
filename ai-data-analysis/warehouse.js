@@ -1177,14 +1177,6 @@ function renderAll() {
   }
 }
 
-function toggleFullscreen() {
-  if (!document.fullscreenElement) {
-    document.documentElement.requestFullscreen?.().catch(() => {});
-  } else {
-    document.exitFullscreen?.().catch(() => {});
-  }
-}
-
 // ---------- Event Binding ----------
 
 function bindEvents() {
@@ -1270,15 +1262,6 @@ function bindEvents() {
   document.getElementById('resetOverviewSort').addEventListener('click',()=>{
     sortSelect.value = 'ltsf_desc';
     applyPreset();
-  });
-
-  document.getElementById('btnFullscreen').addEventListener('click', toggleFullscreen);
-  document.getElementById('btnFullscreenNav')?.addEventListener('click', toggleFullscreen);
-  document.addEventListener('fullscreenchange', () => {
-    const isFs = Boolean(document.fullscreenElement);
-    const btn = document.getElementById('btnFullscreen');
-    btn.setAttribute('aria-pressed', String(isFs));
-    btn.textContent = isFs ? '退出全屏 (Esc)' : '全屏大屏';
   });
 
   document.getElementById('warehouseAgeSort').addEventListener('change',event=>{

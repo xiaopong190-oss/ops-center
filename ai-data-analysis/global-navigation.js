@@ -48,7 +48,6 @@ fullscreenButton.className = 'fullscreen-toggle';
 fullscreenButton.append(fullscreenLabel, escapeHint);
 globalPanel.prepend(fullscreenButton);
 
-const homeFullscreenShortcut = document.getElementById('home-fullscreen');
 const dashboardFrame = document.querySelector('iframe[data-fullscreen-keys]');
 const motionPreference = matchMedia('(prefers-reduced-motion: reduce)');
 let dashboardPlaying = !motionPreference.matches &&
@@ -109,7 +108,6 @@ function updateFullscreenButton(label = currentFullscreenLabel()) {
   escapeHint.hidden = fullscreenButton.disabled;
   fullscreenLabel.textContent = label;
   updateShortcuts('fullscreen', button => updateFullscreenShortcut(button, label));
-  if (homeFullscreenShortcut) updateFullscreenShortcut(homeFullscreenShortcut, label);
 }
 
 async function toggleFullscreen() {
@@ -166,7 +164,6 @@ customElements.define('dashboard-shortcuts', class extends HTMLElement {
 updateFullscreenButton();
 document.addEventListener('fullscreenchange', () => updateFullscreenButton());
 fullscreenButton.addEventListener('click', toggleFullscreen);
-homeFullscreenShortcut?.addEventListener('click', toggleFullscreen);
 function exitFullscreenOnEscape(event) {
   if (event.key !== 'Escape' || !document.fullscreenElement) return;
   // Handle Esc before a module or a search input uses it to clear a filter.

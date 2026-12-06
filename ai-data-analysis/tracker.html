@@ -8,7 +8,7 @@
   <style>
     html, body { height: 100%; overflow: hidden; }
     body { display: flex; flex-direction: column; margin: 0; background: #0b1220; }
-    .tracker-menu { flex: 0 0 auto; padding: 8px max(14px, env(safe-area-inset-left)); border-bottom: 1px solid #253c4e; }
+    .tracker-menu { display: flex; align-items: center; justify-content: space-between; gap: 12px; flex: 0 0 auto; padding: 8px max(14px, env(safe-area-inset-left)); border-bottom: 1px solid #253c4e; }
     iframe { display: block; flex: 1 1 0; min-height: 0; width: 100%; border: 0; }
   </style>
   <script defer src="./global-navigation.js"></script>
@@ -26,8 +26,9 @@
         <a href="./logistics.html">领星物流履约与对账</a>
       </div>
     </nav>
+    <dashboard-shortcuts></dashboard-shortcuts>
   </header>
     <div data-product-navigation></div>
-  <iframe title="新品跟踪工作区" src="./board"></iframe>
+  <iframe title="新品跟踪工作区" data-fullscreen-keys src="./board"></iframe>
 </body>
 </html>

@@ -139,6 +139,53 @@ function overview(rows,t){
     [['曝光',t.impressions],['点击',t.clicks],['归因订单',t.orders]].map(([n,v])=>'<div class="chart-label"><span>'+n+'</span><b>'+number(v)+'</b></div>'+bar(v,Math.max(t.impressions||0,t.clicks||0,t.orders||0),true)).join('')+
     '<small>点击率 '+pct(ratio(t.clicks,t.impressions,100))+'　·　转化率 '+pct(ratio(t.orders,t.clicks,100))+'</small></article></div>';
 }
+const reportMetricColumns=[['spend','广告花费'],['sales','归因销售额'],['acos','ACOS'],['clicks','点击'],['orders','归因订单']];
+const detailSortByView=new Map();
+const defaultDetailSort={key:'spend',direction:'descending'};
+
+function reportSortHeader(key,label){
+  return '<th scope="col"><button class="ui-sort-button" type="button" data-ad-sort="'+key+'" aria-label="排序'+label+'">'+label+
+    '<span class="ui-sort-indicator" aria-hidden="true"></span></button></th>';
+}
+
+function sortReportTable(table,list,sort){
+  const value=group=>sort.key==='acos'?ratio(group.spend,group.sales,100):group[sort.key];
+  const direction=sort.direction==='ascending'?1:-1;
+  const ordered=list.map((group,index)=>({index,value:value(group)})).sort((a,b)=>
+    (a.value==null)-(b.value==null) || direction*((a.value??0)-(b.value??0)));
+  const body=table.tBodies[0];
+  const rowsByIndex=Map.groupBy(Array.from(body.rows),row=>Number(row.dataset.adReportRow));
+  const fragment=document.createDocumentFragment();
+  for(const {index} of ordered)fragment.append(...rowsByIndex.get(index));
+  body.append(fragment);
+  for(const button of table.querySelectorAll('[data-ad-sort]')){
+    const th=button.closest('th');
+    if(button.dataset.adSort===sort.key){
+      button.dataset.sortDirection=sort.direction;
+      th.setAttribute('aria-sort',sort.direction);
+    }else{
+      delete button.dataset.sortDirection;
+      th.removeAttribute('aria-sort');
+    }
+  }
+}
+
+function bindReportSort(panel,rows,view){
+  const table=panel.querySelector('[data-ad-report]');
+  if(!table)return;
+  const list=groups(rows,view);
+  let sort=detailSortByView.get(view)??defaultDetailSort;
+  sortReportTable(table,list,sort);
+  for(const button of table.querySelectorAll('[data-ad-sort]')){
+    button.onclick=()=>{
+      const key=button.dataset.adSort;
+      sort={key,direction:key===sort.key&&sort.direction==='descending'?'ascending':'descending'};
+      detailSortByView.set(view,sort);
+      sortReportTable(table,list,sort);
+    };
+  }
+}
+
 function detail(rows,t){
   if(tab==='keyword' && scope.basis==='product')return '<article class="card"><h2>关键词表现</h2><p>广告商品报表按商品归因。查看关键词归因时，大盘、明细和复盘将一起切换，并保留当前活动和广告组。</p><button class="primary" id="keyword-basis">切换为关键词报表</button> <button class="link" data-open-writes="keyword">查看关键词写入路径</button></article>';
   const list=groups(rows,tab),title=names[tab];
@@ -168,19 +215,21 @@ function detail(rows,t){
     }
     return '<td><div class="manage-row-actions">'+[['bid','默认出价'],['state','状态'],['name','组名称'],['history','历史与 AI']].map(button).join('')+diagnosis+'</div></td>';
   };
-  const records=list.map((g,i)=>'<tr>'+line('<button data-deep="'+i+'">'+escape(g.name)+' ↗</button>',escape(g.row[tab]))+
+  const records=list.map((g,i)=>'<tr data-ad-report-row="'+i+'">'+line('<button data-deep="'+i+'">'+escape(g.name)+' ↗</button>',escape(g.row[tab]))+
     (campaignView?actions(g.row,i):'')+
     line(escape(tab==='campaign'?g.row.type: g.row.campaignName||g.row.campaign),escape(tab==='keyword'?(g.row.groupName||g.row.group)+' · '+(g.row.match||''):g.row.profile))+
     cells(g)+(campaignView?'':actions(g.row,i))+'</tr>'+
-    (campaignView&&isSp(g.row)?'<tr id="campaign-group-'+i+'" hidden><td class="campaign-group-cell" colspan="8"><section></section></td></tr>':'')+
-    (tab==='keyword'&&isSp(g.row)?'<tr id="keyword-negatives-'+i+'" hidden><td class="keyword-negative-cell" colspan="8"><section></section></td></tr>':'')).join('');
-  const headers=[title,...(campaignView?['活动调整']:[]),
-    campaignView?'类型 / 账户':tab==='group'?'所属活动 / 账户':'所属活动 / 广告组 · 匹配','广告花费','归因销售额','ACOS','点击','归因订单',
-    ...(campaignView?[]:[tab==='group'?'投放操作':'关键词与否定投放'])];
+    (campaignView&&isSp(g.row)?'<tr id="campaign-group-'+i+'" data-ad-report-row="'+i+'" hidden><td class="campaign-group-cell" colspan="8"><section></section></td></tr>':'')+
+    (tab==='keyword'&&isSp(g.row)?'<tr id="keyword-negatives-'+i+'" data-ad-report-row="'+i+'" hidden><td class="keyword-negative-cell" colspan="8"><section></section></td></tr>':'')).join('');
+  const header=[title,...(campaignView?['活动调整']:[]),
+    campaignView?'类型 / 账户':tab==='group'?'所属活动 / 账户':'所属活动 / 广告组 · 匹配']
+    .map(label=>'<th scope="col">'+label+'</th>').join('')+
+    reportMetricColumns.map(([key,label])=>reportSortHeader(key,label)).join('')+
+    (campaignView?'':'<th scope="col">'+(tab==='group'?'投放操作':'关键词与否定投放')+'</th>');
   return '<article class="card"><div class="section-head"><h2>'+title+'表现</h2><div class="write-shortcuts"><small>'+list.length+' 项 · '+escape(data.currency)+'</small>'+
     '<button class="link" data-open-writes="'+tab+'">接口说明</button></div></div>'+
     (campaignView?'<p class="campaign-mcp-note">SP 活动逐项调整 · 领星 MCP → 领星审批 → Amazon Ads</p>':'')+
-    (list.length?'<div class="scroll"><table><thead><tr>'+headers.map(v=>'<th>'+v+'</th>').join('')+
+    (list.length?'<div class="scroll"><table data-ad-report><thead><tr>'+header+
     '</tr></thead><tbody>'+records+'</tbody><tfoot><tr><td colspan="'+(campaignView?3:2)+'">范围合计</td>'+
     cells(t)+(campaignView?'':'<td></td>')+'</tr></tfoot></table></div>':empty)+'</article>';
 }
@@ -335,6 +384,7 @@ function render(){
   }
   const evidence=tab==='review'?{...reviewEvidence(reviewScope),出价诊断:biddingDiagnosis(reviewScope,biddingInput)}:null;
   panel.innerHTML=tab==='home'?overview(rows,t)+(isScoped?'':alertOverview(reviewScope)):evidence?review(evidence):detail(rows,t);
+  bindReportSort(panel,rows,tab);
   if(isScoped){
     panel.querySelectorAll('[data-open-writes], [data-rank]').forEach(button=>button.replaceWith(document.createTextNode(button.textContent)));
   }

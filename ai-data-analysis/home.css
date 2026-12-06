@@ -146,59 +146,6 @@ a:focus-visible {
   outline-offset: 2px;
 }
 
-.home-toolbar-actions {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-}
-
-.toolbar-icon {
-  box-sizing: border-box;
-  display: grid;
-  place-items: center;
-  flex: 0 0 auto;
-  width: 40px;
-  height: 40px;
-  padding: 0;
-  border: 1px solid var(--border-strong);
-  border-radius: 8px;
-  background: var(--surface-sub);
-  color: var(--text-soft);
-  cursor: pointer;
-}
-
-.toolbar-icon svg {
-  width: 20px;
-  height: 20px;
-  fill: none;
-  stroke: currentColor;
-  stroke-width: 1.8;
-  stroke-linecap: round;
-  stroke-linejoin: round;
-  pointer-events: none;
-}
-
-.toolbar-icon:not(:disabled):hover {
-  border-color: var(--cyan);
-  background: rgba(34, 211, 238, 0.08);
-  color: var(--cyan-soft);
-}
-
-.toolbar-icon:focus-visible {
-  outline: 2px solid var(--cyan);
-  outline-offset: 2px;
-}
-
-.toolbar-icon:disabled { cursor: not-allowed; opacity: 0.5; }
-
-#home-playback [data-icon="pause"],
-#home-fullscreen [data-icon="contract"],
-.page-shell[data-home-playing="true"] #home-playback [data-icon="play"],
-#home-fullscreen[data-fullscreen="true"] [data-icon="expand"] { display: none; }
-
-.page-shell[data-home-playing="true"] #home-playback [data-icon="pause"],
-#home-fullscreen[data-fullscreen="true"] [data-icon="contract"] { display: inline; }
-
 /* 同步提示横幅 */
 .sync-banner {
   padding: 12px 16px;
@@ -714,6 +661,3 @@ body { background-color:#050d18; background-image:radial-gradient(ellipse at 46%
 #atlas-sites li.atlas-current i {position:relative;overflow:hidden}
 .page-shell[data-home-playing="true"] #atlas-sites li.atlas-current i::after {content:"";position:absolute;inset:0;background:linear-gradient(105deg,transparent 25%,#ffffffa1 50%,transparent 75%);animation:atlas-share-scan 2.4s ease-in-out infinite}
 @keyframes atlas-share-scan {from{transform:translateX(-100%)}to{transform:translateX(100%)}}
-
-#home-playback {cursor:pointer;font-family:inherit;color:#a8ffec;border-color:#3b736e;background:#13342f}
-#home-playback:is(:hover,:focus-visible) {border-color:#76ead4;background:#1d4c43}

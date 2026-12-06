@@ -8,6 +8,8 @@
  *   5. Strategy candidate proposal, held-out historical replay, controlled activation & rollback
  */
 
+import {financeReviewModelFacts} from './finance-reconciliation.mjs';
+
 export const MAX_LLM_INPUT_CHARS = 8000;
 export const AI_FORMULA_VERSION = 'finance-ai-v1.0.0';
 export const STORAGE_KEY = 'finance_ai_closed_loop_v1';
@@ -19,7 +21,7 @@ export const DEFAULT_STRATEGY_VERSION = {
   createdAt: '2026-01-01T00:00:00Z',
   promptDirectives: [
     '仅引用快照中存在的指标 ID 与精确数字，严禁编造指标或数值。',
-    '按金额影响从大到小解释利润偏差，优先量化调价、降退货、压降运费/仓储的影响。',
+    '按原始凭证支持的金额解释已发生的利润变化。调价、销量和成本优化属于未来建议，须明确假设。',
     '每条建议必须写明：判断、引用指标 ID、适用范围、建议动作、所需销量、预期效果区间、适用假设、风险与不确定性、复盘日期。',
     '若单件贡献 ≤ 0，必须明确提示当前条件下增加销量无法覆盖固定成本，须先改善单件经济性。',
   ],
@@ -89,6 +91,7 @@ export function buildAnalysisSnapshot({
   skuRows = [],
   scenarioBundle = null,
   alertCounts = null,
+  review = null,
   asOf = '',
   snapshotId = '',
   formulaVersion = AI_FORMULA_VERSION,
@@ -289,6 +292,8 @@ export function buildAnalysisSnapshot({
     sourceRefs: allRefs,
     metrics,
     costEvidence: buildCostEvidence(lines || []),
+    review,
+    reviewFacts: review ? financeReviewModelFacts(review.comparison,review.costGaps) : undefined,
     anomalySamples: normalizedRows,
     unitContributionViable: baseScenario ? Boolean(baseScenario.volume?.viable) : true,
     unitContributionWarning: baseScenario?.volume?.warning || null,
@@ -358,11 +363,15 @@ export function buildLlmPayload(
   const needsEvidence = requireEvidence && costEvidence.length;
   const outputSchemaHint =
     '返回JSON:{"summary":"总体诊断","recommendations":[{"judgment":"判断","metricRefs":["FIN.PROFIT"],"citedValues":{"FIN.PROFIT":0},"scope":"适用店铺与SKU范围",'+
-    (needsEvidence?'"evidence":{"id":"来源ID","fee":"费用字段","amount":0},':'')+
+    (needsEvidence?'"evidence":{"id":"来源ID","fee":"费用字段","amount":0},"additionalEvidence":[],':'')+
     '"action":"可执行动作","requiredUnits":0,"expectedEffect":{"metricId":"FIN.CONTRIBUTION","baseline":0,"predictedMin":0,"predictedMax":0,"assumptions":["假设"],"risks":["风险"]},"reviewDate":"YYYY-MM-DD","uncertainty":"不确定性说明"}]}。预测上下限是与基线同口径的有限绝对数值，按数值从小到大，允许相等，负数也遵循同样规则。';
   const evidenceContract = needsEvidence ?
     '每条建议必须包括 evidence:{"id":"A1","fee":"purchase","amount":0}。三个字段取自同一 costEvidence 记录。scope 必须包含记录中的 ASIN，建议须针对该 ASIN 和费用，不能用店铺合计冒充单品数据。' : undefined;
 
+  const reviewFacts = snapshot?.reviewFacts;
+  const reviewContract = reviewFacts
+    ? '已发生的变化只使用 reviewFacts 的凭证事实。backfill 是补账影响。unattributed 仍待查。采购和头程待核单列，零值不可视为真实成本。调价和销售结构只可作为未来假设。建议以对应 ASIN 和费用为范围，多项费用在 additionalEvidence 中分别引用。'
+    : undefined;
   const buildInputString = (sampleLimit, includeRefsCount) => {
     const picked = allSamples.slice(0, sampleLimit).map((s) => ({
       id: s.metricId,
@@ -410,6 +419,8 @@ export function buildLlmPayload(
       anomalySamples: picked,
       costEvidence: costEvidence.length ? costEvidence : undefined,
       evidenceContract,
+      reviewFacts,
+      reviewContract,
       repair: repair?.length ? {items:repair, rule:'仅重新生成 items 中的建议。为每项重新估计区间，不得仅对调旧数。保留该项的指标和已核实证据，每条回传对应的数字 repairSlot。'} : undefined,
       extraContext: extraContext ? String(extraContext).slice(0, 400) : undefined,
       outputContract: outputSchemaHint,
@@ -447,6 +458,8 @@ export function buildLlmPayload(
       totals: compactMetrics,
       costEvidence: costEvidence.length ? costEvidence : undefined,
       evidenceContract,
+      reviewFacts,
+      reviewContract,
       repair: repair?.length ? {items:repair, rule:'重新估计区间，每条回传对应的数字 repairSlot。'} : undefined,
       sampleStats: {
         totalCount,
@@ -457,9 +470,13 @@ export function buildLlmPayload(
       outputContract: outputSchemaHint,
     };
     const minimalStr = JSON.stringify(minimal);
+    const essential = {task:minimal.task,snapshotId:minimal.snapshotId.slice(0,120),reviewFacts,reviewContract,
+      totals:Object.fromEntries(['FIN.PROFIT','FIN.NET_SALES'].filter(id=>Object.hasOwn(compactMetrics,id)).map(id=>[id,compactMetrics[id]])),
+      outputContract:'按财务快照返回 JSON。预测区间为从小到大的有限数值。'};
+    const essentialStr = JSON.stringify(essential);
     built = {
-      input: minimalStr.length <= budget ? minimalStr : JSON.stringify({task:minimal.task,snapshotId:minimal.snapshotId.slice(0,120),
-        totals:compactMetrics,outputContract:'按财务快照返回 JSON。预测区间为从小到大的有限数值。'}),
+      input: minimalStr.length<=budget ? minimalStr : essentialStr.length<=budget ? essentialStr :
+        JSON.stringify({task:minimal.task,reviewContract,pendingCosts:reviewFacts?.pendingCosts,outputContract:essential.outputContract}),
       sampleCount: 0,
       totalCount,
       coverageRate: totalCount === 0 ? 1 : 0,
@@ -689,18 +706,24 @@ export function verifyRecommendation(item, snapshot, { requireEvidence = false }
   const citation = item?.evidence;
   const selected = evidenceScope(scope);
   const wholeStore = selected.storeScope && !selected.asins.size;
-  const match = snapshot?.costEvidence?.find(e=>e.id===citation?.id);
-  const amount = match && Object.hasOwn(match.fees,citation?.fee) ? match.fees[citation.fee] : null;
-  const exactEvidence = Number.isFinite(amount) && predictionNumber(citation.amount)!==null &&
-    Math.abs(Number(citation.amount)-amount)<=0.005 && (!selected.sid || selected.sid===match.sid) &&
-    (wholeStore || scope.toUpperCase().includes(match.asin))
-    ? {id:match.id,sid:match.sid,asin:match.asin,fee:citation.fee,amount,basis:wholeStore?'store':'asin'} : null;
-  const ledgerRows = citation==null && requireEvidence || exactEvidence && wholeStore
+  function matchCitation(entry) {
+    const match = snapshot?.costEvidence?.find(e=>e.id===entry?.id);
+    const amount = match && Object.hasOwn(match.fees,entry?.fee) ? match.fees[entry.fee] : null;
+    if (!Number.isFinite(amount) || predictionNumber(entry.amount)===null || Math.abs(Number(entry.amount)-amount)>0.005 ||
+        selected.sid && selected.sid!==match.sid || !wholeStore && !selected.asins.has(match.asin)) return null;
+    return {id:match.id,sid:match.sid,asin:match.asin,fee:entry.fee,amount,basis:wholeStore?'store':'asin'};
+  }
+  const exactEvidence = matchCitation(citation);
+  const additional = Array.isArray(item?.additionalEvidence) ? item.additionalEvidence.map(matchCitation) : [];
+  const ledgerRows = citation==null && requireEvidence || exactEvidence
     ? ledgerCostEvidence(snapshot,selected,metricRefs,citedValues) : [];
-  const costEvidenceRows = exactEvidence
-    ? [exactEvidence,...ledgerRows.filter(row=>row.id!==exactEvidence.id || row.fee!==exactEvidence.fee)]
-    : ledgerRows;
-  const costEvidence = costEvidenceRows[0] || null;
+  const costEvidence = exactEvidence || ledgerRows[0] || null;
+  const product = snapshot?.review && costEvidence && snapshot.costEvidence.find(item=>item.id===costEvidence.id);
+  // Link specifically named procurement and first-leg fees to the same confirmed ASIN.
+  const linkedFees = product ? [['purchase',/采购/],['head',/头程/]].filter(([fee,word])=>
+    word.test(action) && Object.hasOwn(product.fees,fee)).map(([fee])=>({...costEvidence,fee,amount:product.fees[fee]})) : [];
+  const rows = [exactEvidence,...additional,...ledgerRows,...linkedFees].filter(Boolean);
+  const costEvidenceRows = rows.filter((row,i)=>rows.findIndex(item=>item.id===row.id && item.fee===row.fee)===i);
 
   if (!judgment) issues.push('缺少判断说明');
   if (!action) issues.push('缺少建议动作');
@@ -708,8 +731,10 @@ export function verifyRecommendation(item, snapshot, { requireEvidence = false }
   if (!isValidDateString(reviewDate)) issues.push('缺少有效复盘日期（YYYY-MM-DD）');
   if (!uncertainty) issues.push('缺少不确定性说明');
   if (metricRefs.length === 0) issues.push('未引用任何快照指标 ID');
-  const evidenceInvalid = (requireEvidence && Boolean(snapshot?.costEvidence?.length) || citation!=null) && !costEvidence;
-  if (evidenceInvalid) issues.push(evidenceIssue);
+  const evidenceInvalid = (requireEvidence && Boolean(snapshot?.review || snapshot?.costEvidence?.length) || citation!=null) && !costEvidence;
+  if (evidenceInvalid || additional.includes(null)) issues.push(evidenceIssue);
+  const historicalClaim = Boolean(snapshot?.review && unsupportedHistoricalClaim(action+'。'+uncertainty));
+  if (historicalClaim) issues.push('建议动作包含缺少凭证的历史经营归因');
 
   // Verify every metricRef exists in snapshot
   for (const refId of metricRefs) {
@@ -813,6 +838,7 @@ export function verifyRecommendation(item, snapshot, { requireEvidence = false }
     reviewDate,
     uncertainty,
     predictionRangeInvalid,
+    historicalClaim,
     costEvidence,
     costEvidenceRows,
     verificationStatus: verified ? 'verified' : 'pending_verification',
@@ -821,7 +847,7 @@ export function verifyRecommendation(item, snapshot, { requireEvidence = false }
     issues,
     invalidRefs,
     numberMismatches,
-    actionable: Boolean(action && scope && isValidDateString(reviewDate) && invalidRefs.length === 0 && !predictionRangeInvalid && !evidenceInvalid),
+    actionable: Boolean(action && scope && isValidDateString(reviewDate) && invalidRefs.length === 0 && !predictionRangeInvalid && !evidenceInvalid && !additional.includes(null) && !historicalClaim),
   };
 }
 
@@ -880,12 +906,25 @@ function recommendationStats(items) {
   };
 }
 
+function unsupportedHistoricalClaim(text) {
+  const driver = '提价|涨价|调价|售价调整|销售结构|产品结构|销量结构';
+  return String(text).split(/[。！？\n]/).some(sentence=>
+    !/(?:如果|假设|可能|拟|预计|建议|未来|若)/.test(sentence) &&
+    (new RegExp('(?:利润|盈利|改善|增长|增量).{0,16}(?:来自|源于|归因于|得益于|由).{0,20}(?:'+driver+')').test(sentence) ||
+      new RegExp('(?:本次|本期|此次|已).{0,16}(?:'+driver+').{0,20}(?:带来|导致|推动).{0,10}(?:利润|盈利|提升|改善)').test(sentence)));
+}
+
 export function recheckFinanceCostEvidence(verification, snapshot) {
   const items = verification.items.map(item=>{
+    if (snapshot?.review && (item.costEvidence || item.issues?.includes(evidenceIssue) || unsupportedHistoricalClaim(item.action+'。'+item.uncertainty))) {
+      const checked=verifyRecommendation(item,snapshot,{requireEvidence:true});
+      if (checked.historicalClaim!==item.historicalClaim || checked.verified!==item.verified ||
+          JSON.stringify(checked.costEvidenceRows)!==JSON.stringify(item.costEvidenceRows)) return checked;
+      return item;
+    }
     if (item.costEvidence || !item.issues?.includes(evidenceIssue)) return item;
     const checked = verifyRecommendation(item,snapshot,{requireEvidence:true});
-    if (checked.costEvidence) return checked;
-    return item;
+    return checked.costEvidence ? checked : item;
   });
   return items.some((item,index)=>item!==verification.items[index]) ? {...verification,items,stats:recommendationStats(items)} : verification;
 }

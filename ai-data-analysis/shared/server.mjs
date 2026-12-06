@@ -19,6 +19,7 @@ import http from 'node:http';
 import {warehouseProjection} from './warehouse-projection.mjs';
 import {financeHighlights,financeProjection} from './finance-projection.mjs';
 import {financeOrigin} from './finance-origin.mjs';
+import {recordFinanceRevisions} from '../finance-reconciliation.mjs';
 import {readFile, writeFile, mkdir, rename, readdir} from 'node:fs/promises';
 import {resolve, join} from 'node:path';
 import {homedir} from 'node:os';
@@ -42,6 +43,7 @@ for (const asset of ['advertising.css','advertising.js','advertising-metrics.mjs
   'advertising-alert-rules.mjs','advertising-alert-ui.mjs','advertising-diagnosis.mjs','advertising-diagnosis-ui.mjs','advertising-aba-ui.mjs']) systemFiles.add(asset);
 systemFiles.add('tracker-trends.mjs');
 systemFiles.add('tracker-intelligence.mjs');
+systemFiles.add('finance-reconciliation.mjs');
 for (const asset of ['product-scope.mjs','product-navigation.js','product-navigation.css']) systemFiles.add(asset);
 export function service({directory,providers=connections(),client=providers.source,demo=false,loadModel,collectSharedModel,trackerClock,orderClock,orderPause,
   warehouseDirectory=process.env.WAREHOUSE_DATA_DIR,warehouseSource,warehouseOrders,financeSource,financeArchiveDirectory,warehouseNow,enableWarehouseScheduler=true,refreshIntervalMs=0,xiyouSource}) {
@@ -106,11 +108,13 @@ export function service({directory,providers=connections(),client=providers.sour
       return {shops,rows,from,to,transport:client.transport||'API',...(demo?{demoCatalogVersion:3,products:client.products,performance:demoPerformance(client.products,rows)}:{})};
     }
     try{
+      await captureFinanceBook(published);
       const model=collectSharedModel?await collectSharedModel(client):loadModel?await loadModel():await readOrders();
       const syncedAt=new Date().toISOString();
       const master={...model,syncedAt,orderSyncedAt:model.orderSyncedAt??syncedAt,mode:demo?'demo':'live'};
       sharedData.saveWorkspace(master);
       published=master;
+      await captureFinanceBook(master);
       lastError=null;
     }catch(e){
       lastError=e.message;
@@ -139,6 +143,45 @@ export function service({directory,providers=connections(),client=providers.sour
     publicData.logistics=logistics.summary();
     return orders.project({...publicData,...(lastError?{syncError:lastError,...(!published.syncedAt?{error:lastError}:{})}:{})},await fees());
   }
+  function persistFinanceRevision(finance,stored=sharedData.get('finance-review-revisions')) {
+    if (stored?.id===finance.snapshotId) return stored.scopes;
+    if (stored?.asOf>finance.asOf) return {};
+    const scopes=recordFinanceRevisions(stored?.scopes,finance);
+    sharedData.save('finance-review-revisions',{id:finance.snapshotId,asOf:finance.asOf,scopes});
+    return scopes;
+  }
+
+  async function captureFinanceBook(base) {
+    if (demo || !base?.syncedAt) return;
+    try {
+      const enriched=await orders.project(base,await fees());
+      const ledger=financeSource ? await financeSource(enriched) : enriched;
+      persistFinanceRevision(financeProjection(ledger,warehouseProjection(ledger,{includeHighlights:false}).facts));
+    } catch (error) {
+      console.warn('财务复盘快照留档失败',error.code || error.name);
+    }
+  }
+
+  function withFinanceBaselines(finance,focus,syncedAt) {
+    if (demo || !finance.asOf || focus?.error || syncedAt!==published?.syncedAt) return finance;
+    try {
+      const stored=sharedData.get('finance-review-revisions');
+      // While source feeds are refreshing, only the publication path can record a ledger.
+      const scopes=stored?.id===finance.snapshotId ? stored.scopes : syncing ? {} : persistFinanceRevision(finance,stored);
+      const reviewBaselines=Object.fromEntries(Object.entries(scopes).flatMap(([id,entry])=>{
+        if (!entry.previous) return [];
+        if (!focus) return [[id,entry.previous]];
+        if (!focus.skuUnique || JSON.parse(id)[1]!==focus.sid) return [];
+        return [[id,{...entry.previous,lines:entry.previous.lines.filter(line=>
+          line.sku===focus.sku && (line.asin===focus.asin || !line.asin && line.sources.every(row=>!row.asin || row.asin===focus.asin)))}]];
+      }));
+      return {...finance,reviewBaselines};
+    } catch (error) {
+      console.warn('财务复盘可比快照读取失败',error.code || error.name);
+      return finance;
+    }
+  }
+
   function trackerMeta(master){
     const {shops,mode,dataset,transport,from,to,syncedAt,error,syncError}=master;
     const operatorNames=[...new Set([...(master.products||[]),...(master.rows||[])].map(row=>row.operatorName).filter(Boolean))];
@@ -189,7 +232,7 @@ export function service({directory,providers=connections(),client=providers.sour
         master.financeHighlights = financeHighlights(finance);
       } else {
         focus=refineProductScope(focus,warehouse.facts);
-        master.finance=projectProductFinance(finance,focus);
+        master.finance=projectProductFinance(withFinanceBaselines(finance,focus,master.syncedAt),focus);
       }
     }
     if (page==='Main.dc.html') master=projectProductOrders(master,focus);
@@ -458,7 +501,11 @@ export function service({directory,providers=connections(),client=providers.sour
         const base=await workspace();
         const master=financeSource?await financeSource(base):base;
         const {facts:warehouse}=warehouseProjection(master);
-        return send(200,scopeWarehouse({...(url.searchParams.get('module')==='finance'?master:base),warehouse,finance:financeProjection(master,warehouse)},productFocus(url.searchParams)));
+        const financeModule=url.searchParams.get('module')==='finance';
+        const focus=productFocus(url.searchParams);
+        const finance=financeProjection(master,warehouse);
+        return send(200,scopeWarehouse({...(financeModule?master:base),warehouse,
+          finance:financeModule ? withFinanceBaselines(finance,focus,master.syncedAt) : finance},focus));
       }
       if (req.method==='GET' && (path==='/' || path==='/system')) {
         res.writeHead(302,{Location:'/system/'});return res.end();

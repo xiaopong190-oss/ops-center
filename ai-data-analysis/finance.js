@@ -1,4 +1,5 @@
 import {productDrillUrl} from './product-scope.mjs';
+import {compareFinanceRevision, financeReviewCostGaps, financeReviewKey} from './finance-reconciliation.mjs';
 /**
  * Finance Command Dashboard Controller (ES Module)
  * Connects shared ledger projection (`summarize` from ./finance-ledger.mjs),
@@ -1871,6 +1872,54 @@ function persistAi() {
   saveAiState(state.aiState);
 }
 
+function financeReviewFactsMarkup(snap) {
+  if (!snap?.review) return '';
+  const {comparison,costGaps} = snap.review;
+  const currency = snap.scope.currency;
+  const money = value=>escapeHtml(formatCurrency(value,currency));
+  const margin = value=>value===null ? '—' : formatPct(value,2);
+  const gaps = Object.entries(costGaps).map(([fee,rows])=>{
+    const zeros=rows.filter(row=>row.status==='零值待核').length;
+    const label=auditAccounts[fee]+'待核';
+    return rows.length ? `<button type="button" class="ledger-link" data-review-cost-gap="${fee}">${label} ${rows.length} 项 · 零值 ${zeros} · 缺金额 ${rows.length-zeros} · 查看凭证</button>` : `<span>${label} 0 项</span>`;
+  });
+  const currentProfit = snap.metrics['FIN.PROFIT'];
+  const facts = `<div><strong>账本核算</strong> · 当前经营利润 ${money(currentProfit?.value)}${snap.provisional?' · 暂估':''}</div>`;
+  const differences = comparison ? `<div><strong>同范围凭证归因</strong> · 经营利润 ${money(comparison.before.profit)} → ${money(comparison.after.profit)} · 利润率 ${margin(comparison.before.margin)} → ${margin(comparison.after.margin)}</div>
+    <div>凭证补账对利润的影响 ${money(comparison.backfill)} · 其他已核对凭证变动 ${money(comparison.reconciled-comparison.backfill)} · 待核差额 ${money(comparison.unattributed)}
+    ${comparison.rows.length ? '<button type="button" class="ledger-link" data-review-deltas="all">查看逐笔金额和原始凭证</button>' : ''}</div>
+    ${comparison.products.length ? `<details><summary>查看补账前后 ASIN 盈亏与利润率</summary><table><thead><tr><th>ASIN</th><th>调整前经营利润</th><th>调整后经营利润</th><th>调整前利润率</th><th>调整后利润率</th><th>补账贡献</th></tr></thead><tbody>${comparison.products.map((row,index)=>
+      `<tr><td>${comparison.rows.some(item=>item.asin===row.asin) ? `<button type="button" class="ledger-link" data-review-deltas="${index}">${escapeHtml(row.asin || unresolved)}</button>` : escapeHtml(row.asin || unresolved)}</td><td>${money(row.before.profit)}</td><td>${money(row.after.profit)}</td><td>${margin(row.before.margin)}</td><td>${margin(row.after.margin)}</td><td>${money(row.backfill)}</td></tr>`).join('')}</tbody></table></details>` : ''}`
+    : '<div class="fin-text-muted">当前范围没有可比的历史账本，历史变动原因待核。可选择同一店铺、月份和币种查看已留档的对比。</div>';
+  return `${facts}${differences}<div>${gaps.join(' · ')}</div>`;
+}
+
+function bindFinanceReviewFacts(target,snap) {
+  if (!snap?.review) return;
+  const {comparison,costGaps} = snap.review;
+  const {currency,sid} = snap.scope;
+  const kinds = {backfill:'凭证补账',correction:'凭证金额更正',new:'新增凭证入账'};
+  target.querySelectorAll('[data-review-deltas]').forEach(button=>{
+    button.onclick=()=>{
+      const product = comparison.products[button.dataset.reviewDeltas];
+      const selected = product ? comparison.rows.filter(row=>row.asin===product.asin) : comparison.rows;
+      const rows = selected.map(row=>({...row,
+        reference:row.reference+' · 凭证金额 '+formatCurrency(row.before,currency)+' → '+formatCurrency(row.after,currency),
+        status:kinds[row.kind]}));
+      showProof({rows,currency,scopeLabel:product?.asin,shopSid:sid,label:'经营利润变动',
+        expected:product ? product.profitDelta : comparison.profitDelta,
+        auditNote:'凭证行按对利润的净影响显示。费用补入扣减利润。核对差额为仍待核实的变动。'});
+    };
+  });
+  target.querySelectorAll('[data-review-cost-gap]').forEach(button=>{
+    button.onclick=()=>{
+      const fee=button.dataset.reviewCostGap;
+      showProof({rows:[...costGaps[fee]],currency,shopSid:sid,label:auditAccounts[fee]+'待核',expected:null,auditOnly:true,
+        auditNote:'零值待核和缺金额单列。点击订单号核对原始采购或头程字段。'});
+    };
+  });
+}
+
 function renderAiSection() {
   const activeStrategy = getActiveStrategy();
   $('ai-strategy-badge').textContent = `策略版本：${activeStrategy.id} (${activeStrategy.version})`;
@@ -1885,7 +1934,7 @@ function renderAiSection() {
   alerts.hidden=!snap;
   if (snap) {
     renderFinanceAlerts(alerts,state.financeAlerts,snap.scope.currency,false);
-    const preview = buildLlmPayload(snap, activeStrategy);
+    const preview = buildLlmPayload(snap, activeStrategy,{requireEvidence:true});
     $('ai-payload-meta').textContent =
       `快照 ${snap.snapshotId} · 输入 ${preview.meta.charCount}/${preview.meta.maxChars} 字符 · 样本 ${preview.meta.sampleCount}/${preview.meta.totalCount}（覆盖率 ${formatPct(preview.meta.coverageRate)}）`;
   } else {
@@ -1928,22 +1977,23 @@ function renderAiSection() {
     rawPre.textContent = '';
   }
 
+  const reviewFacts = financeReviewFactsMarkup(snap);
   const unitAlert = snap?.unitContributionWarning
     ? `<div class="fin-callout is-danger">${escapeHtml(snap.unitContributionWarning)}</div>`
     : '';
 
   if (!last) {
-    summaryBox.innerHTML = `${unitAlert}<div>点击「分析利润与成本」，系统将先锁定确定性指标快照，再通过同源 <code>POST /api/llm/responses</code> 生成利润偏差归因并逐条程序核验。</div>`;
+    summaryBox.innerHTML = `${unitAlert}${reviewFacts}<div>点击「分析利润与成本」，系统将基于账本快照生成建议并核验所引指标与费用凭证。</div>`;
     recsList.innerHTML = '';
   } else if (!last.ok) {
-    summaryBox.innerHTML = `${unitAlert}<div><strong>降级保护模式：</strong>${escapeHtml(last.error)}</div>`;
+    summaryBox.innerHTML = `${unitAlert}${reviewFacts}<div><strong>AI 请求状态：</strong>${escapeHtml(last.error)}</div>`;
     recsList.innerHTML = '';
   } else {
     const v = last.verification;
     const repair = last.rangeRepair;
     summaryBox.innerHTML = `
-      ${unitAlert}
-      <div><strong>模型（${escapeHtml(last.model)}）总体诊断：</strong>${escapeHtml(v.summary)}</div>
+      ${unitAlert}${reviewFacts}
+      <div><strong>AI 建议</strong> · ${escapeHtml(last.model)}</div>
       <div class="fin-text-muted mono" style="margin-top:6px;">
         共 ${v.stats.totalItems} 条建议 · 已核验 ${v.stats.verifiedCount} · 待核验 ${v.stats.pendingCount} · 无效指标引用 ${v.stats.invalidRefCount} · 可执行比例 ${formatPct(v.stats.actionableRate)}
       </div>
@@ -1963,15 +2013,15 @@ function renderAiSection() {
         const interval = valid ? `${metric.label} ${format(min)} 至 ${format(max)}` : '区间待核验';
         return `<div class="fin-rec-card ${rec.verified ? '' : 'is-pending'}">
           <div class="fin-rec-head">
-            <strong>${escapeHtml(rec.judgment || `建议 #${idx + 1}`)}</strong>
+            <strong>${escapeHtml(evidence[0] ? `${evidence[0].asin} · ${auditAccounts[evidence[0].fee]}` : `建议 ${idx + 1}`)}</strong>
             <span class="fin-badge ${rec.verified ? 'fin-badge-live' : 'fin-badge-warn'}">${escapeHtml(rec.verificationLabel)}</span>
           </div>
-          <div><strong>建议动作：</strong>${escapeHtml(rec.action || '待补')}</div>
+          <div><strong>建议动作：</strong>${escapeHtml(rec.historicalClaim ? '历史归因需补充凭证。' : rec.action || '待补')}</div>
           <div class="fin-text-muted"><strong>适用范围：</strong>${escapeHtml(rec.scope || '待补')} · <strong>复盘日期：</strong><span class="mono">${escapeHtml(rec.reviewDate || '待补')}</span></div>
           <div class="fin-text-muted"><strong>引用指标：</strong><span class="mono">${escapeHtml((rec.metricRefs || []).join(', ') || '无')}</span></div>
           <div class="fin-text-muted"><strong>预测区间：</strong>${escapeHtml(interval)}${rec.regeneratedRange ? ' · 重生成后已核验' : ''}</div>
           ${evidence.length>1 ? `<details><summary>${evidence[0].basis==='store'?'店铺费用对应的 ASIN 明细':'ASIN 费用明细'}（${evidence.length} 项）</summary>${links}</details>` : links}
-          <div class="fin-text-muted"><strong>不确定性：</strong>${escapeHtml(rec.uncertainty || '待补')}</div>
+          <div class="fin-text-muted"><strong>不确定性：</strong>${escapeHtml(rec.historicalClaim ? '需按账本凭证核对。' : rec.uncertainty || '待补')}</div>
           ${rec.issues?.length ? `<div class="fin-text-warn" style="margin-top:4px;">核验提示：${escapeHtml(rec.issues.join('；'))}</div>` : ''}
           <div class="fin-rec-actions">
             <input type="text" class="fin-control fin-control-sm" placeholder="负责人" data-rec-owner="${idx}" value="财务负责人" style="width:110px;" />
@@ -2001,7 +2051,7 @@ function renderAiSection() {
           recsList.querySelector(`[data-rec-reason="${idx}"]`)?.value ||
           (isAdopt ? '经核验纳入执行' : '暂不执行');
         const created = createAdviceRecord({
-          recommendation: rec,
+          recommendation: {...rec,judgment:rec.costEvidence ? rec.costEvidence.asin+' · '+auditAccounts[rec.costEvidence.fee] : '待核验建议'},
           snapshot: state.latestSnapshot,
           strategyVersion: activeStrategy.id,
           owner,
@@ -2022,6 +2072,7 @@ function renderAiSection() {
     rawPre.textContent = (v.rawResponse || '')+(repair?.rawResponse ? '\n\n重新生成的原始响应\n'+repair.rawResponse : '');
   }
 
+  bindFinanceReviewFacts(summaryBox,snap);
   renderAdviceRecords();
   renderStrategyPanel();
 }
@@ -2268,7 +2319,7 @@ async function handleRunAiAnalysis(anomalyOnly=false) {
   const res = await requestFinanceAnalysis(requestedSnapshot, {
     signal:request.controller.signal,
     strategy: getActiveStrategy(),
-    requireEvidence:!anomalyOnly,
+    requireEvidence:true,
     onRegenerate:count=>{
       if (state.aiRequest!==request) return;
       state.aiBanner={level:'info',scope:request.snapshotId,text:`${count} 条建议的预测区间不合法，正在重新生成并核验…`};
@@ -2404,7 +2455,16 @@ function renderAll() {
   state.financeAlerts = financeAlertGroups(focusLines);
   renderRawFeesTable(activeLines, activeCurrency);
 
-  // Build authoritative deterministic snapshot for AI closed loop
+  // Keep the comparison in the same ledger scope as the review and the proof dialogs.
+  const scopeSid = focusedRow?.sid || state.filters.sid;
+  const baseline = fin?.reviewBaselines?.[financeReviewKey(state.filters.month,scopeSid,activeCurrency)];
+  const review = focusSummary ? {
+    comparison:compareFinanceRevision(baseline,focusLines,{sid:scopeSid},{
+      skuMatch:state.filters.sku || '',exactSku:focusedRow?.sku || '',
+      asin:state.asin===unresolved ? '' : state.asin || '',
+    }),
+    costGaps:financeReviewCostGaps(focusLines),
+  } : null;
   state.latestSnapshot = focusSummary
     ? buildAnalysisSnapshot({
         scope: {
@@ -2416,6 +2476,7 @@ function renderAll() {
         },
         summary: focusSummary,
         lines: focusLines,
+        review,
         skuRows: focusedRow ? [focusedRow] : skuRows,
         scenarioBundle: state.latestScenarios,
         alertCounts: Object.fromEntries(Object.entries(state.financeAlerts).map(([key,rows])=>[key,rows.length])),
@@ -3155,7 +3216,7 @@ function showProof({rows,currency,label,expected,split=false,showCosts=false,sco
     ['明细合计',rows.some(row=>row.amount!=null) ? covered : null],['核对差额',expected==null ? null : expected-covered]]
     .map(([name,value])=>'<div>'+name+'<strong>'+escapeHtml(fmt(value))+'</strong></div>').join('');
   const unknown=rows.filter(r=>r.amount==null).length;
-  $('proof-count').textContent=auditOnly ? auditNote || '核查范围为有正向入账销售额的订单商品行。点击订单号核对采购或头程字段。' : rows.length+' 条来源记录'+(unknown?' · '+unknown+' 条金额待补，合计仅含已知金额':'')+
+  $('proof-count').textContent=auditOnly ? auditNote || '核查范围为有正向入账销售额的订单商品行。点击订单号核对采购或头程字段。' : (auditNote ? auditNote+' ' : '')+rows.length+' 条来源记录'+(unknown?' · '+unknown+' 条金额待补，合计仅含已知金额':'')+
     (missing.length?' · 当前账本待补：'+missing.join('、'):'');
   let page=0, visibleRows=rows, pageCount=1;
   const size=40;
@@ -3202,7 +3263,8 @@ function openAuditProof(button) {
 function openReviewCostProof({sid,asin,fee,amount}) {
   const lines=getActiveCurrencyLines().filter(line=>String(line.sid)===sid && line.asin===asin &&
     (!state.focusedSkuKey || `${line.sid}::${line.sku}`===state.focusedSkuKey));
-  const rows=sourceEntries(lines,fee==='refund'?'incomeSources':'costSources').filter(row=>row.type===fee && row.asin===asin);
+  const rows=sourceEntries(lines,fee==='refund'?'incomeSources':'costSources').filter(row=>row.type===fee && (!row.asin || row.asin===asin));
+  for (const row of rows) row.asin ||= asin;
   if (fee==='refund') for (const row of rows) if (row.amount!=null) row.amount=-row.amount;
   showProof({rows,currency:state.latestSnapshot.scope.currency,label:auditAccounts[fee],expected:amount,scopeLabel:asin,shopSid:sid});
 }

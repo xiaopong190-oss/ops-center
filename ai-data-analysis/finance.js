@@ -1961,16 +1961,19 @@ function renderAiSection() {
       persistAi();
     }
   }
+  const attribution = last?.verification?.attribution;
+  const attributionPassed = attribution?.verified===true;
   const stages = [['锁定数据', snap ? [snap.scope.month === 'ALL' ? '全部月份' : snap.scope.month,
     snap.scope.sid === 'ALL' ? '全部店铺' : snap.scope.sid, snap.scope.currency, snap.scope.asin === 'ALL' ? '全部 ASIN' : snap.scope.asin].join(' · ') : '等待快照'],
-    ['模型归因', state.aiRequest ? '分析中' : last?.ok ? last.model : last ? '请求失败' : '等待分析'],
-    ['证据核验', last?.ok ? last.verification.stats.verifiedCount + ' / ' + last.verification.stats.totalItems + ' 条通过' : '等待模型结果'],
+    ['模型归因', state.aiRequest ? '分析中' : attributionPassed ? '原文凭证核验通过' : attribution ? '原文归因待核验' : last?.ok ? '旧结果待重新核验' : last ? '请求失败' : '等待分析'],
+    ['证据核验', last?.ok ? (attributionPassed ? last.verification.stats.verifiedCount : 0) + ' / ' + last.verification.stats.totalItems + ' 条通过' : '等待模型结果'],
     ['执行复盘', '采纳建议后按账期核对实际结果']];
   $('review-steps').innerHTML = stages.map(([title, detail]) => '<div><strong>'+escapeHtml(title)+'</strong><small>'+escapeHtml(detail)+'</small></div>').join('');
   const summaryBox = $('ai-summary-box');
   const recsList = $('ai-recs-list');
   const rawDetails = $('ai-raw-details');
   const rawPre = $('ai-raw-pre');
+  rawDetails.querySelector('[data-rejected-attribution]')?.remove();
   if (!last?.ok) {
     rawDetails.classList.add('fin-hidden');
     rawDetails.open = false;
@@ -1991,17 +1994,25 @@ function renderAiSection() {
   } else {
     const v = last.verification;
     const repair = last.rangeRepair;
+    const attributionRepair = last.attributionRepair;
+    const attributionNotice = attributionPassed
+      ? attributionRepair ? '模型原文归因已重生成一次并通过凭证核验。' : '模型原文归因通过凭证核验。'
+      : attribution ? '模型原文归因待核验。'+(attributionRepair ? '已重生成一次。' : '')
+        : '旧模型原文待按新版凭证规则重新核验。';
+    const verifiedCount = attributionPassed ? v.stats.verifiedCount : 0;
     summaryBox.innerHTML = `
       ${unitAlert}${reviewFacts}
       <div><strong>AI 建议</strong> · ${escapeHtml(last.model)}</div>
+      <div>${escapeHtml(attributionNotice)}${attribution?.issues?.length ? ' '+escapeHtml(attribution.issues.join('；')) : ''}${attributionRepair?.error ? ' '+escapeHtml(attributionRepair.error) : ''}</div>
       <div class="fin-text-muted mono" style="margin-top:6px;">
-        共 ${v.stats.totalItems} 条建议 · 已核验 ${v.stats.verifiedCount} · 待核验 ${v.stats.pendingCount} · 无效指标引用 ${v.stats.invalidRefCount} · 可执行比例 ${formatPct(v.stats.actionableRate)}
+        共 ${v.stats.totalItems} 条建议 · 已核验 ${verifiedCount} · 待核验 ${v.stats.totalItems-verifiedCount} · 无效指标引用 ${v.stats.invalidRefCount} · 可执行比例 ${formatPct(attributionPassed ? v.stats.actionableRate : 0)}
       </div>
       ${repair ? `<div class="fin-text-muted">已重新生成 ${repair.attempted} 条 · 通过复核 ${repair.repaired} 条${repair.error ? ' · '+escapeHtml(repair.error) : ''}</div>` : ''}
     `;
 
     recsList.innerHTML = v.items
       .map((rec, idx) => {
+        const verified = attributionPassed && rec.verified;
         const evidence = rec.costEvidenceRows || (rec.costEvidence ? [rec.costEvidence] : []);
         const links = evidence.map((item,index)=>`<div><button type="button" class="ledger-link" data-ai-cost-proof="${idx}:${index}">${escapeHtml(item.asin+' · '+auditAccounts[item.fee]+' '+formatCurrency(item.amount,snap.scope.currency)+' · 查看凭证')}</button></div>`).join('');
         const effect = rec.expectedEffect;
@@ -2011,10 +2022,10 @@ function renderAiSection() {
         const format = value => metric?.unit==='ratio' ? formatPct(value) : metric?.unit===snap.scope.currency
           ? formatCurrency(value,metric.unit) : `${value} ${metric?.unit || ''}`.trim();
         const interval = valid ? `${metric.label} ${format(min)} 至 ${format(max)}` : '区间待核验';
-        return `<div class="fin-rec-card ${rec.verified ? '' : 'is-pending'}">
+        return `<div class="fin-rec-card ${verified ? '' : 'is-pending'}">
           <div class="fin-rec-head">
             <strong>${escapeHtml(evidence[0] ? `${evidence[0].asin} · ${auditAccounts[evidence[0].fee]}` : `建议 ${idx + 1}`)}</strong>
-            <span class="fin-badge ${rec.verified ? 'fin-badge-live' : 'fin-badge-warn'}">${escapeHtml(rec.verificationLabel)}</span>
+            <span class="fin-badge ${verified ? 'fin-badge-live' : 'fin-badge-warn'}">${verified ? '已核验' : '待核验'}</span>
           </div>
           <div><strong>建议动作：</strong>${escapeHtml(rec.historicalClaim ? '历史归因需补充凭证。' : rec.action || '待补')}</div>
           <div class="fin-text-muted"><strong>适用范围：</strong>${escapeHtml(rec.scope || '待补')} · <strong>复盘日期：</strong><span class="mono">${escapeHtml(rec.reviewDate || '待补')}</span></div>
@@ -2026,7 +2037,7 @@ function renderAiSection() {
           <div class="fin-rec-actions">
             <input type="text" class="fin-control fin-control-sm" placeholder="负责人" data-rec-owner="${idx}" value="财务负责人" style="width:110px;" />
             <input type="text" class="fin-control fin-control-sm" placeholder="采纳/拒绝理由" data-rec-reason="${idx}" style="flex:1;min-width:140px;" />
-            <button type="button" class="fin-btn fin-btn-xs fin-btn-primary" data-rec-adopt="${idx}" ${rec.verified ? '' : 'disabled'}>采纳并执行</button>
+            <button type="button" class="fin-btn fin-btn-xs fin-btn-primary" data-rec-adopt="${idx}" ${verified ? '' : 'disabled'}>采纳并执行</button>
             <button type="button" class="fin-btn fin-btn-xs fin-btn-danger" data-rec-reject="${idx}">拒绝留档</button>
           </div>
         </div>`;
@@ -2045,7 +2056,7 @@ function renderAiSection() {
         const isAdopt = btn.hasAttribute('data-rec-adopt');
         const idx = Number(isAdopt ? btn.dataset.recAdopt : btn.dataset.recReject);
         const rec = v.items[idx];
-        if (isAdopt && !rec.verified) return;
+        if (isAdopt && (!attributionPassed || !rec.verified)) return;
         const owner = recsList.querySelector(`[data-rec-owner="${idx}"]`)?.value || '未指定';
         const reason =
           recsList.querySelector(`[data-rec-reason="${idx}"]`)?.value ||
@@ -2069,7 +2080,21 @@ function renderAiSection() {
     });
 
     rawDetails.classList.remove('fin-hidden');
-    rawPre.textContent = (v.rawResponse || '')+(repair?.rawResponse ? '\n\n重新生成的原始响应\n'+repair.rawResponse : '');
+    rawDetails.querySelector('summary').textContent = attributionPassed
+      ? '查看通过归因核验的模型原文' : '查看待核验模型原文';
+    rawPre.textContent = (v.rawResponse || '')+(repair?.rawResponse && !repair.error ? '\n\n重新生成的区间原文\n'+repair.rawResponse : '');
+    const rejectedRaw = attributionRepair?.rejectedRaw || (repair?.error && repair.rawResponse) || '';
+    if (rejectedRaw) {
+      const rejected = document.createElement('details');
+      rejected.dataset.rejectedAttribution='';
+      const label = document.createElement('summary');
+      label.textContent='查看被拒绝的响应（留档）';
+      const text = document.createElement('pre');
+      text.className='mono';
+      text.textContent=rejectedRaw;
+      rejected.append(label,text);
+      rawDetails.append(rejected);
+    }
   }
 
   bindFinanceReviewFacts(summaryBox,snap);
@@ -2320,14 +2345,16 @@ async function handleRunAiAnalysis(anomalyOnly=false) {
     signal:request.controller.signal,
     strategy: getActiveStrategy(),
     requireEvidence:true,
-    onRegenerate:count=>{
+    onRegenerate:(count,kind)=>{
       if (state.aiRequest!==request) return;
-      state.aiBanner={level:'info',scope:request.snapshotId,text:`${count} 条建议的预测区间不合法，正在重新生成并核验…`};
+      state.aiBanner={level:'info',scope:request.snapshotId,text:kind==='attribution'
+        ? '模型原文与原始凭证不符，正在重生成一次并复核…'
+        : `${count} 条建议的预测区间不合法，正在重新生成并核验…`};
       renderAiSection();
     },
     extraContext: anomalyOnly
       ? '按 P0/P1/P2 给简短中文诊断及最多两条核查建议。引用 FIN.ALERT.P0/P1/P2 的数值。P0 为同一已入账商品行采购及头程均异常，P1 为其中一项异常，P2 为其他账务覆盖缺项。等级以系统为准。零值待核与缺失待补均不可推算成已发生成本，也不可宣称已修复。'
-      : '用中文给出简短总结及最多两条建议。用实际 ASIN 举例说明盈利和亏损，对照引用的 SKU 利润指标。区分暂估与已确认。',
+      : '按 requiredAttribution 回传原文归因，另给最多两条建议。建议用中文，针对实际 ASIN，引用对应的盈亏指标和采购、头程费用凭证。区分暂估与已确认。',
   });
 
   if (state.aiRequest !== request) return;
@@ -2335,8 +2362,10 @@ async function handleRunAiAnalysis(anomalyOnly=false) {
   rememberFinanceAnalysis(state.aiState,requestedSnapshot.snapshotId,res);
   state.aiBanner = res.ok
     ? {
-        level: 'info',
-        text: `AI ${anomalyOnly?'异常':''}分析完成（模型 ${res.model}，已核验 ${res.verification.stats.verifiedCount}/${res.verification.stats.totalItems} 条）`,
+        level: res.verification.attribution?.verified ? 'info' : 'warn',
+        text: res.verification.attribution?.verified
+          ? `AI ${anomalyOnly?'异常':''}分析完成（模型 ${res.model}，原文归因核验通过，建议 ${res.verification.stats.verifiedCount}/${res.verification.stats.totalItems} 条已核验）`
+          : 'AI 模型原文尚未通过归因核验，建议待核验。',
       }
     : { level: 'warn', text: res.error };
   state.aiBanner.scope = requestedSnapshot.snapshotId;

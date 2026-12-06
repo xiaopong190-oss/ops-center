@@ -142,9 +142,18 @@ export function financeReviewModelFacts(reconciliation,costGaps) {
   }));
   if (!reconciliation) return {comparison:'缺少同范围的可比快照，不推断变化原因',pendingCosts};
   const {before,after,profitDelta,backfill,reconciled,unattributed,rows} = reconciliation;
+  const bookedRows = rows.filter(row=>row.kind==='backfill');
   const bookingByAccount = {};
-  for (const row of rows) {
-    if (row.kind==='backfill') bookingByAccount[row.type] = round((bookingByAccount[row.type] || 0)+row.amount);
-  }
-  return {comparison:'同范围账本凭证对比',before,after,profitDelta,backfill,bookingByAccount,reconciled,unattributed,pendingCosts};
+  for (const row of bookedRows) bookingByAccount[row.type] = round((bookingByAccount[row.type] || 0)+row.amount);
+  const vouchers = [...Map.groupBy(bookedRows,row=>row.sourceKind
+    ? key(row.sid,row.sourceKind,row.sourceId) : key(row.sid,'order',row.order)).values()];
+  const backfillOrders = vouchers.filter(([row])=>!row.sourceKind && row.order).length;
+  const backfillOther = vouchers.length-backfillOrders;
+  // The model gets short, response-local references. Original order and voucher IDs stay local.
+  const backfillEvidence = vouchers.slice(0,3).map((records,index)=>({
+    ref:'V'+(index+1),
+    impact:round(records.reduce((total,row)=>total+row.amount,0)),
+  }));
+  return {comparison:'同范围账本凭证对比',before,after,profitDelta,backfill,bookingByAccount,
+    backfillOrders,backfillOther,backfillEvidence,reconciled,unattributed,pendingCosts};
 }

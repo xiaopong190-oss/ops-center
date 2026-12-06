@@ -150,10 +150,9 @@ export function financeReviewModelFacts(reconciliation,costGaps) {
   const backfillOrders = vouchers.filter(([row])=>!row.sourceKind && row.order).length;
   const backfillOther = vouchers.length-backfillOrders;
   // The model gets short, response-local references. Original order and voucher IDs stay local.
-  const backfillEvidence = vouchers.slice(0,3).map((records,index)=>({
-    ref:'V'+(index+1),
-    impact:round(records.reduce((total,row)=>total+row.amount,0)),
-  }));
+  const backfillEvidence = Object.fromEntries(vouchers.slice(0,3).map((records,index)=>[
+    'V'+(index+1),round(records.reduce((total,row)=>total+row.amount,0)),
+  ]));
   return {comparison:'同范围账本凭证对比',before,after,profitDelta,backfill,bookingByAccount,
     backfillOrders,backfillOther,backfillEvidence,reconciled,unattributed,pendingCosts};
 }

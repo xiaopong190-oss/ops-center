@@ -385,7 +385,8 @@ export function buildLlmPayload(
   const reviewFacts = snapshot?.reviewFacts;
   const requiredAttribution = requiredFinanceAttribution(reviewFacts,snapshot?.scope?.currency || '');
   const outputSchemaHint =
-    '返回JSON:{"summary":"总体诊断",'+(requiredAttribution?'"attribution":{},':'')+'"recommendations":[{"judgment":"判断","metricRefs":["FIN.PROFIT"],"citedValues":{"FIN.PROFIT":0},"scope":"适用店铺与SKU范围",'+
+    '返回JSON:{"summary":"总体诊断",'+(requiredAttribution?'"attribution":{},':'')+'"recommendations":[{"judgment":"判断","metricRefs":["FIN.PROFIT"],"citedValues":'+
+    (requiredAttribution?'[{"id":"FIN.PROFIT","value":0}]':'{"FIN.PROFIT":0}')+',"scope":"适用店铺与SKU范围",'+
     (needsEvidence?'"evidence":{"id":"来源ID","fee":"费用字段","amount":0},"additionalEvidence":[],':'')+
     '"action":"可执行动作","requiredUnits":0,"expectedEffect":{"metricId":"FIN.CONTRIBUTION","baseline":0,"predictedMin":0,"predictedMax":0,"assumptions":["假设"],"risks":["风险"]},"reviewDate":"YYYY-MM-DD","uncertainty":"不确定性说明"}]}。预测上下限是与基线同口径的有限绝对数值，按数值从小到大，允许相等，负数也遵循同样规则。';
   const evidenceContract = needsEvidence ?
@@ -513,7 +514,7 @@ export function buildLlmPayload(
   }
 
   return {
-    payload: { input: built.input },
+    payload: { input: built.input, ...(requiredAttribution ? {format:'finance-attribution'} : {}) },
     meta: {
       charCount: built.input.length,
       maxChars: budget,
@@ -746,7 +747,13 @@ export function verifyRecommendation(item, snapshot, { requireEvidence = false }
   const reviewDate = String(item?.reviewDate || '').trim();
   const uncertainty = String(item?.uncertainty || '').trim();
   const metricRefs = Array.isArray(item?.metricRefs) ? item.metricRefs.map(String) : [];
-  const citedValues = item?.citedValues && typeof item.citedValues === 'object' ? item.citedValues : {};
+  const isCitationList = Array.isArray(item?.citedValues);
+  const citations = isCitationList ? item.citedValues.filter(row=>typeof row?.id==='string' && Object.hasOwn(row,'value')) : [];
+  const citedValues = isCitationList ? Object.fromEntries(citations.map(row=>[row.id,row.value]))
+    : item?.citedValues && typeof item.citedValues==='object' ? item.citedValues : {};
+  if (isCitationList && (citations.length!==item.citedValues.length || Object.keys(citedValues).length!==citations.length)) {
+    issues.push('引用指标存在重复或无效数值记录');
+  }
   const citation = item?.evidence;
   const selected = evidenceScope(scope);
   const wholeStore = selected.storeScope && !selected.asins.size;
@@ -877,6 +884,7 @@ export function verifyRecommendation(item, snapshot, { requireEvidence = false }
     ...item,
     judgment,
     metricRefs,
+    citedValues,
     scope,
     action,
     reviewDate,
@@ -1594,9 +1602,10 @@ function mergeAnalysisHistory(...lists) {
   for (const analysis of lists.flat()) {
     if (typeof analysis?.scopeKey !== 'string' || !analysis.scopeKey) continue;
     const prior = bySnapshot.get(analysis.scopeKey);
-    const completed = Boolean(analysis.ok && analysis.verification?.parsedOk);
-    const priorCompleted = Boolean(prior?.ok && prior.verification?.parsedOk);
-    if (!prior || completed && !priorCompleted || completed===priorCompleted &&
+    // Preserve the most recent audited raw reply even when the provider returned invalid JSON.
+    const rank = result=>result?.ok && result.verification?.attribution ? 2 : result?.ok && result.verification?.parsedOk ? 1 : 0;
+    const quality = rank(analysis), previousQuality = rank(prior);
+    if (!prior || quality>previousQuality || quality===previousQuality &&
         (analysis.savedAt || 0)>=(prior.savedAt || 0)) bySnapshot.set(analysis.scopeKey,analysis);
   }
   return [...bySnapshot.values()].sort((a,b)=>(b.savedAt || 0)-(a.savedAt || 0)).slice(0,MAX_SAVED_ANALYSES);

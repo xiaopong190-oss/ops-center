@@ -356,7 +356,7 @@ export function service({directory,providers=connections(),client=providers.sour
         const provider=providers.describe().providers.find(p=>p.id===id);
         if(!provider || (!check && (typeof params?.input!=='string'||!params.input.trim()||params.input.length>8000)))return send(400,{error:'请检查服务名或输入文本（最多 8000 字符）'});
         if(!provider.configured)return send(503,{error:provider.label+' 待配置',missing:provider.missing});
-        try{return send(200,check?await providers.check(id):await providers.generate(params.input,params.research));}
+        try{return send(200,check?await providers.check(id):await providers.generate(params.input,params.research,params.format==='finance-attribution' ? params.format : undefined));}
         catch(e){return send(502,{error:provider.label+' 请求失败，请检查连接、权限和服务配置'+(/^OpenAI HTTP \d{3}$/.test(e.message)?' · '+e.message:'')});}
       }
       await initialize();

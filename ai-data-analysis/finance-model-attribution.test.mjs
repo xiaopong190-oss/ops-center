@@ -37,7 +37,7 @@ test('raw attribution reconciles three anonymized vouchers, signed amounts and s
   const cur=snapshot(),input=packet(cur),a=input.requiredAttribution;
   assert.match(a.summary,/3 笔补账订单对利润的影响为 \$87\.16/);
   assert.match(a.summary,/采购待核 1 项零值、1 项缺金额。头程待核 2 项零值、0 项缺金额/);
-  assert.deepEqual(a.attribution.backfillEvidence.map(r=>r.impact),[43.58,21.79,21.79]);
+  assert.deepEqual(a.attribution.backfillEvidence,{V1:43.58,V2:21.79,V3:21.79});
   assert.deepEqual(a.attribution.bookingByAccount,{sales:136.4,fulfillment:-28.76,platform:-20.48});
   assert.ok(!JSON.stringify(input).includes('LOCAL-'));
   const raw=JSON.stringify(response(input)),v=parseAndVerifyAiResponse(raw,cur,{requireEvidence:true});
@@ -74,7 +74,7 @@ test('wrong receipt totals, contradicted cost gaps, unsupported advice and prose
   const cur=snapshot(),input=packet(cur),good=response(input);
   const cases=[
     JSON.stringify({...good,attribution:{...good.attribution,backfillOrders:2}}),
-    JSON.stringify({...good,attribution:{...good.attribution,backfillEvidence:[{ref:'V1',impact:87.16}]}}),
+    JSON.stringify({...good,attribution:{...good.attribution,backfillEvidence:{V1:87.16}}}),
     JSON.stringify({...good,attribution:{...good.attribution,pendingCosts:{...good.attribution.pendingCosts,head:{zero:0,missing:0}}}}),
     JSON.stringify(response(input,{action:'建议保持调价策略'})),
     '利润源于结构优化。'+JSON.stringify(good),
@@ -119,4 +119,58 @@ test('when there is no comparable snapshot the validated original states the his
   assert.equal(input.requiredAttribution.attribution.basis,'no_baseline');
   assert.match(input.requiredAttribution.summary,/缺少可比历史快照/);
   assert.equal(parseAndVerifyAiResponse(JSON.stringify(response(input)),cur).attribution.verified,true);
+});
+
+test('structured Responses API requests require the receipt facts and leave ordinary model requests unchanged',async()=>{
+  const {connections}=await import('./shared/connections.mjs');
+  const snap=snapshot(),body=buildLlmPayload(snap,undefined,{requireEvidence:true}).payload;
+  const input=JSON.parse(body.input),expected=input.requiredAttribution;
+  const recorded=[];
+  const providers=connections({OPENAI_API_KEY:'fixture-key',OPENAI_MODEL:'gpt-4.1-mini'},{
+    fetchImpl:async(url,options)=>{
+      assert.ok(url.endsWith('/v1/responses'));
+      const request=JSON.parse(options.body);
+      recorded.push(request);
+      const text=request.text ? JSON.stringify(response(input,{citedValues:[{id:'FIN.PROFIT',value:117.54}]})) : 'general answer';
+      return Response.json({status:'completed',output:[{type:'message',content:[{type:'output_text',text}]}]});
+    },
+  });
+  const answer=await providers.generate(body.input,undefined,body.format);
+  const {format}=recorded[0].text;
+  assert.equal(format.type,'json_schema');
+  assert.equal(format.strict,true);
+  assert.deepEqual(format.schema.properties.summary.enum,[expected.summary]);
+  const proof=format.schema.properties.attribution.properties;
+  assert.equal(proof.backfillOrders.minimum,3);
+  assert.equal(proof.backfill.maximum,87.16);
+  assert.deepEqual(proof.backfillEvidence.required,['V1','V2','V3']);
+  assert.equal(proof.backfillEvidence.properties.V1.minimum,43.58);
+  assert.ok(JSON.stringify(recorded[0]).includes('V1'));
+  assert.ok(!JSON.stringify(recorded[0]).includes('LOCAL-'));
+  const verified=parseAndVerifyAiResponse(answer.text,snap,{requireEvidence:true});
+  assert.equal(verified.attribution.verified,true);
+  assert.deepEqual(verified.items[0].citedValues,{'FIN.PROFIT':117.54});
+  assert.equal(verified.items[0].verified,true);
+  await providers.generate('general question');
+  assert.ok(!Object.hasOwn(recorded[1],'text'));
+});
+
+test('audited malformed responses take priority over legacy successful cache and both originals survive persistence',async()=>{
+  const {loadAiState,rememberFinanceAnalysis,saveAiState}=await import('./finance-ai.mjs');
+  const cur=snapshot();
+  const state=loadAiState(null),scopeKey='scope';
+  let data='';
+  const storage={getItem:()=>data,setItem:(_key,value)=>{data=value;}};
+  const legacy={ok:true,verification:{parsedOk:true,rawResponse:'legacy'}};
+  rememberFinanceAnalysis(state,scopeKey,legacy);
+  saveAiState(state,storage);
+  const result={ok:true,verification:parseAndVerifyAiResponse('truncated second JSON',cur),
+    attributionRepair:{verified:false,rejectedRaw:'truncated first JSON'}};
+  rememberFinanceAnalysis(state,scopeKey,result);
+  saveAiState(state,storage);
+  const restored=loadAiState(storage).analysisHistory[0];
+  assert.equal(restored.verification.parsedOk,false);
+  assert.equal(restored.verification.rawResponse,'truncated second JSON');
+  assert.equal(restored.attributionRepair.rejectedRaw,'truncated first JSON');
+  assert.equal(restored.verification.attribution.verified,false);
 });

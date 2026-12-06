@@ -50,6 +50,35 @@ function hasMissing(missingList, keyword) {
   return missingList.some((m) => String(m).toLowerCase().includes(key));
 }
 
+const evidenceFees = new Set(['purchase','head','fulfillment','platform','storage','agedStorage','ads','returns','other','refund']);
+const feeMetricCodes = Object.fromEntries([...evidenceFees].map(fee=>[`FIN.COST.${fee.toUpperCase()}`,[fee]]));
+feeMetricCodes['FIN.COST.FREIGHT']=['head','fulfillment'];
+feeMetricCodes['FIN.COST.STORAGE_TOTAL']=['storage','agedStorage'];
+feeMetricCodes['FIN.COST.AGED_STORAGE']=['agedStorage'];
+const evidenceIssue = 'ASIN 费用凭据缺失，或适用 ASIN、费用科目、引用金额与快照不符';
+
+function buildCostEvidence(lines) {
+  const products = new Map();
+  for (const line of lines) {
+    if (!line.sid || !/^[A-Z0-9]{10}$/.test(line.asin || '')) continue;
+    const sid = String(line.sid);
+    const key = JSON.stringify([sid,line.asin]);
+    if (!products.has(key)) products.set(key,{sid,asin:line.asin,fees:{},unlinked:new Set()});
+    const product = products.get(key);
+    const refunds = (line.incomeSources || []).filter(row=>row.type==='refund');
+    for (const row of [...(line.costSources || []),...refunds]) {
+      if (!evidenceFees.has(row.type) || row.asin && row.asin!==line.asin || !Number.isFinite(row.amount)) continue;
+      if (!row.order && !(row.sourceKind && row.sourceId)) product.unlinked.add(row.type);
+      product.fees[row.type] = (product.fees[row.type] || 0) + (row.type==='refund' ? -row.amount : row.amount);
+    }
+  }
+  return [...products.values()].map(({sid,asin,fees,unlinked})=>{
+    const known = Object.entries(fees).filter(([fee,value])=>!unlinked.has(fee) && value!==0);
+    return {sid,asin,fees:Object.fromEntries(known.map(([fee,value])=>[fee,round(value,4)])),
+      impact:known.reduce((total,[,value])=>total+Math.abs(value),0)};
+  }).filter(row=>row.impact>0).sort((a,b)=>b.impact-a.impact).map(({sid,asin,fees},index)=>({id:`A${index+1}`,sid,asin,fees}));
+}
+
 /**
  * Step 1: Build deterministic metric snapshot before calling any LLM.
  */
@@ -259,6 +288,7 @@ export function buildAnalysisSnapshot({
     missingFields,
     sourceRefs: allRefs,
     metrics,
+    costEvidence: buildCostEvidence(lines || []),
     anomalySamples: normalizedRows,
     unitContributionViable: baseScenario ? Boolean(baseScenario.volume?.viable) : true,
     unitContributionWarning: baseScenario?.volume?.warning || null,
@@ -279,7 +309,7 @@ export function buildAnalysisSnapshot({
 export function buildLlmPayload(
   snapshot,
   strategy = DEFAULT_STRATEGY_VERSION,
-  { maxChars = MAX_LLM_INPUT_CHARS, extraContext = '' } = {},
+  { maxChars = MAX_LLM_INPUT_CHARS, extraContext = '', repair, requireEvidence = false } = {},
 ) {
   const budget = Math.max(1200, Math.min(MAX_LLM_INPUT_CHARS, toNum(maxChars, MAX_LLM_INPUT_CHARS)));
   const allSamples = Array.isArray(snapshot?.anomalySamples) ? snapshot.anomalySamples : [];
@@ -323,8 +353,15 @@ export function buildLlmPayload(
     }
   }
 
+  const citedIds = new Set((repair || []).map(item=>item.evidenceId).filter(Boolean));
+  const costEvidence = (snapshot?.costEvidence || []).filter((item,index)=>index<8 || citedIds.has(item.id));
+  const needsEvidence = requireEvidence && costEvidence.length;
   const outputSchemaHint =
-    '返回JSON:{"summary":"总体诊断","recommendations":[{"judgment":"判断","metricRefs":["FIN.PROFIT"],"citedValues":{"FIN.PROFIT":0},"scope":"适用店铺与SKU范围","action":"可执行动作","requiredUnits":0,"expectedEffect":{"metricId":"FIN.CONTRIBUTION","baseline":0,"predictedMin":0,"predictedMax":0,"assumptions":["假设"],"risks":["风险"]},"reviewDate":"YYYY-MM-DD","uncertainty":"不确定性说明"}]}';
+    '返回JSON:{"summary":"总体诊断","recommendations":[{"judgment":"判断","metricRefs":["FIN.PROFIT"],"citedValues":{"FIN.PROFIT":0},"scope":"适用店铺与SKU范围",'+
+    (needsEvidence?'"evidence":{"id":"来源ID","fee":"费用字段","amount":0},':'')+
+    '"action":"可执行动作","requiredUnits":0,"expectedEffect":{"metricId":"FIN.CONTRIBUTION","baseline":0,"predictedMin":0,"predictedMax":0,"assumptions":["假设"],"risks":["风险"]},"reviewDate":"YYYY-MM-DD","uncertainty":"不确定性说明"}]}。预测上下限是与基线同口径的有限绝对数值，按数值从小到大，允许相等，负数也遵循同样规则。';
+  const evidenceContract = needsEvidence ?
+    '每条建议必须包括 evidence:{"id":"A1","fee":"purchase","amount":0}。三个字段取自同一 costEvidence 记录。scope 必须包含记录中的 ASIN，建议须针对该 ASIN 和费用，不能用店铺合计冒充单品数据。' : undefined;
 
   const buildInputString = (sampleLimit, includeRefsCount) => {
     const picked = allSamples.slice(0, sampleLimit).map((s) => ({
@@ -371,6 +408,9 @@ export function buildLlmPayload(
         coverageRate,
       },
       anomalySamples: picked,
+      costEvidence: costEvidence.length ? costEvidence : undefined,
+      evidenceContract,
+      repair: repair?.length ? {items:repair, rule:'仅重新生成 items 中的建议。为每项重新估计区间，不得仅对调旧数。保留该项的指标和已核实证据，每条回传对应的数字 repairSlot。'} : undefined,
       extraContext: extraContext ? String(extraContext).slice(0, 400) : undefined,
       outputContract: outputSchemaHint,
     };
@@ -405,6 +445,9 @@ export function buildLlmPayload(
       snapshotId: snapshot?.snapshotId || '',
       scope: snapshot?.scope || {},
       totals: compactMetrics,
+      costEvidence: costEvidence.length ? costEvidence : undefined,
+      evidenceContract,
+      repair: repair?.length ? {items:repair, rule:'重新估计区间，每条回传对应的数字 repairSlot。'} : undefined,
       sampleStats: {
         totalCount,
         sampleCount: 0,
@@ -415,7 +458,8 @@ export function buildLlmPayload(
     };
     const minimalStr = JSON.stringify(minimal);
     built = {
-      input: minimalStr.slice(0, budget),
+      input: minimalStr.length <= budget ? minimalStr : JSON.stringify({task:minimal.task,snapshotId:minimal.snapshotId.slice(0,120),
+        totals:compactMetrics,outputContract:'按财务快照返回 JSON。预测区间为从小到大的有限数值。'}),
       sampleCount: 0,
       totalCount,
       coverageRate: totalCount === 0 ? 1 : 0,
@@ -438,7 +482,38 @@ export function buildLlmPayload(
 /**
  * Step 2b: Call same-origin POST /api/llm/responses with timeout & graceful fallback.
  */
-export async function requestFinanceAnalysis(
+export async function requestFinanceAnalysis(snapshot, options = {}) {
+  const first = await requestFinanceAnalysisOnce(snapshot, options);
+  if (!first.ok || options.signal?.aborted || options.regenerateInvalidRange === false) return first;
+  const items = first.verification.items;
+  const repair = items.flatMap((item,index)=>item.predictionRangeInvalid ? [{
+    repairSlot:index+1,
+    metricId: snapshot?.metrics?.[item.expectedEffect?.metricId] ? item.expectedEffect.metricId : undefined,
+    evidenceId:item.costEvidence?.id,
+    fee:item.costEvidence?.fee,
+    action:item.action.slice(0,100),
+  }] : []).slice(0,2);
+  if (!repair.length) return first;
+
+  options.onRegenerate?.(repair.length);
+  const retry = await requestFinanceAnalysisOnce(snapshot,{...options,repair});
+  if (options.signal?.aborted) return retry;
+  const replacements = new Map();
+  if (retry.ok) {
+    for (const target of repair) {
+      const matches=retry.verification.items.filter(item=>item.repairSlot===target.repairSlot);
+      const item=matches[0];
+      if (matches.length!==1 || !item.verified || target.metricId && item.expectedEffect.metricId!==target.metricId ||
+          target.evidenceId && (item.costEvidence?.id!==target.evidenceId || item.costEvidence?.fee!==target.fee)) continue;
+      replacements.set(target.repairSlot-1,{...item,id:items[target.repairSlot-1].id,regeneratedRange:true});
+    }
+  }
+  const checkedItems=items.map((item,index)=>replacements.get(index) || item);
+  return {...first,verification:{...first.verification,items:checkedItems,stats:recommendationStats(checkedItems)},
+    rangeRepair:{attempted:repair.length,repaired:replacements.size,rawResponse:retry.rawText,error:retry.error}};
+}
+
+async function requestFinanceAnalysisOnce(
   snapshot,
   {
     strategy = DEFAULT_STRATEGY_VERSION,
@@ -446,10 +521,12 @@ export async function requestFinanceAnalysis(
     fetchImpl = typeof fetch === 'function' ? fetch : null,
     timeoutMs = 75000,
     extraContext = '',
+    repair,
+    requireEvidence = false,
     signal,
   } = {},
 ) {
-  const { payload, meta } = buildLlmPayload(snapshot, strategy, { extraContext });
+  const { payload, meta } = buildLlmPayload(snapshot, strategy, { extraContext, repair, requireEvidence });
 
   if (typeof fetchImpl !== 'function') {
     return {
@@ -496,7 +573,7 @@ export async function requestFinanceAnalysis(
     const data = await response.json();
     const rawText = typeof data?.text === 'string' ? data.text : JSON.stringify(data ?? {});
     const model = data?.model || 'unknown';
-    const verification = parseAndVerifyAiResponse(rawText, snapshot);
+    const verification = parseAndVerifyAiResponse(rawText, snapshot, { requireEvidence });
 
     return {
       ok: true,
@@ -563,7 +640,35 @@ function isValidDateString(str) {
 /**
  * Step 3a: Programmatically verify a single recommendation against the snapshot.
  */
-export function verifyRecommendation(item, snapshot) {
+function predictionNumber(value) {
+  return (typeof value==='number' || typeof value==='string' && value.trim()) ? toNum(value) : null;
+}
+
+function ledgerCostEvidence(snapshot, scope, metricRefs, citedValues) {
+  const costs = (snapshot?.costEvidence || []);
+  const fees = new Set(metricRefs.flatMap(id=>{
+    const metric=snapshot?.metrics?.[id];
+    const cited=predictionNumber(citedValues?.[id]);
+    return Object.hasOwn(feeMetricCodes,id) && !metric?.missing && Number.isFinite(metric?.value) &&
+      cited!==null && Math.abs(cited-metric.value)<=0.005 ? feeMetricCodes[id] : [];
+  }));
+  if (!fees.size) return [];
+
+  const asins = new Set(scope.toUpperCase().match(/\b(?:B[A-Z0-9]{9}|\d{10})\b/g) || []);
+  const skuSamples = (snapshot.anomalySamples || []).filter(sample=>sample.asin && metricRefs.includes(sample.metricId));
+  const sid = /(?:\bSID\s*[:：]?\s*|店铺\s*[:：]?\s*)(\d{1,12})\b/i.exec(scope)?.[1];
+  const storeScope = /全店|整体店铺|全部\s*SKU|SKU\s*全部|all\s+sku/i.test(scope);
+  const wholeStore = !asins.size && !skuSamples.length && storeScope;
+  return costs.filter(product=>{
+    if (sid && product.sid!==sid || asins.size && !asins.has(product.asin)) return false;
+    if (skuSamples.length) return skuSamples.some(sample=>String(sample.sid)===product.sid && sample.asin===product.asin);
+    return wholeStore || asins.has(product.asin);
+  }).flatMap(product=>[...fees].filter(fee=>Object.hasOwn(product.fees,fee)).map(fee=>({
+    id:product.id,sid:product.sid,asin:product.asin,fee,amount:product.fees[fee],basis:storeScope?'store':'asin',
+  }))).sort((a,b)=>Math.abs(b.amount)-Math.abs(a.amount)).slice(0,12);
+}
+
+export function verifyRecommendation(item, snapshot, { requireEvidence = false } = {}) {
   const metrics = snapshot?.metrics || {};
   const issues = [];
   const invalidRefs = [];
@@ -575,6 +680,16 @@ export function verifyRecommendation(item, snapshot) {
   const reviewDate = String(item?.reviewDate || '').trim();
   const uncertainty = String(item?.uncertainty || '').trim();
   const metricRefs = Array.isArray(item?.metricRefs) ? item.metricRefs.map(String) : [];
+  const citedValues = item?.citedValues && typeof item.citedValues === 'object' ? item.citedValues : {};
+  const citation = item?.evidence;
+  const match = snapshot?.costEvidence?.find(e=>e.id===citation?.id);
+  const amount = match && Object.hasOwn(match.fees,citation?.fee) ? match.fees[citation.fee] : null;
+  const exactEvidence = Number.isFinite(amount) && predictionNumber(citation.amount)!==null &&
+    Math.abs(Number(citation.amount)-amount)<=0.005 && scope.toUpperCase().includes(match.asin)
+    ? {id:match.id,sid:match.sid,asin:match.asin,fee:citation.fee,amount} : null;
+  const costEvidenceRows = citation==null && requireEvidence ? ledgerCostEvidence(snapshot,scope,metricRefs,citedValues)
+    : exactEvidence ? [exactEvidence] : [];
+  const costEvidence = costEvidenceRows[0] || null;
 
   if (!judgment) issues.push('缺少判断说明');
   if (!action) issues.push('缺少建议动作');
@@ -582,6 +697,8 @@ export function verifyRecommendation(item, snapshot) {
   if (!isValidDateString(reviewDate)) issues.push('缺少有效复盘日期（YYYY-MM-DD）');
   if (!uncertainty) issues.push('缺少不确定性说明');
   if (metricRefs.length === 0) issues.push('未引用任何快照指标 ID');
+  const evidenceInvalid = (requireEvidence && Boolean(snapshot?.costEvidence?.length) || citation!=null) && !costEvidence;
+  if (evidenceInvalid) issues.push(evidenceIssue);
 
   // Verify every metricRef exists in snapshot
   for (const refId of metricRefs) {
@@ -594,8 +711,6 @@ export function verifyRecommendation(item, snapshot) {
   }
 
   // Verify citedValues match snapshot numbers within rounding tolerance
-  const citedValues =
-    item?.citedValues && typeof item.citedValues === 'object' ? item.citedValues : {};
   for (const [refId, citedRaw] of Object.entries(citedValues)) {
     if (!Object.prototype.hasOwnProperty.call(metrics, refId)) {
       if (!invalidRefs.includes(refId)) {
@@ -632,14 +747,15 @@ export function verifyRecommendation(item, snapshot) {
 
   // Verify expectedEffect baseline matches snapshot if provided
   const effect = item?.expectedEffect;
+  const min = predictionNumber(effect?.predictedMin), max = predictionNumber(effect?.predictedMax);
+  const predictionRangeInvalid = min===null || max===null || min>max;
   if (!effect || typeof effect !== 'object' || Array.isArray(effect)) {
     issues.push('缺少预期效果结构');
   } else {
-    if (!effect.metricId || !['baseline','predictedMin','predictedMax'].every(key =>
-      (typeof effect[key] === 'number' || (typeof effect[key] === 'string' && effect[key].trim() !== '')) &&
-      Number.isFinite(Number(effect[key])))) {
+    if (!effect.metricId || predictionNumber(effect.baseline)===null || min===null || max===null) {
       issues.push('预期效果缺少指标、有效基线或预测范围');
-    } else if (Number(effect.predictedMin) > Number(effect.predictedMax)) {
+    }
+    if (min!==null && max!==null && min>max) {
       issues.push('预期效果预测下限高于上限');
     }
     if (effect.metricId && !Object.prototype.hasOwnProperty.call(metrics, effect.metricId)) {
@@ -650,7 +766,9 @@ export function verifyRecommendation(item, snapshot) {
     } else if (effect.metricId && effect.baseline !== undefined && effect.baseline !== null) {
       const snapVal = toNum(metrics[effect.metricId]?.value, null);
       const baseVal = toNum(effect.baseline, null);
-      if (snapVal !== null && baseVal !== null) {
+      if (metrics[effect.metricId]?.missing || snapVal===null) {
+        issues.push(`预期效果指标 ${effect.metricId} 缺少可核验的基线`);
+      } else if (baseVal !== null) {
         const tol = Math.max(0.01, Math.abs(snapVal) * 0.005);
         if (Math.abs(baseVal - snapVal) > tol) {
           numberMismatches.push({
@@ -683,20 +801,23 @@ export function verifyRecommendation(item, snapshot) {
     action,
     reviewDate,
     uncertainty,
+    predictionRangeInvalid,
+    costEvidence,
+    costEvidenceRows,
     verificationStatus: verified ? 'verified' : 'pending_verification',
     verificationLabel: verified ? '已核验' : '待核验',
     verified,
     issues,
     invalidRefs,
     numberMismatches,
-    actionable: Boolean(action && scope && isValidDateString(reviewDate) && invalidRefs.length === 0),
+    actionable: Boolean(action && scope && isValidDateString(reviewDate) && invalidRefs.length === 0 && !predictionRangeInvalid && !evidenceInvalid),
   };
 }
 
 /**
  * Step 3b: Parse raw LLM response and verify every recommendation; always preserve rawResponse.
  */
-export function parseAndVerifyAiResponse(rawText, snapshot) {
+export function parseAndVerifyAiResponse(rawText, snapshot, options) {
   const parsed = extractJsonBlock(rawText);
   if (!parsed || !Array.isArray(parsed.recommendations)) {
     return {
@@ -716,10 +837,20 @@ export function parseAndVerifyAiResponse(rawText, snapshot) {
   }
 
   const items = parsed.recommendations.map((rec, idx) => ({
-    id: rec.id || `rec-${idx + 1}`,
-    ...verifyRecommendation(rec, snapshot),
+    ...verifyRecommendation(rec, snapshot, options),
+    id: rec?.id || `rec-${idx + 1}`,
   }));
 
+  return {
+    parsedOk: true,
+    summary: String(parsed.summary || ''),
+    rawResponse: String(rawText ?? ''),
+    items,
+    stats: recommendationStats(items),
+  };
+}
+
+function recommendationStats(items) {
   const totalItems = items.length;
   const verifiedCount = items.filter((i) => i.verified).length;
   const pendingCount = totalItems - verifiedCount;
@@ -729,19 +860,23 @@ export function parseAndVerifyAiResponse(rawText, snapshot) {
   const actionableCount = items.filter((i) => i.actionable).length;
 
   return {
-    parsedOk: true,
-    summary: String(parsed.summary || ''),
-    rawResponse: String(rawText ?? ''),
-    items,
-    stats: {
-      totalItems,
-      verifiedCount,
-      pendingCount,
-      invalidRefCount: items.reduce((s, i) => s + i.invalidRefs.length, 0),
-      numericErrorRate: totalItems > 0 ? round(invalidRefItems / totalItems, 4) : 0,
-      actionableRate: totalItems > 0 ? round(actionableCount / totalItems, 4) : 0,
-    },
+    totalItems,
+    verifiedCount,
+    pendingCount,
+    invalidRefCount: items.reduce((s, i) => s + i.invalidRefs.length, 0),
+    numericErrorRate: totalItems > 0 ? round(invalidRefItems / totalItems, 4) : 0,
+    actionableRate: totalItems > 0 ? round(actionableCount / totalItems, 4) : 0,
   };
+}
+
+export function recheckFinanceCostEvidence(verification, snapshot) {
+  const items = verification.items.map(item=>{
+    if (item.evidence==null && !Object.hasOwn(item,'costEvidenceRows') && item.issues?.includes(evidenceIssue)) {
+      return verifyRecommendation(item,snapshot,{requireEvidence:true});
+    }
+    return item;
+  });
+  return items.some((item,index)=>item!==verification.items[index]) ? {...verification,items,stats:recommendationStats(items)} : verification;
 }
 
 /**

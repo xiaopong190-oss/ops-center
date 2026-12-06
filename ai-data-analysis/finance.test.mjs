@@ -22,6 +22,7 @@ import {
   buildLlmPayload,
   requestFinanceAnalysis,
   parseAndVerifyAiResponse,
+  recheckFinanceCostEvidence,
   createAdviceRecord,
   recordAdviceDecision,
   decomposeContributionVariance,
@@ -407,6 +408,87 @@ test('Switching finance scope cancels the old AI request without aborting the ne
   finishCurrent();
   assert.equal((await oldRun).status,'cancelled');
   assert.equal((await newRun).verification.summary,'12 月复盘');
+});
+
+test('Reversed prediction intervals are regenerated once and checked against the same ASIN fee and snapshot', async () => {
+  const asin = 'B000000001';
+  const line = makeLine({asin,costSources:[{type:'head',amount:3.2,order:'PRIVATE-ORDER',asin}]});
+  const summary = summarize([line]);
+  const snapshot = buildAnalysisSnapshot({snapshotId:'finance-range-2026-11',
+    scope:{month:'2026-11',sid:line.sid,currency:line.currency},summary,lines:[line]});
+  const base = {
+    judgment:'头程费用需核对',action:'检查头程费用',scope:asin,reviewDate:'2026-12-15',uncertainty:'以实际账单为准',
+    metricRefs:['FIN.PROFIT'],citedValues:{'FIN.PROFIT':summary.profit},evidence:{id:'A1',fee:'head',amount:3.2},
+    expectedEffect:{metricId:'FIN.PROFIT',baseline:summary.profit,predictedMin:-20,predictedMax:-10}
+  };
+  const reversed = {...base,action:'原区间建议',expectedEffect:{...base.expectedEffect,predictedMin:-10,predictedMax:-20}};
+  const firstResponse = JSON.stringify({summary:'维持首轮总结',recommendations:[base,reversed]});
+
+  for (const [expectedPass,feeAmount,min,max] of [[true,3.2,-25,-15], [false,99,-25,-15], [false,3.2,-15,-25]]) {
+    const repairResponse = JSON.stringify({summary:'第二轮',recommendations:[{
+      ...base,repairSlot:2,action:'重新测算头程',evidence:{...base.evidence,amount:feeAmount},
+      expectedEffect:{...base.expectedEffect,predictedMin:min,predictedMax:max}
+    }]});
+    let calls=0;
+    const res = await requestFinanceAnalysis(snapshot,{requireEvidence:true,fetchImpl:async (_url,{body})=>{
+      const packet=JSON.parse(JSON.parse(body).input);
+      assert.equal(packet.snapshotMeta.snapshotId,snapshot.snapshotId);
+      assert.equal(packet.costEvidence[0].fees.head,3.2);
+      assert.ok(!body.includes('PRIVATE-ORDER'));
+      calls++;
+      if (calls===2) {
+        assert.equal(packet.repair.items.length,1);
+        assert.equal(packet.repair.items[0].repairSlot,2);
+        assert.equal(packet.repair.items[0].evidenceId,'A1');
+      }
+      return {ok:true,json:async()=>({text:calls===1?firstResponse:repairResponse})};
+    }});
+    assert.equal(calls,2);
+    assert.equal(res.verification.summary,'维持首轮总结');
+    assert.equal(res.verification.items[0].action,base.action);
+    assert.equal(res.rangeRepair.repaired,Number(expectedPass));
+    assert.equal(res.rangeRepair.rawResponse,repairResponse);
+    assert.equal(res.verification.rawResponse,firstResponse);
+    const checked=res.verification.items[1];
+    assert.equal(checked.id,'rec-2');
+    assert.equal(checked.verified,expectedPass);
+    assert.equal(checked.actionable,expectedPass);
+    assert.equal(checked.costEvidence.asin,asin);
+    assert.equal(checked.expectedEffect.predictedMin,expectedPass?-25:-10);
+  }
+});
+
+test('A verified fee citation can be traced for a store or explicit ASIN when the model omits the evidence field', () => {
+  const asin='B000000001';
+  const other='B000000002';
+  const sid='101';
+  const lines=[
+    makeLine({sid,asin,freight:5,purchase:8,costSources:[{type:'head',amount:5,order:'A'}, {type:'purchase',amount:8,order:'A'}]}),
+    makeLine({sid,asin:other,freight:15,purchase:12,costSources:[{type:'fulfillment',amount:15,order:'B'}, {type:'purchase',amount:12,order:'B'}]}),
+  ];
+  const summary=summarize(lines);
+  const snapshot=buildAnalysisSnapshot({scope:{sid,currency:'USD'},summary,lines});
+  const base={judgment:'费用偏高',action:'核对账单',reviewDate:'2026-12-15',uncertainty:'以账单为准',
+    expectedEffect:{metricId:'FIN.PROFIT',baseline:summary.profit,predictedMin:summary.profit,predictedMax:summary.profit+5}};
+  const freight={...base,scope:'整体店铺（SKU全部，SID 101）',metricRefs:['FIN.COST.FREIGHT'],citedValues:{'FIN.COST.FREIGHT':20}};
+  const purchase={...base,scope:`ASIN ${asin}`,metricRefs:['FIN.COST.PURCHASE'],citedValues:{'FIN.COST.PURCHASE':20}};
+  const wrong={...purchase,citedValues:{'FIN.COST.PURCHASE':99}};
+  const wrongExplicit={...purchase,evidence:{id:'A2',fee:'purchase',amount:99}};
+  const raw=JSON.stringify({summary:'费用诊断',recommendations:[freight,purchase,wrong,wrongExplicit]});
+  const old=parseAndVerifyAiResponse(raw,snapshot);
+  const verification=recheckFinanceCostEvidence({...old,items:old.items.map(item=>{
+    const copy={...item};
+    delete copy.costEvidenceRows;
+    return {...copy,issues:['ASIN 费用凭据缺失，或适用 ASIN、费用科目、引用金额与快照不符']};
+  })},snapshot);
+  const [store,product,invalid,invalidExplicit]=verification.items;
+  assert.equal(verification.rawResponse,raw);
+  assert.deepEqual(store.costEvidenceRows.map(({asin,fee,amount,basis})=>[asin,fee,amount,basis]),
+    [[other,'fulfillment',15,'store'],[asin,'head',5,'store']]);
+  assert.deepEqual(product.costEvidenceRows.map(({asin,fee,amount})=>[asin,fee,amount]),[[asin,'purchase',8]]);
+  assert.equal(invalid.costEvidence,null);
+  assert.equal(parseAndVerifyAiResponse(raw,snapshot,{requireEvidence:true}).items[3].costEvidence,null);
+  assert.equal(invalidExplicit.verified,false);
 });
 
 test('Regression 5b: LLM timeout degrades gracefully; bad metric refs & number mismatches are flagged 待核验 with raw response preserved', async () => {

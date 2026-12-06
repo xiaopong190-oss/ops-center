@@ -26,6 +26,7 @@ import {
   activateStrategyVersion,
   rollbackStrategyVersion,
   loadAiState,
+  rememberFinanceAnalysis,
   saveAiState,
 } from './finance-ai.mjs';
 
@@ -1903,7 +1904,7 @@ function renderAiSection() {
   }
 
   // Analysis Summary & Verified Recommendations
-  const last = snap && state.aiState.lastAnalysis?.scopeKey === snap.snapshotId ? state.aiState.lastAnalysis : null;
+  const last = snap ? state.aiState.analysisHistory.find(item=>item.scopeKey===snap.snapshotId) : null;
   if (last?.ok && last.verification.parsedOk) {
     const checked=recheckFinanceCostEvidence(last.verification,snap);
     if (checked!==last.verification) {
@@ -2280,7 +2281,7 @@ async function handleRunAiAnalysis(anomalyOnly=false) {
 
   if (state.aiRequest !== request) return;
   state.aiRequest = null;
-  state.aiState.lastAnalysis = {...res, scopeKey:requestedSnapshot.snapshotId};
+  rememberFinanceAnalysis(state.aiState,requestedSnapshot.snapshotId,res);
   state.aiBanner = res.ok
     ? {
         level: 'info',

@@ -644,7 +644,15 @@ function predictionNumber(value) {
   return (typeof value==='number' || typeof value==='string' && value.trim()) ? toNum(value) : null;
 }
 
-function ledgerCostEvidence(snapshot, scope, metricRefs, citedValues) {
+function evidenceScope(scope) {
+  return {
+    asins: new Set(scope.toUpperCase().match(/\b(?:B[A-Z0-9]{9}|\d{10})\b/g) || []),
+    sid: /(?:\bSID\s*[:：]?\s*|店铺\s*[:：]?\s*)(\d{1,12})\b/i.exec(scope)?.[1],
+    storeScope: /全店|整体店铺|店铺整体|(?:全部|所有)\s*SKU|SKU\s*全部|all\s+sku/i.test(scope),
+  };
+}
+
+function ledgerCostEvidence(snapshot, {asins,sid,storeScope}, metricRefs, citedValues) {
   const costs = (snapshot?.costEvidence || []);
   const fees = new Set(metricRefs.flatMap(id=>{
     const metric=snapshot?.metrics?.[id];
@@ -654,10 +662,7 @@ function ledgerCostEvidence(snapshot, scope, metricRefs, citedValues) {
   }));
   if (!fees.size) return [];
 
-  const asins = new Set(scope.toUpperCase().match(/\b(?:B[A-Z0-9]{9}|\d{10})\b/g) || []);
   const skuSamples = (snapshot.anomalySamples || []).filter(sample=>sample.asin && metricRefs.includes(sample.metricId));
-  const sid = /(?:\bSID\s*[:：]?\s*|店铺\s*[:：]?\s*)(\d{1,12})\b/i.exec(scope)?.[1];
-  const storeScope = /全店|整体店铺|全部\s*SKU|SKU\s*全部|all\s+sku/i.test(scope);
   const wholeStore = !asins.size && !skuSamples.length && storeScope;
   return costs.filter(product=>{
     if (sid && product.sid!==sid || asins.size && !asins.has(product.asin)) return false;
@@ -682,13 +687,19 @@ export function verifyRecommendation(item, snapshot, { requireEvidence = false }
   const metricRefs = Array.isArray(item?.metricRefs) ? item.metricRefs.map(String) : [];
   const citedValues = item?.citedValues && typeof item.citedValues === 'object' ? item.citedValues : {};
   const citation = item?.evidence;
+  const selected = evidenceScope(scope);
+  const wholeStore = selected.storeScope && !selected.asins.size;
   const match = snapshot?.costEvidence?.find(e=>e.id===citation?.id);
   const amount = match && Object.hasOwn(match.fees,citation?.fee) ? match.fees[citation.fee] : null;
   const exactEvidence = Number.isFinite(amount) && predictionNumber(citation.amount)!==null &&
-    Math.abs(Number(citation.amount)-amount)<=0.005 && scope.toUpperCase().includes(match.asin)
-    ? {id:match.id,sid:match.sid,asin:match.asin,fee:citation.fee,amount} : null;
-  const costEvidenceRows = citation==null && requireEvidence ? ledgerCostEvidence(snapshot,scope,metricRefs,citedValues)
-    : exactEvidence ? [exactEvidence] : [];
+    Math.abs(Number(citation.amount)-amount)<=0.005 && (!selected.sid || selected.sid===match.sid) &&
+    (wholeStore || scope.toUpperCase().includes(match.asin))
+    ? {id:match.id,sid:match.sid,asin:match.asin,fee:citation.fee,amount,basis:wholeStore?'store':'asin'} : null;
+  const ledgerRows = citation==null && requireEvidence || exactEvidence && wholeStore
+    ? ledgerCostEvidence(snapshot,selected,metricRefs,citedValues) : [];
+  const costEvidenceRows = exactEvidence
+    ? [exactEvidence,...ledgerRows.filter(row=>row.id!==exactEvidence.id || row.fee!==exactEvidence.fee)]
+    : ledgerRows;
   const costEvidence = costEvidenceRows[0] || null;
 
   if (!judgment) issues.push('缺少判断说明');
@@ -871,9 +882,9 @@ function recommendationStats(items) {
 
 export function recheckFinanceCostEvidence(verification, snapshot) {
   const items = verification.items.map(item=>{
-    if (item.evidence==null && !Object.hasOwn(item,'costEvidenceRows') && item.issues?.includes(evidenceIssue)) {
-      return verifyRecommendation(item,snapshot,{requireEvidence:true});
-    }
+    if (item.costEvidence || !item.issues?.includes(evidenceIssue)) return item;
+    const checked = verifyRecommendation(item,snapshot,{requireEvidence:true});
+    if (checked.costEvidence) return checked;
     return item;
   });
   return items.some((item,index)=>item!==verification.items[index]) ? {...verification,items,stats:recommendationStats(items)} : verification;
@@ -1445,11 +1456,30 @@ export function rollbackStrategyVersion(
   return { ok: true, error: null, registry: updated };
 }
 
+const MAX_SAVED_ANALYSES = 32;
+
+function mergeAnalysisHistory(...lists) {
+  const bySnapshot = new Map();
+  for (const analysis of lists.flat()) {
+    if (typeof analysis?.scopeKey !== 'string' || !analysis.scopeKey) continue;
+    const prior = bySnapshot.get(analysis.scopeKey);
+    const completed = Boolean(analysis.ok && analysis.verification?.parsedOk);
+    const priorCompleted = Boolean(prior?.ok && prior.verification?.parsedOk);
+    if (!prior || completed && !priorCompleted || completed===priorCompleted &&
+        (analysis.savedAt || 0)>=(prior.savedAt || 0)) bySnapshot.set(analysis.scopeKey,analysis);
+  }
+  return [...bySnapshot.values()].sort((a,b)=>(b.savedAt || 0)-(a.savedAt || 0)).slice(0,MAX_SAVED_ANALYSES);
+}
+
+export function rememberFinanceAnalysis(state, scopeKey, result) {
+  state.analysisHistory = mergeAnalysisHistory(state.analysisHistory,[{...result,scopeKey,savedAt:Date.now()}]);
+}
+
 export function loadAiState(storage = typeof localStorage !== 'undefined' ? localStorage : null) {
   const fallback = {
     registry: createStrategyRegistry(),
     adviceRecords: [],
-    lastAnalysis: null,
+    analysisHistory: [],
   };
   if (!storage || typeof storage.getItem !== 'function') return fallback;
   try {
@@ -1459,7 +1489,7 @@ export function loadAiState(storage = typeof localStorage !== 'undefined' ? loca
     return {
       registry: parsed.registry?.versions?.length ? parsed.registry : createStrategyRegistry(),
       adviceRecords: Array.isArray(parsed.adviceRecords) ? parsed.adviceRecords : [],
-      lastAnalysis: parsed.lastAnalysis || null,
+      analysisHistory: mergeAnalysisHistory([parsed.lastAnalysis],Array.isArray(parsed.analysisHistory) ? parsed.analysisHistory : []),
     };
   } catch {
     return fallback;
@@ -1472,6 +1502,7 @@ export function saveAiState(
 ) {
   if (!storage || typeof storage.setItem !== 'function') return false;
   try {
+    state.analysisHistory=mergeAnalysisHistory(loadAiState(storage).analysisHistory,state.analysisHistory);
     storage.setItem(STORAGE_KEY, JSON.stringify(state));
     return true;
   } catch {

@@ -20,7 +20,11 @@ import {
   MAX_LLM_INPUT_CHARS,
   buildAnalysisSnapshot,
   buildLlmPayload,
+  loadAiState,
+  rememberFinanceAnalysis,
   requestFinanceAnalysis,
+  saveAiState,
+  STORAGE_KEY,
   parseAndVerifyAiResponse,
   recheckFinanceCostEvidence,
   createAdviceRecord,
@@ -376,6 +380,26 @@ test('Regression 5a: AI payload stays <= 8000 chars under high SKU volume while 
   assert.equal(parsedInput.sampleStats.sampleCount, meta.sampleCount);
 });
 
+test('Saving an AI review preserves each monthly snapshot and migrates the previous saved result', () => {
+  const november = 'FIN-test/2026-11/5744/GBP/ALL/ALL';
+  const december = 'FIN-test/2026-12/5744/GBP/ALL/ALL';
+  const review = rawResponse=>({ok:true,verification:{parsedOk:true,rawResponse,items:[{costEvidence:{asin:'B000000001'}}]}});
+  const values = new Map([[STORAGE_KEY,JSON.stringify({lastAnalysis:{...review('November review'),scopeKey:november}})]]);
+  const storage = {getItem:key=>values.get(key),setItem:(key,value)=>values.set(key,value)};
+  const first = loadAiState(storage);
+  const olderTab = loadAiState(storage);
+  assert.equal(first.analysisHistory.find(item=>item.scopeKey===november).verification.rawResponse,'November review');
+  rememberFinanceAnalysis(first,december,review('December review'));
+  assert.ok(saveAiState(first,storage));
+
+  rememberFinanceAnalysis(olderTab,november,{ok:false,error:'re-run failed'});
+  assert.ok(saveAiState(olderTab,storage));
+  const reloaded=loadAiState(storage);
+  assert.deepEqual(reloaded.analysisHistory.map(item=>[item.scopeKey,item.verification.rawResponse]),[
+    [december,'December review'],[november,'November review'],
+  ]);
+});
+
 test('Switching finance scope cancels the old AI request without aborting the new snapshot', async () => {
   const makeSnapshot = month => {
     const line = makeLine({month});
@@ -489,6 +513,16 @@ test('A verified fee citation can be traced for a store or explicit ASIN when th
   assert.equal(invalid.costEvidence,null);
   assert.equal(parseAndVerifyAiResponse(raw,snapshot,{requireEvidence:true}).items[3].costEvidence,null);
   assert.equal(invalidExplicit.verified,false);
+
+  const storeWithExplicit={...freight,scope:'适用于店铺整体及所有SKU',evidence:{id:'A2',fee:'head',amount:5}};
+  const crossStore={...storeWithExplicit,scope:'适用于店铺整体及所有SKU（SID 102）'};
+  const current=parseAndVerifyAiResponse(JSON.stringify({recommendations:[storeWithExplicit,crossStore]}),snapshot,{requireEvidence:true});
+  assert.equal(current.items[0].verified,true);
+  assert.deepEqual(current.items[0].costEvidenceRows.map(({asin,amount})=>[asin,amount]),[[asin,5],[other,15]]);
+  assert.equal(current.items[1].costEvidence,null);
+  const savedPending={...current,items:[{...current.items[0],costEvidence:null,costEvidenceRows:[],verified:false,
+    issues:['ASIN 费用凭据缺失，或适用 ASIN、费用科目、引用金额与快照不符']}]};
+  assert.equal(recheckFinanceCostEvidence(savedPending,snapshot).items[0].verified,true);
 });
 
 test('Regression 5b: LLM timeout degrades gracefully; bad metric refs & number mismatches are flagged 待核验 with raw response preserved', async () => {

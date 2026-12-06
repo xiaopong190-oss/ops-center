@@ -6,15 +6,15 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>领星物流履约与对账 · 立体履约工作台</title>
-  <link rel="stylesheet" href="./global-navigation.css">
   <link rel="stylesheet" href="./logistics.css">
+  <link rel="stylesheet" href="./global-navigation.css">
   <script defer src="./global-navigation.js"></script>
   <script type="module" src="./logistics.js"></script>
 </head>
 
-<body>
+<body data-ui-controls>
 
-  <div class="page-shell">
+  <div class="page-shell" data-dashboard-motion>
     <!-- 紧凑顶栏：品牌、数据源模式、关键计数与同步动作 -->
     <header class="top-bar" id="logistics-top" tabindex="-1">
       <div class="brand-group">
@@ -49,13 +49,14 @@
         <button type="button" id="btn-sync-live" class="btn btn-primary">同步真实领星</button>
         <a class="ghost-link" href="./">首页</a>
       </div>
+      <dashboard-shortcuts></dashboard-shortcuts>
     </header>
     <div data-product-navigation></div>
 
     <div id="status-banner" class="status-banner" role="status" aria-live="polite" hidden></div>
 
     <!-- 主视图切换 -->
-    <nav class="tab-bar" role="tablist" aria-label="工作台视图">
+    <nav class="tab-bar" data-ui-tabs role="tablist" aria-label="工作台视图">
       <button type="button" role="tab" id="tab-fulfillment" class="tab-btn is-active" data-tab="fulfillment"
         aria-selected="true" aria-controls="panel-fulfillment">立体履约工作台</button>
       <button type="button" role="tab" id="tab-ledger" class="tab-btn" data-tab="ledger" aria-selected="false" aria-controls="panel-ledger">履约明细</button>
@@ -71,7 +72,7 @@
     <!-- Tab 1: 立体履约工作台 -->
     <section class="tab-panel" id="panel-fulfillment" role="tabpanel" aria-labelledby="tab-fulfillment">
       <section class="hero-stage" id="hero-stage" aria-label="物流指挥中心">
-        <div class="command-heading"><div><small>OPERATIONS OVERVIEW</small><h2 id="hero-shipment-id">物流指挥中心</h2></div><label>账号 <select id="filter-account" aria-label="按账号筛选"><option value="all">全部账号</option></select></label></div>
+        <div class="command-heading"><div><small>OPERATIONS OVERVIEW</small><h2 id="hero-shipment-id">物流指挥中心</h2></div><label data-ui-fields>账号 <select id="filter-account" aria-label="按账号筛选"><option value="all">全部账号</option></select></label></div>
         <section class="module-summary" aria-label="工作台各页概况"><h3>各页概况</h3><div id="module-summary-grid"></div></section>
         <section class="orbit-overview">
           <small>TRANSPORT DISTRIBUTION</small><h3>运输状态分布</h3>
@@ -118,7 +119,7 @@
               <span class="rail-count mono" id="rail-count">0 / 0</span>
             </div>
             <p class="rail-hint">含无计划独立货件 · 支持方向键切换</p>
-            <div class="rail-filters">
+            <div class="rail-filters" data-ui-fields>
               <label>已加载货件排序 <select id="rail-sort"><option value="priority">异常优先</option><option value="id-asc">货件号 ↑</option><option value="id-desc">货件号 ↓</option><option value="updated-desc">更新时间 ↓</option><option value="updated-asc">更新时间 ↑</option></select></label>
               <label class="expense-filter"><input type="checkbox" id="filter-expense"> 仅看支出待补录 <strong id="expense-count">—</strong></label>
               <input type="search" id="filter-search" placeholder="搜索货件号 / 计划号 / 物流商…" aria-label="搜索货件">
@@ -193,13 +194,13 @@
 
     <section id="panel-ledger" class="tab-panel panel-card" role="tabpanel" aria-labelledby="tab-ledger" hidden>
       <div class="card-head"><div><span id="ledger-scope" class="section-hint"></span><h2 id="ledger-title">履约明细</h2></div><button type="button" id="ledger-return" class="btn btn-secondary btn-sm">返回工作台</button></div>
-      <div class="filter-row ledger-tools">
+      <div class="filter-row ledger-tools" data-ui-fields data-ui-filter-panel>
         <label>分类 <select id="ledger-group"><option value="receipt">收货完整性</option><option value="transport">运输进度与地点</option><option value="freight">领星实际头程</option><option value="expense">实际支出</option><option value="defect">亚马逊缺陷费</option><option value="partner">物流商配合</option></select></label>
         <label>范围 <select id="ledger-filter"></select></label>
         <label id="ledger-pending-label" hidden><input type="checkbox" id="ledger-pending"> 只看待补录</label>
         <label>查找 <input type="search" id="ledger-search" placeholder="货件号 / 店铺 / 运单 / 结算编号"></label>
       </div>
-      <div class="filter-row"><span class="section-hint">点击表头切换升降序，Shift + 点击追加排序。</span><button type="button" id="ledger-clear" class="btn btn-secondary btn-sm">重置表格</button></div>
+      <div class="filter-row" data-ui-fields><span class="section-hint">点击表头切换升降序，Shift + 点击追加排序。</span><button type="button" id="ledger-clear" class="btn btn-secondary btn-sm">重置表格</button></div>
       <p id="ledger-total" class="section-hint" aria-live="polite"></p>
       <div class="table-wrap"><table class="data-table"><thead id="ledger-head"></thead><tbody id="ledger-body"></tbody></table></div>
       <div class="filter-row ledger-pages"><button type="button" class="btn btn-secondary btn-sm" id="ledger-prev">上一页</button><span id="ledger-page"></span><button type="button" class="btn btn-secondary btn-sm" id="ledger-next">下一页</button></div>
@@ -209,7 +210,7 @@
     <section class="tab-panel" id="panel-defects" role="tabpanel" aria-labelledby="tab-defects" hidden>
       <div class="panel-card">
         <div class="card-head"><h2>亚马逊入库缺陷费 · 领星结算账单</h2><span class="section-hint" id="inbound-fee-summary"></span></div>
-        <div class="filter-row"><label>账号 <select id="inbound-fee-account"><option value="all">全部账号</option></select></label>
+        <div class="filter-row" data-ui-fields><label>账号 <select id="inbound-fee-account"><option value="all">全部账号</option></select></label>
         <label>查找费用 <input type="search" id="inbound-fee-search" placeholder="FBA 货件号 / 结算编号 / 店铺"></label></div>
         <div class="table-wrap"><table class="data-table">
           <thead><tr><th>FBA 货件号</th><th>店铺</th><th>入账日</th><th>账单金额</th><th>结算编号 / 交易行 ID</th></tr></thead>
@@ -268,7 +269,7 @@
     <section class="tab-panel" id="panel-placement" role="tabpanel" aria-labelledby="tab-placement" hidden>
       <div class="panel-card"><h2>入库配置服务费</h2>
         <p class="section-hint">近半年领星结算交易 · FBAInboundConvenienceFee · 按入账日期统计，净扣费按原币抵减冲回。</p>
-        <div class="filter-row"><input type="search" id="placement-search" aria-label="搜索配置费账单" placeholder="货件号 / 店铺 / 结算号 / 交易行"><button class="btn btn-secondary" data-home-tab="fulfillment">返回大盘</button></div>
+        <div class="filter-row" data-ui-fields><input type="search" id="placement-search" aria-label="搜索配置费账单" placeholder="货件号 / 店铺 / 结算号 / 交易行"><button class="btn btn-secondary" data-home-tab="fulfillment">返回大盘</button></div>
         <p id="placement-summary" role="status"></p>
         <div class="table-wrap"><table class="data-table"><thead><tr><th>入账日</th><th>店铺</th><th>账单关联号</th><th>货件匹配</th><th>账单原币金额</th><th>结算编号</th><th>交易行 ID</th></tr></thead><tbody id="placement-rows"></tbody></table></div>
         <div class="filter-row ledger-pages"><button class="btn btn-secondary" id="placement-prev">上一页</button><span id="placement-page"></span><button class="btn btn-secondary" id="placement-next">下一页</button></div>
@@ -278,7 +279,7 @@
       <div class="panel-card">
         <div class="card-head">
           <h2>自动月结出账与重跑</h2>
-          <div class="filter-row">
+          <div class="filter-row" data-ui-fields>
             <input type="month" id="settlement-month" value="2026-04" aria-label="选择结算月份">
             <button type="button" id="btn-run-settlement" class="btn btn-primary">生成 / 重算月结账单</button>
           </div>
@@ -321,7 +322,7 @@
       <div class="panel-card">
         <div class="card-head">
           <h2>同组物流商履约评级（同线路 / 服务等级 / 计价单位 / 币种）</h2>
-          <div class="filter-row">
+          <div class="filter-row" data-ui-fields>
             <span class="section-hint" id="rating-period">近三个月</span>
             <button type="button" id="btn-refresh-ratings" class="btn btn-secondary">刷新评级</button>
           </div>

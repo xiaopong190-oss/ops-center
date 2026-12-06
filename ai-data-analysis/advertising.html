@@ -4,13 +4,13 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>广告智控台</title>
-  <link rel="stylesheet" href="./global-navigation.css">
   <link rel="stylesheet" href="./advertising.css">
+  <link rel="stylesheet" href="./global-navigation.css">
   <script type="module" src="./advertising.js"></script>
   <script defer src="./global-navigation.js"></script>
 </head>
-<body>
-  <main id="ad-dashboard">
+<body data-ui-controls>
+  <main id="ad-dashboard" data-dashboard-motion>
     <header><div class="global-menu-heading">
       <nav class="global-nav" aria-label="全局导航">
         <button id="global-trigger" class="global-menu-trigger" type="button" popovertarget="global-panel" aria-label="全局菜单"></button>
@@ -23,11 +23,12 @@
           <a href="./logistics.html">领星物流履约与对账</a>
         </div>
       </nav>
-      <div><p class="eyebrow">ADVERTISING INTELLIGENCE</p><h1>广告智控台</h1></div></div><a href="./connections.html">数据与模型接入 ↗</a></header>
+      <div><p class="eyebrow">ADVERTISING INTELLIGENCE</p><h1>广告智控台</h1></div></div>
+    <div class="ad-header-actions"><a href="./connections.html">数据与模型接入 ↗</a><dashboard-shortcuts></dashboard-shortcuts></div></header>
     <div data-product-navigation></div>
-    <form id="scope"><label>店铺<select id="shop"></select></label><label>开始日期<input required type="date" id="start"></label><label>结束日期<input required type="date" id="end"></label><label>归因报表<select id="basis"><option value="product">广告商品表现</option><option value="keyword">关键词投放表现</option></select></label><button>应用范围</button></form>
-    <div class="tabbar" aria-label="广告视图" id="tabs"></div>
-    <section class="filters"><label>广告活动<select id="campaign"></select></label><label>广告组<select id="group"></select></label><label>关键词<select id="keyword"></select></label><button id="reset">清除层级筛选</button></section>
+    <form id="scope" data-ui-fields data-ui-filter-panel><label>店铺<select id="shop"></select></label><label>开始日期<input required type="date" id="start"></label><label>结束日期<input required type="date" id="end"></label><label>归因报表<select id="basis"><option value="product">广告商品表现</option><option value="keyword">关键词投放表现</option></select></label><button type="submit" class="ui-primary">应用范围</button></form>
+    <div class="tabbar" data-ui-tabs aria-label="广告视图" id="tabs"></div>
+    <section class="filters" data-ui-fields><label>广告活动<select id="campaign"></select></label><label>广告组<select id="group"></select></label><label>关键词<select id="keyword"></select></label><button id="reset" class="ui-quiet" type="button">清除层级筛选</button></section>
     <div id="status" role="status"></div><section id="panel"></section>
   </main>
 </body></html>

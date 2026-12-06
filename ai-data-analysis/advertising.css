@@ -337,3 +337,5 @@
 .aba-history label {display:grid;gap:3px;color:var(--muted);font-size:12px}
 .aba-history input {padding:7px;min-width:0}
 @media(max-width:620px){.diagnosis .section-head{flex-wrap:wrap}}
+
+.ad-header-actions { display:flex; align-items:center; flex-wrap:wrap; justify-content:flex-end; gap:12px; }

@@ -6,6 +6,7 @@
 <title>详细数据 · 仓库经营分析</title>
 <script>document.documentElement.dataset.warehouseUi = new URLSearchParams(location.search).get('ui') === 'v1' ? 'v1' : 'v2';</script>
 <link rel="stylesheet" href="./warehouse.css">
+<link rel="stylesheet" href="./global-navigation.css">
 <style>
 .detail-shell{max-width:1500px;width:100%;margin:auto}
 .detail-shell .wh-filter-bar{grid-template-columns:repeat(auto-fit,minmax(145px,1fr));margin:12px 0}
@@ -17,12 +18,12 @@
 .detail-pager{display:flex;align-items:center;gap:10px;margin-top:8px}
 </style>
 </head>
-<body class="wh-body">
+<body class="wh-body" data-ui-controls>
 <main class="wh-shell detail-shell fee-review age-detail">
   <nav><a href="./warehouse.html">仓库经营大屏</a></nav>
   <h1 class="wh-title" id="title">详细数据</h1>
   <p class="wh-card__desc" id="stamp" role="status">正在读取领星数据…</p>
-  <div class="wh-filter-bar" id="filters" role="group" aria-label="数据筛选">
+  <div class="wh-filter-bar" data-ui-fields data-ui-filter-panel id="filters" role="group" aria-label="数据筛选">
     <label class="wh-field"><span class="wh-field__label">店铺</span><select class="wh-select" id="shop"><option value="">全部店铺</option></select></label>
     <label class="wh-field"><span class="wh-field__label">仓库</span><select class="wh-select" id="warehouse"><option value="">全部仓库</option></select></label>
     <label class="wh-field" data-for="stock"><span class="wh-field__label">库存范围</span><select class="wh-select" id="scope"><option value="on">有在库数量</option><option value="avail">可售大于零</option><option value="all">全部记录（含在途及零库存）</option></select></label>

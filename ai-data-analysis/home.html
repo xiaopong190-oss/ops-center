@@ -4,16 +4,16 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>经营首页 · AI 数据分析系统</title>
-  <link rel="stylesheet" href="./global-navigation.css">
   <link rel="stylesheet" href="./home.css">
+  <link rel="stylesheet" href="./global-navigation.css">
   <script defer src="./global-navigation.js"></script>
   <script type="module" src="./home.js"></script>
   <script type="module" src="./logistics-home.js"></script>
   <script type="module" src="./warehouse-home.js"></script>
   <script type="module" src="./finance-home.js"></script>
 </head>
-<body>
-  <div class="page-shell">
+<body data-ui-controls>
+  <div class="page-shell" data-dashboard-motion>
     <header class="top-bar" id="home-top" tabindex="-1">
       <div class="brand-group">
         <nav class="global-nav" aria-label="全局导航">
@@ -33,32 +33,21 @@
         </div>
       </div>
 
-      <div class="toolbar">
+      <div class="toolbar" data-ui-fields>
         <label class="filter-field" for="shop-filter">
           <span>店铺筛选</span>
           <select id="shop-filter" aria-label="按店铺筛选">
             <option value="all">全部店铺</option>
           </select>
         </label>
-        <div class="home-toolbar-actions">
-          <button type="button" class="toolbar-icon" id="home-playback" aria-label="播放全部" title="播放全部" aria-controls="order-atlas home-modules">
-            <svg viewBox="0 0 24 24" aria-hidden="true">
-              <path data-icon="play" d="M8 5.5 19 12 8 18.5Z"/>
-              <path data-icon="pause" d="M9 5v14m6-14v14"/>
-            </svg>
-          </button>
+        <dashboard-shortcuts class="home-toolbar-actions" data-playback-default="paused"
+          data-playback-id="home-playback" data-playback-controls="order-atlas home-modules" data-fullscreen-id="home-fullscreen">
           <a class="toolbar-icon" href="./connections.html" aria-label="API 与模型接入" title="API 与模型接入">
             <svg viewBox="0 0 24 24" aria-hidden="true">
               <path d="M9 3v5m6-5v5M7 8h10v4a5 5 0 0 1-10 0V8m5 9v4"/>
             </svg>
           </a>
-          <button type="button" class="toolbar-icon" id="home-fullscreen" aria-label="进入全屏" title="进入全屏">
-            <svg viewBox="0 0 24 24" aria-hidden="true">
-              <path data-icon="expand" d="M9 4H4v5m11-5h5v5m0 6v5h-5m-6 0H4v-5"/>
-              <path data-icon="contract" d="M4 9h5V4m11 5h-5V4m0 16v-5h5m-11 5v-5H4"/>
-            </svg>
-          </button>
-        </div>
+        </dashboard-shortcuts>
       </div>
     </header>
 

@@ -45,6 +45,7 @@ function searchPanel(open) {
   details.open=open;
   details.append(element('summary','按 ASIN 或 SKU 联查'));
   const form=element('form');
+  form.setAttribute('data-ui-fields','');
   const input=element('input');
   input.name='q';input.required=true;input.maxLength=200;
   input.placeholder='输入完整 ASIN 或 SKU';
@@ -56,7 +57,7 @@ function searchPanel(open) {
     shop.add(new Option([item.name,item.site].filter(Boolean).join(' · '),item.sid));
   }
   shop.hidden=shop.options.length<2;
-  const submit=element('button','查找商品');
+  const submit=element('button','查找商品','ui-primary');
   form.append(input,shop,submit);
   const status=element('div',null,'pn-status');
   status.setAttribute('role','status');

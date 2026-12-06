@@ -5,6 +5,7 @@
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>超龄库存 · 仓库经营分析</title>
 <link rel="stylesheet" href="./warehouse.css">
+<link rel="stylesheet" href="./global-navigation.css">
 <script>document.documentElement.dataset.warehouseUi = new URLSearchParams(location.search).get('ui') === 'v1' ? 'v1' : 'v2';</script>
 <style>
 .aged-shell{max-width:1500px;width:100%;margin:auto}
@@ -15,12 +16,12 @@
 .aged-shell .wh-card{padding:16px}
 </style>
 </head>
-<body class="wh-body">
+<body class="wh-body" data-ui-controls>
 <main class="wh-shell aged-shell fee-review age-detail">
 <h1 class="wh-title">超龄库存明细</h1>
 <p class="wh-card__desc" id="source" role="status">正在读取超龄库存与费用…</p>
 <p>按店铺和 ASIN 汇总领星 181 天及以上库龄数量。费用取最近完整月的 MSKU 利润报表，按 ASIN 的全部关联 MSKU 汇总并保留原币。结算中心的店铺级实扣见「扣费凭证」。</p>
-<div class="wh-filter-bar" aria-label="超龄库存筛选" role="group">
+<div class="wh-filter-bar" data-ui-fields data-ui-filter-panel aria-label="超龄库存筛选" role="group">
   <label class="wh-field"><span class="wh-field__label">店铺</span><select class="wh-select" id="shop"><option value="">全部店铺</option></select></label>
   <label class="wh-field"><span class="wh-field__label">仓库</span><select class="wh-select" id="warehouse"><option value="">全部仓库</option></select></label>
   <label class="wh-field"><span class="wh-field__label">库龄段</span><select class="wh-select" id="age"><option value="">全部超龄段</option><option value="0">181–270 天</option><option value="1">271–365 天</option><option value="2">365 天以上</option></select></label>

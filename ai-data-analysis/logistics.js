@@ -523,8 +523,9 @@ function renderIsoFreightCanvas(ts = 0) {
   // The beacon follows the selected object, independent of shipment position.
   if(!journeyShipment)return;
   const beacon = journeyPoint==='origin'?p(16,40,1):journeyPoint==='transport'?p(truckX+34,70,1):p(298,96,1);
-  const pulseR = reducedMotion ? 16 : 8 + ((ts / 1400) % 1) * 20;
-  const pulseAlpha = reducedMotion ? 0.55 : Math.max(0, 0.85 - ((ts / 1400) % 1) * 0.85);
+  const still = reducedMotion || window.dashboardPlayback?.playing === false;
+  const pulseR = still ? 16 : 8 + ((ts / 1400) % 1) * 20;
+  const pulseAlpha = still ? 0.55 : Math.max(0, 0.85 - ((ts / 1400) % 1) * 0.85);
   ctx.strokeStyle = isAnom ? `rgba(244, 63, 94, ${pulseAlpha})` : `rgba(52, 211, 153, ${pulseAlpha})`;
   ctx.lineWidth = 2;
   ctx.beginPath();
@@ -536,7 +537,8 @@ function renderIsoFreightCanvas(ts = 0) {
 
 function startIsoAnimation() {
   if (isoSceneState.rafId) cancelAnimationFrame(isoSceneState.rafId);
-  if (reducedMotion) {
+  isoSceneState.rafId = null;
+  if (reducedMotion || window.dashboardPlayback?.playing === false) {
     renderIsoFreightCanvas(0);
     return;
   }
@@ -657,6 +659,16 @@ function compareLedger(group,a,b,col){
   }
   return ledgerOrder.compare(a.values[col],b.values[col]);
 }
+function sortHeading(label,col,dir,index,count) {
+  const direction=dir===1?'ascending':'descending';
+  const number=index>=0&&count>1?String(index+1):'';
+  const name=escHtml(label);
+  return '<th scope="col"'+(index===0?' aria-sort="'+direction+'"':'')+'>'+
+    '<button class="ui-sort-button" type="button" data-col="'+col+'" aria-label="排序'+name+'"'+
+    (dir?' data-sort-direction="'+direction+'"':'')+'>'+name+
+    '<span class="ui-sort-indicator" aria-hidden="true">'+number+'</span></button>';
+}
+
 function renderLedger(){
   if(!state.board)return;
   const {group,filter}=drill,rows=drillRows(group);
@@ -705,12 +717,11 @@ function renderLedger(){
     if(hideLocation && col===5)return '';
     if(group==='expense' && col===10)return '<th scope="col">操作</th>';
     const index=ledgerSort.findIndex(x=>x.col===col),dir=ledgerSort[index]?.dir;
-    const attrs=index===0?' aria-sort="'+(dir===1?'ascending':'descending')+'"':'';
+    const heading=sortHeading(name,col,dir,index,ledgerSort.length);
     const values=new Set(items.flatMap(item=>ledgerFilterValues(group,item,col)));
     if(ledgerFilters.has(col))values.add(ledgerFilters.get(col));
     const options=[...values].sort(ledgerOrder.compare).map(v=>'<option'+(ledgerFilters.get(col)===v?' selected':'')+'>'+escHtml(v)+'</option>');
-    return '<th scope="col"'+attrs+'><button type="button" data-col="'+col+'">'+name+' '+(dir?(dir===1?'↑':'↓')+(ledgerSort.length>1?index+1:''):'↕')+'</button>'+
-      '<select aria-label="筛选'+name+'" data-filter-col="'+col+'"><option value="">全部</option>'+options.join('')+'</select></th>';
+    return heading+'<select data-ui-field data-ui-field-compact aria-label="筛选'+name+'" data-filter-col="'+col+'"><option value="">全部</option>'+options.join('')+'</select></th>';
   }).join('')+'</tr>';
   document.getElementById('ledger-body').innerHTML=result.slice(drill.page*50,drill.page*50+50).map(({r,values})=>{
     const id=r.source_ref||r.id||'—';
@@ -1672,8 +1683,7 @@ function reportRows(id,rows,render,searchId){
     const index=view.sort.findIndex(s=>s.col===col),dir=view.sort[index]?.dir;
     const values=new Set(items.map(it=>it.values[col]));if(view.filters.has(col))values.add(view.filters.get(col));
     const options=[...values].sort(compareReportValue).map(v=>'<option'+(view.filters.get(col)===v?' selected':'')+'>'+escHtml(v)+'</option>').join('');
-    const arrow=dir?(dir===1?'↑':'↓')+(view.sort.length>1?String(index+1):''):'↕';
-    return '<th scope="col"'+(index===0?' aria-sort="'+(dir===1?'ascending':'descending')+'"':'')+'><button type="button" data-col="'+col+'">'+escHtml(label)+' '+arrow+'</button><select aria-label="筛选'+escHtml(label)+'" data-col="'+col+'"><option value="">全部</option>'+options+'</select></th>';
+    return sortHeading(label,col,dir,index,view.sort.length)+'<select data-ui-field data-ui-field-compact aria-label="筛选'+escHtml(label)+'" data-col="'+col+'"><option value="">全部</option>'+options+'</select></th>';
   }).join('')+'</tr>';
   view.count.textContent='匹配 '+filtered.length+' 条';
   return filtered.map(it=>it.row);
@@ -1909,16 +1919,19 @@ function bindEvents() {
   if (!reducedMotion) {
     const tiltTarget = document.getElementById('hero-tilt-target');
     tiltTarget.addEventListener('pointermove', e => {
+      if (window.dashboardPlayback?.playing === false) return;
       const rect = tiltTarget.getBoundingClientRect();
       const nx = (e.clientX - rect.left) / rect.width - 0.5;
       const ny = (e.clientY - rect.top) / rect.height - 0.5;
       tiltTarget.style.setProperty('--tilt-x', `${(-ny * 6).toFixed(2)}deg`);
       tiltTarget.style.setProperty('--tilt-y', `${(nx * 8).toFixed(2)}deg`);
     });
-    tiltTarget.addEventListener('pointerleave', () => {
+    function resetTilt() {
       tiltTarget.style.setProperty('--tilt-x', '0deg');
       tiltTarget.style.setProperty('--tilt-y', '0deg');
-    });
+    }
+    tiltTarget.addEventListener('pointerleave', resetTilt);
+    window.addEventListener('dashboardplaybackchange', event => { if (!event.detail) resetTilt(); });
   }
 
   document.addEventListener('click',event=>{
@@ -2234,6 +2247,7 @@ const sourceStatusLabels = new Map(Array.from(document.querySelectorAll('#filter
 if(!window.productFocus){
   bindEvents();
   startIsoAnimation();
+  window.addEventListener('dashboardplaybackchange', startIsoAnimation);
   refreshAll().then(openLedgerHash);
 }
 

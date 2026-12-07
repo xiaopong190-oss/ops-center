@@ -354,6 +354,7 @@ body.orbit{margin:0;padding:18px clamp(12px,2.2vw,40px) 48px}
 .track-sync{display:grid;gap:4px;font-size:12px;color:var(--muted);flex:1 1 285px;min-width:0}
 .track-sync strong{color:var(--fg2);font-weight:500}
 .track-sync span{overflow-wrap:anywhere}
+.stage-value{display:block;min-height:36px;overflow-wrap:anywhere;white-space:pre-wrap}
 .track-shell .track-nav{align-self:stretch;background:transparent;border:0;border-radius:0;border-bottom:1px solid var(--line);padding:0;gap:5px;flex-wrap:nowrap;overflow-x:auto;width:100%}
 .track-nav .tab{flex:0 0 auto;border-radius:6px 6px 0 0;border-bottom:2px solid transparent;padding:9px 14px}
 .track-nav .tab.on{background:var(--accent-bg);border-bottom-color:var(--accent);color:var(--accent-fg)}
@@ -1143,7 +1144,7 @@ function dashboardDaily(links){
 function trackerOperating(l){return (window.systemData?.trackerReports??[]).find(row=>row.sid===String(l.sid)&&row.asin===l.asin&&(!row.sku||row.sku===l.sku));}
 function linksWithOrders(series){return [...(series?.ordersByLink?.values()??[])].filter(count=>count>0).length;}
 function sharedStages(l,s){
-  if(!window.publishedSnapshotReadonly&&!l.sharedRoster){
+  if(l.sharedSections||!trackerReadOnly(l)){
     if(!l.sharedSections)return s;
     const pending={tone:'wait',label:'待登记',sub:'尚无共享阶段登记'};
     const operator=trackerOperating(l);
@@ -1163,23 +1164,6 @@ function sharedStages(l,s){
     content:Number.isFinite(report?.manual?.contentDone)?{tone:'doing',label:'已完成 '+report.manual.contentDone+' 项'}:pending,
     promo:report?.manual?.promo?{tone:'doing',label:report.manual.promo}:pending,
     reviews:Number.isFinite(report?.stage?.ratings)?{tone:'doing',label:report.stage.ratings+' 个评分',sub:Number.isFinite(report.stage.rating)?report.stage.rating+' 星':''}:pending};
-}
-function publishedStageDetails(l,view){
-  const report=trackerOperating(l),stage=report?.stage;
-  if(!stage)return '';
-  const metrics={
-    logistics:[['有效货件',report.shipmentCount,'票'],['已发货',stage.shipped,'件'],['已接收',stage.received,'件'],['FBA 可售',stage.available,'件'],['FBA 入库在途',stage.inbound,'件']],
-    content:[['页面浏览量',stage.views,'次'],['购物车占比（原值）',stage.buyBox,''],['素材已完成',report.manual?.contentDone,'项']],
-    promo:[['广告曝光',stage.impressions,'次'],['点击',stage.clicks,'次'],['广告活动记录',stage.campaigns,'条'],['搜索词记录',stage.keywords,'条'],['广告花费',stage.adSpend,stage.currency],['广告销售额',stage.adSales,stage.currency],['广告订单',stage.adOrders,'单']],
-    reviews:[['上期星级',stage.priorRating,'星'],['平均星级',stage.rating,'星'],['评分数',stage.ratings,'个'],['同步评论正文',stage.reviews,'条']],
-    perf:[['订单',stage.orders,'单'],['销量',stage.units,'件'],['销售额',stage.sales,stage.currency],['访客',stage.sessions,''],['退货',stage.returns,'件'],['毛利',stage.grossProfit,stage.currency],['周报覆盖',stage.weekly,'期']]
-  };
-  const rows=metrics[view]||metrics.perf;
-  if((view==='perf'||view==='360')&&stage.weeks?.length){
-    const c=perfCalc(l,stage.weeks);
-    for(const [label,value] of [['CVR',c.cvr],['ACoS',c.acos],['TACoS',c.tacos],['退货率',c.retRate]])rows.push([label,Number.isFinite(value)?Math.round(10000*value)/100:null,'%']);
-  }
-  return '<section class="track-card"><h2>已同步经营数据</h2><p class="hint">'+esc(stage.from)+' 至 '+esc(stage.to)+'</p><dl>'+rows.map(([label,v,unit])=>'<dt>'+esc(label)+'</dt><dd>'+(Number.isFinite(v)?esc(v)+' '+esc(unit):'待同步')+'</dd>').join('')+'</dl></section>';
 }
 function dashboardHero(L,portfolio){
   const canSummarize=hasTrackerOverview()&&state.view==='overview'&&!trackerProductFocus;
@@ -1349,9 +1333,13 @@ function teamTrend(D){
 
 /* ---------- stage views ---------- */
 const fid=(l,p)=>'f-'+l.id+'-'+p.replace(/\./g,'-');
+const trackerReadOnly=l=>window.publishedSnapshotReadonly||l.sharedRoster;
+const readonlyValue=(value,label)=>`<span class="in stage-value"${label?` aria-label="${esc(label)}"`:''}>${esc(value==null||value===''?'—':value)}</span>`;
 function inp(l,path,o){o=o||{};const v=getPath(l,path);
+  if(trackerReadOnly(l))return readonlyValue(v,o.label);
   return `<input class="in ${o.cls||''}" id="${fid(l,path)}" data-f="${path}"${productFor(l)&&['sku','name','econ.cogs','econ.price','econ.head','econ.fba','econ.commission'].includes(path)?' readonly':''}${o.kind?` data-kind="${o.kind}"`:''} type="${o.type||'text'}"${o.type==='number'?' step="any" inputmode="decimal"':''} value="${esc(v==null?'':v)}"${o.ph?` placeholder="${esc(o.ph)}"`:''}${o.label?` aria-label="${esc(o.label)}"`:''}>`;}
 function sel(l,path,opts,label,kind){const v=String(getPath(l,path));
+  if(trackerReadOnly(l))return readonlyValue(opts.find(([key])=>String(key)===v)?.[1],label);
   return `<select class="in" id="${fid(l,path)}" data-f="${path}"${productFor(l)&&['sku','name','econ.cogs','econ.price','econ.head','econ.fba','econ.commission'].includes(path)?' readonly':''}${kind?` data-kind="${kind}"`:''}${label?` aria-label="${esc(label)}"`:''}>${opts.map(([k,t])=>`<option value="${esc(k)}"${String(k)===v?' selected':''}>${esc(t)}</option>`).join('')}</select>`;}
 const fact=(label,ctl)=>`<div class="fact"><span>${label}</span>${ctl}</div>`;
 const ent=o=>Object.entries(o);
@@ -1365,6 +1353,9 @@ const trackerSections={
   reviews:['评分与评论',{avg_star:'平均星级',reviews_count:'评分数',prev_star:'上期星级',comment_rate:'留评率（原值）'}],
   perf:['销售与利润',{order_items:'订单量',volume:'销量',amount:'销售额',gross_profit:'毛利',sessions_total:'访客',return_goods_count:'退货件数'}]
 };
+function reportListingUrl(l,report){
+  return Array.isArray(report?.asins)?report.asins.find(row=>String(row.sid)===String(l.sid)&&row.asin===l.asin&&linkAsin(row.amazon_url)===l.asin)?.amazon_url:'';
+}
 function sourcePanel(l,view){
   if(!window.trackerSourceMode)return '';
   const snap=syncedReport(l),all=view==='360';
@@ -1393,8 +1384,8 @@ function sourcePanel(l,view){
     if(key==='reviews')h+=table('评论明细',['日期','星级','标题','正文'],modules.reviews,'领星评论管理未返回该 ASIN 的评论正文');
     if(key==='content'){
       const m=snap.metrics;
-      const listing=Array.isArray(report.asins)&&report.asins.find(x=>String(x.sid)===String(l.sid)&&x.asin===m.asin&&linkAsin(x.amazon_url)===m.asin);
-      if(listing)h+='<a class="btn" href="'+esc(listing.amazon_url)+'" target="_blank" rel="noopener noreferrer">查看领星关联的前台商品</a>';
+      const listing=reportListingUrl(l,report);
+      if(listing)h+='<a class="btn" href="'+esc(listing)+'" target="_blank" rel="noopener noreferrer">查看领星关联的前台商品</a>';
       const cvr=Number.isFinite(m.orders)&&m.sessions>0?(100*m.orders/m.sessions).toFixed(2)+'%':null;
       h+='<div class="facts">'+[['流量（Sessions）',m.sessions],['订单量',m.orders],['链接转化率',cvr],['平均星级',report.avg_star],['评分数',report.reviews_count]].map(([label,v])=>fact(label,'<strong>'+esc(show(v))+'</strong>')).join('')+'</div>';
     }
@@ -1681,20 +1672,7 @@ setInterval(()=>{if(!document.hidden)refreshTrackerSchedule(true);},60000);
 function stageView(L){
   if(!state.loaded)return emptyBox('正在读取共享数据…','稍等片刻。');
   if(!L.length)return state.links.some(link=>!window.trackerSourceMode||specifiedAsin(link))?emptyBox('没有符合筛选的链接','换一个运营或站点试试。'):emptyBox('暂无指定新品','运营选定店铺并录入 ASIN 后，该商品才会加入跟踪。',!window.publishedSnapshotReadonly);
-  const l=current(L);const s=sharedStages(l,derive(l));const v=state.view;
-  if(v==='360'&&syncedReport(l))return dashboard360(l);
-  if(v==='perf'&&syncedReport(l)&&(l.sharedRoster||window.publishedSnapshotReadonly)){
-    return `<section class="detail" aria-label="${esc(VIEW_NAME[v])}">${detailHead(l,perfHealth(l))}${perfView(l)}</section>`;
-  }
-  if(l.sharedRoster||window.publishedSnapshotReadonly){
-    const stages=sharedStages(l,s);
-    const stage=v==='perf'||v==='360'?{label:'领星 ASIN 日报'}:stageOf(v,stages);
-    const message=emptyBox('共享指定新品',[stage.label,stage.sub].filter(Boolean).join(' · '));
-    const report=syncedReport(l);
-    const module=v==='logistics'&&report?liveFreightView(l,s):report&&!['perf','360'].includes(v)?sourcePanel(l,v):'';
-    return detailHead(l,{tone:'wait',label:'共享名单'})+message+publishedStageDetails(l,v)+module+
-      (v==='perf'||v==='360'?dashboardHero([l]):'');
-  }
+  const l=current(L);const s=derive(l);const v=state.view;
   if(v==='360')return dashboard360(l);
   const body=v==='logistics'?(window.trackerSourceMode?liveFreightView(l,s):logisticsView(l,s)):v==='content'?content(l,s):v==='promo'?promo(l,s):v==='perf'?perfView(l):reviews(l,s);
   const detail=detailHead(l,v==='perf'?perfHealth(l):stageOf(v,s))+(v==='perf'||v==='logistics'?'':sourcePanel(l,v))+body;
@@ -1712,8 +1690,10 @@ function detailHead(l,c){
   const info=state.editInfo?`<div class="facts">${fact('SKU',inp(l,'sku'))}${window.systemData?.trackerScoped?fact('ASIN',inp(l,'asin')):''}${fact('品名',inp(l,'name'))}${fact('帐号',inp(l,'account'))}${window.systemData?fact('店铺 / 站点','<select class="in" data-shared-shop="'+esc(l.id)+'" '+(productFor(l)?'disabled':'')+'><option value="">选择店铺</option>'+window.systemData.shops.map(s=>'<option value="'+esc(s.sid)+'" '+(shopFor(l)?.sid===s.sid?'selected':'')+'>'+esc(s.name+' · '+s.site+' · '+s.sid)+'</option>').join('')+'</select>'):fact('店铺',inp(l,'store'))+fact('站点',inp(l,'site'))}${fact('负责运营',window.trackerSourceMode?ownerPicker(l):inp(l,'owner'))}${fact('计划上架日',inp(l,'launchDate',{type:'date'}))}${fact('当前问题点',inp(l,'issue',{ph:'显示在总览矩阵里'}))}</div>`:'';
   const del=l.sharedRoster||window.publishedSnapshotReadonly?'':state.delAsk===l.id?`<span class="hint">删除这条链接和它所有阶段的记录？</span><button class="btn danger" data-act="del-yes">删除</button><button class="btn" data-act="del-no">取消</button>`
     :`<button class="btn" data-act="info">${state.editInfo?'收起':'编辑信息'}</button><button class="btn" data-act="del-ask">删除</button>`;
+  const report=syncedReport(l)?.metrics?.report;
+  const url=productFor(l)?.url||reportListingUrl(l,report);
   return `<div class="panel track-detail-head"><div class="dh"><div style="display:flex;flex-direction:column;gap:4px;min-width:0">
-    <span class="t1"><span class="sku">${esc(l.sku)}</span>${productFor(l)?`<a href="${esc(productFor(l).url)}" target="_blank" rel="noopener noreferrer">${esc(l.asin)}</a>`:''}<span class="pn">${esc(l.name)}</span>${chip(c.tone,c.label)}</span>
+    <span class="t1"><span class="sku">${esc(l.sku)}</span>${url?`<a href="${esc(url)}" target="_blank" rel="noopener noreferrer">${esc(l.asin)}</a>`:''}<span class="pn">${esc(l.name||report?.item_name||'')}</span>${chip(c.tone,c.label)}</span>
     <span class="ac">${esc(acct(l))}${window.trackerSourceMode||l.owner?' · 负责运营 '+esc(ownerLabel(l)):''}${l.launchDate?' · 计划上架 '+short(l.launchDate):''}</span>
     ${l.issue&&!state.editInfo?`<span style="font-size:13px;color:var(--warn)">当前问题：${esc(l.issue)}</span>`:''}</div>
     <div class="acts">${del}</div></div>${info}</div>`;
@@ -1791,7 +1771,7 @@ function liveFreightView(l,s){
   const buttons=['全部',...new Set(ships.map(x=>x.phase))],selected=buttons.includes(freightFilter)?freightFilter:'全部';
   const visible=ships.filter(x=>selected==='全部'||x.phase===selected);
   const error=data?.error;
-  const stamp=data?.syncedAt?new Date(data.syncedAt).toLocaleString('zh-CN'):'';
+  const stamp=reportTime(data?.syncedAt);
   const summary=(label,value)=>'<div class="kpi"><span class="k">'+esc(label)+'</span><strong class="v">'+esc(data?.rows?value:'—')+'</strong></div>';
   const tableData=rows=>data?.rows?{rows}:{error:error||syncErrors.get(l.id)||'等待 Tab 同步领星货件'};
   const quantity=n=>n==null?'件数未返回':n+' 件';
@@ -1802,13 +1782,13 @@ function liveFreightView(l,s){
     return '<section class="freight-journey"><h3>'+esc(sh.id)+'</h3><small>'+esc([sh.warehouse,sh.phase].filter(Boolean).join(' · '))+'</small><ol class="freight-events">'+nodes.map(([label,date,detail,when])=>
       '<li class="'+(date?'recorded':'undated')+'"><time>'+esc(date?(when?when+' ':'')+date:'时间未返回')+'</time><i aria-hidden="true"></i><div><strong>'+label+'</strong>'+(detail?'<small>'+esc(detail)+'</small>':'')+'</div></li>').join('')+'</ol></section>';
   }).join(''):orbitDetail('货件时间线',[],tableData([]));
-  return '<div class="panel"><div class="ph"><div><h2>FBA 货件概况</h2><span class="hint">截至 '+esc(syncedReport(l)?.to||'—')+' 的近 90 天创建 · '+esc(stamp?'取数于 '+stamp:'等待同步')+'</span></div></div>'+
+  return '<div class="panel"><div class="ph"><div><h2>FBA 货件概况</h2><span class="hint">截至 '+esc(syncedReport(l)?.to||'—')+' 的近 90 天创建 · '+(stamp||'等待同步')+'</span></div></div>'+
     (error?'<p role="status">'+esc('货件更新失败：'+error)+'</p>':'')+'<div class="kpis">'+summary('有效货件',ships.length+' 票')+['待发货','在途','到仓处理中','已关闭'].map(p=>summary(p,ships.filter(x=>x.phase===p).length+' 票')).join('')+'</div></div>'+
     '<div class="panel"><div class="ph"><h2>货件列表</h2><div class="seg">'+buttons.map(b=>'<button data-act="freight-filter" data-v="'+esc(b)+'" aria-pressed="'+(b===selected)+'" class="'+(b===selected?'on':'')+'">'+esc(b)+'</button>').join('')+'</div></div>'+
     orbitDetail('货件进度',['FBA 货件号','当前状态','目的仓','发货件数','已接收件数','预计到仓','实际到仓'],tableData(visible.map(x=>[x.id,x.phase,x.warehouse,x.planned,x.received,x.eta,x.arrived])))+'</div>'+
     '<div class="panel">'+timeline+'</div>'+
     '<div class="panel">'+orbitDetail('关联发货单',['单号','货件号','运单号','状态'],syncedReport(l)?.modules?.dispatch)+'</div>'+
-    (window.publishedSnapshotReadonly?'':'<div class="panel"><button class="btn" data-act="manual-freight">'+(showManualFreight?'收起':'查看')+'手动登记货件</button></div>'+(showManualFreight?logisticsView(l,s):''));
+    (trackerReadOnly(l)?'':'<div class="panel"><button class="btn" data-act="manual-freight">'+(showManualFreight?'收起':'查看')+'手动登记货件</button></div>'+(showManualFreight?logisticsView(l,s):''));
 }
 function logisticsView(l,s){
   const all=s.SH.slice().sort((a,b)=>(PHASE_RANK[a.st.phase]-PHASE_RANK[b.st.phase])||(b.st.delay-a.st.delay)||((a.sh.etaLatest||a.sh.etaPlanned||'9').localeCompare(b.sh.etaLatest||b.sh.etaPlanned||'9'))||((b.sh.createdAt||'').localeCompare(a.sh.createdAt||'')));
@@ -1899,18 +1879,19 @@ function cfLine(label,rec,waiting){
 }
 
 function content(l,s){
-  const c=l.content;const rs=reviewState(l);
+  const c=l.content;const rs=reviewState(l);const readonly=trackerReadOnly(l);
+  const frontUrl=c.frontUrl||reportListingUrl(l,syncedReport(l)?.metrics?.report);
   const btns=role=>`<button class="btn ok-btn" data-act="rv-ok" data-role="${role}">${role==='mgr'?'主管':'总经理'}确认通过</button><button class="btn" data-act="rv-rej" data-role="${role}">退回</button>`;
-  const rj=state.rejecting===l.id+'|mgr'||state.rejecting===l.id+'|gm'?`<form class="rowform" data-form="rej"><input class="in" id="rej-note" name="note" placeholder="退回原因，例如：主图背景不是纯白" required aria-label="退回原因"><button class="btn danger" type="submit">确认退回</button><button class="btn" type="button" data-act="rv-rej-cancel">取消</button></form>`:'';
+  const rj=!readonly&&(state.rejecting===l.id+'|mgr'||state.rejecting===l.id+'|gm')?`<form class="rowform" data-form="rej"><input class="in" id="rej-note" name="note" placeholder="退回原因，例如：主图背景不是纯白" required aria-label="退回原因"><button class="btn danger" type="submit">确认退回</button><button class="btn" type="button" data-act="rv-rej-cancel">取消</button></form>`:'';
   return `<div class="panel"><div class="ph"><h2>前台链接与确认</h2>${chip(s.content.tone,s.content.label)}</div>
     <div class="itm-r">
-      <input class="in" id="${fid(l,'content.frontUrl')}" type="url" inputmode="url" data-front ${productFor(l)?'readonly':''} value="${esc(c.frontUrl)}" placeholder="粘贴亚马逊前台链接，例如 https://www.amazon.com/dp/…" aria-label="前台链接">
-      ${okUrl(c.frontUrl)?`<a class="btn" href="${esc(c.frontUrl)}" target="_blank" rel="noopener noreferrer">打开前台</a>`:''}
+      ${readonly?readonlyValue(frontUrl,'前台链接'):`<input class="in" id="${fid(l,'content.frontUrl')}" type="url" inputmode="url" data-front ${productFor(l)?'readonly':''} value="${esc(c.frontUrl)}" placeholder="粘贴亚马逊前台链接，例如 https://www.amazon.com/dp/…" aria-label="前台链接">`}
+      ${okUrl(frontUrl)?`<a class="btn" href="${esc(frontUrl)}" target="_blank" rel="noopener noreferrer">打开前台</a>`:''}
     </div>
     <div class="cfs">${cfLine('主管',c.review.mgr,rs==='mgr')}${cfLine('总经理',c.review.gm,rs==='gm')}</div>
-    ${myId()&&(rs==='mgr'||rs==='gm')?`<div class="acts">${btns(rs)}</div>`:''}${rj}
-    <p class="hint">${rs==='nourl'?'文案、图片、视频都上架后，把前台链接贴在这里，主管和总经理对着前台确认。':rs==='back'?'改好后点「重新提交」，再走一遍确认。':'链接改动后需要重新确认。'}${!myId()?' 这个页面现在认不出你的身份，确认按钮不会出现。':''}</p>
-    ${rs==='back'?'<div class="acts"><button class="btn primary" data-act="rv-resubmit">重新提交</button></div>':''}
+    ${!readonly&&myId()&&(rs==='mgr'||rs==='gm')?`<div class="acts">${btns(rs)}</div>`:''}${rj}
+    ${readonly?'':`<p class="hint">${rs==='nourl'?'文案、图片、视频都上架后，把前台链接贴在这里，主管和总经理对着前台确认。':rs==='back'?'改好后点「重新提交」，再走一遍确认。':'链接改动后需要重新确认。'}${!myId()?' 这个页面现在认不出你的身份，确认按钮不会出现。':''}</p>`}
+    ${!readonly&&rs==='back'?'<div class="acts"><button class="btn primary" data-act="rv-resubmit">重新提交</button></div>':''}
   </div>
   <div class="panel"><div class="facts">
     ${fact('计划上架日',inp(l,'launchDate',{type:'date'}))}
@@ -1921,11 +1902,11 @@ function content(l,s){
       <span class="meter"><i class="${pct===100?'full':''}" style="width:${pct}%"></i></span>
       <div class="grow">${fact('负责人',inp(l,'content.owners.'+g.key,{ph:'如 美工 阿杰'}))}${fact('截止日'+(lt?' <em>已超期</em>':''),inp(l,'content.dues.'+g.key,{type:'date'}))}</div>
       <div>${g.items.map((it,i)=>`<div class="item"><span>${it}</span>${sel(l,'content.'+g.key+'.'+i,ent(ITEM_ST),g.name+' '+it+' 状态')}</div>`).join('')}</div></div>`;}).join('')}</div>
-  <div class="panel"><h2>交付备注</h2><textarea class="in ta" id="${fid(l,'content.note')}" data-f="content.note" aria-label="交付备注" placeholder="返工原因、外包进度等">${esc(c.note)}</textarea></div>`;
+  <div class="panel"><h2>交付备注</h2>${readonly?readonlyValue(c.note,'交付备注'):`<textarea class="in ta" id="${fid(l,'content.note')}" data-f="content.note" aria-label="交付备注" placeholder="返工原因、外包进度等">${esc(c.note)}</textarea>`}</div>`;
 }
 
 function promo(l,s){
-  const p=l.promo,actual=stageActuals(l);
+  const p=l.promo,actual=stageActuals(l),readonly=trackerReadOnly(l);
   const readout=v=>'<strong class="mono">'+esc(v??'—')+'</strong>';
   const acts=p.actions.map((x,i)=>({x,i})).sort((a,b)=>(b.x.date||'').localeCompare(a.x.date||''));
   const archived=(v,title)=>`<details><summary>${esc(title)}</summary><div class="facts">${Object.entries({
@@ -1935,7 +1916,7 @@ function promo(l,s){
     '近 7 天订单':v.orders7d,'报表币种':v.currency
   }).filter(([,val])=>val!=null&&val!=='').map(([label,val])=>fact(label,readout(val))).join('')}</div>
     ${v.actions?.length?'<h4>执行动作</h4><ul>'+v.actions.map(a=>'<li>'+[a.date,a.originalPhase,a.text,a.who,ACT_ST[a.status]].filter(Boolean).map(esc).join(' · ')+'</li>').join('')+'</ul>':''}</details>`;
-  return `<section class="panel"><div class="ph"><h2>当前推广方案 · 第 ${p.history.length+1} 阶段</h2><button class="btn primary" data-act="promo-phase-add">进入下一阶段</button></div><div class="facts">
+  return `<section class="panel"><div class="ph"><h2>当前推广方案 · 第 ${p.history.length+1} 阶段</h2>${readonly?'':'<button class="btn primary" data-act="promo-phase-add">进入下一阶段</button>'}</div><div class="facts">
     ${fact('阶段名称',inp(l,'promo.name',{ph:'填写阶段名称'}))}
     ${fact('推广策略',inp(l,'promo.tactics',{ph:'填写本阶段策略'}))}
     ${fact('阶段目标',inp(l,'promo.goal',{ph:'如核心词进入前两页'}))}
@@ -1952,15 +1933,15 @@ function promo(l,s){
     ${fact('核心词自然位',inp(l,'promo.rank',{ph:'如 第 2 页'}))}
     ${fact('Vine',inp(l,'promo.vine',{ph:'如 30 件'}))}
   </div>
-  <div class="promo-actions"><h3>执行动作</h3><div class="scrollx"><table class="tbl"><thead><tr><th style="width:64px">日期</th><th>动作</th><th style="width:90px">执行人</th><th style="width:120px">状态</th><th style="width:40px"><span hidden>删除</span></th></tr></thead><tbody>
-    ${acts.length?acts.map(({x,i})=>`<tr><td class="d">${short(x.date)}</td><td>${esc(x.text)}${x.originalPhase?'<small>'+esc(x.originalPhase)+'</small>':''}</td><td style="color:var(--fg2)">${esc(x.who)}</td><td>${sel(l,'promo.actions.'+i+'.status',ent(ACT_ST),'动作状态')}</td><td><button class="x" data-act="row-del" data-list="promo.actions" data-i="${i}" aria-label="删除这条动作">×</button></td></tr>`).join(''):'<tr><td colspan="5" class="hint">还没有动作</td></tr>'}
+  <div class="promo-actions"><h3>执行动作</h3><div class="scrollx"><table class="tbl"><thead><tr><th style="width:64px">日期</th><th>动作</th><th style="width:90px">执行人</th><th style="width:120px">状态</th>${readonly?'':'<th style="width:40px"><span hidden>删除</span></th>'}</tr></thead><tbody>
+    ${acts.length?acts.map(({x,i})=>`<tr><td class="d">${short(x.date)}</td><td>${esc(x.text)}${x.originalPhase?'<small>'+esc(x.originalPhase)+'</small>':''}</td><td style="color:var(--fg2)">${esc(x.who)}</td><td>${sel(l,'promo.actions.'+i+'.status',ent(ACT_ST),'动作状态')}</td>${readonly?'':`<td><button class="x" data-act="row-del" data-list="promo.actions" data-i="${i}" aria-label="删除这条动作">×</button></td>`}</tr>`).join(''):`<tr><td colspan="${readonly?4:5}" class="hint">还没有动作</td></tr>`}
   </tbody></table></div>
-  ${rowForm('promo.actions',dateIn('date')+'<input class="in" name="text" placeholder="例如：开启 SP 自动，日预算 300" required aria-label="动作"><input class="in w-s" name="who" placeholder="执行人" aria-label="执行人">')}</div></section>
+  ${readonly?'':rowForm('promo.actions',dateIn('date')+'<input class="in" name="text" placeholder="例如：开启 SP 自动，日预算 300" required aria-label="动作"><input class="in w-s" name="who" placeholder="执行人" aria-label="执行人">')}</div></section>
   ${p.history.length||p.legacy?.length?`<section class="panel"><h2>方案记录</h2>${p.history.map((v,i)=>archived(v,'第 '+(i+1)+' 阶段'+(v.name?' · '+v.name:''))).reverse().join('')}${(p.legacy||[]).map(v=>archived(v,'原阶段方案 · '+v.name)).join('')}</section>`:''}`;
 }
 
 function reviews(l,s){
-  const r=l.reviews;const tot=r.dist.reduce((a,b)=>a+b,0);
+  const r=l.reviews;const tot=r.dist.reduce((a,b)=>a+b,0),readonly=trackerReadOnly(l);
   const plan=r.plan.map((x,i)=>({x,i})).sort((a,b)=>(a.x.date||'').localeCompare(b.x.date||''));
   const bad=r.bad.map((x,i)=>({x,i})).sort((a,b)=>(b.x.date||'').localeCompare(a.x.date||''));
   const barc=['var(--ok)','var(--ok)','var(--warn)','var(--bad)','var(--bad)'];
@@ -1975,14 +1956,14 @@ function reviews(l,s){
   <div class="two">
    <div class="panel"><h2>星级分布</h2><div class="dist">${r.dist.map((n,i)=>`<div class="dr"><span class="lb">${5-i}★</span><span class="bg"><i style="width:${tot?Math.round(n/tot*100):0}%;background:${barc[i]}"></i></span>${inp(l,'reviews.dist.'+i,{type:'number',kind:'num',label:(5-i)+' 星条数'})}</div>`).join('')}</div></div>
    <div class="panel"><h2>维护计划</h2>
-    <ul class="rows">${plan.length?plan.map(({x,i})=>`<li><span class="d">${short(x.date)}</span><span class="tx">${esc(x.text)}</span><span class="st">${sel(l,'reviews.plan.'+i+'.status',ent(ACT_ST),'计划状态')}</span><button class="x" data-act="row-del" data-list="reviews.plan" data-i="${i}" aria-label="删除这条计划">×</button></li>`).join(''):'<li class="hint">还没有计划，例如上架当天提交 Vine、订单 5 天后发送 Request a Review。</li>'}</ul>
-    ${rowForm('reviews.plan',dateIn('date')+'<input class="in" name="text" placeholder="例如：上架当天提交 Vine 30 件" required aria-label="计划内容">')}</div>
+    <ul class="rows">${plan.length?plan.map(({x,i})=>`<li><span class="d">${short(x.date)}</span><span class="tx">${esc(x.text)}</span><span class="st">${sel(l,'reviews.plan.'+i+'.status',ent(ACT_ST),'计划状态')}</span>${readonly?'':`<button class="x" data-act="row-del" data-list="reviews.plan" data-i="${i}" aria-label="删除这条计划">×</button>`}</li>`).join(''):'<li class="hint">还没有计划，例如上架当天提交 Vine、订单 5 天后发送 Request a Review。</li>'}</ul>
+    ${readonly?'':rowForm('reviews.plan',dateIn('date')+'<input class="in" name="text" placeholder="例如：上架当天提交 Vine 30 件" required aria-label="计划内容">')}</div>
   </div>
   <div class="panel"><div class="ph"><h2>差评处理</h2><span class="hint">${s.open?s.open+' 条未解决':'没有未解决的差评'}</span></div>
-   <div class="scrollx"><table class="tbl"><thead><tr><th style="width:52px">星级</th><th style="width:64px">日期</th><th>问题</th><th>处理动作</th><th style="width:110px">状态</th><th style="width:40px"><span hidden>删除</span></th></tr></thead><tbody>
-    ${bad.length?bad.map(({x,i})=>`<tr><td class="star">${esc(x.star)}★</td><td class="d">${short(x.date)}</td><td>${esc(x.issue)}</td><td>${inp(l,'reviews.bad.'+i+'.action',{ph:'回复 / 联系买家 / 反馈工厂',label:'处理动作'})}</td><td>${sel(l,'reviews.bad.'+i+'.status',ent(BAD_ST),'处理状态')}</td><td><button class="x" data-act="row-del" data-list="reviews.bad" data-i="${i}" aria-label="删除这条差评">×</button></td></tr>`).join(''):'<tr><td colspan="6" class="hint">暂无差评</td></tr>'}
+   <div class="scrollx"><table class="tbl"><thead><tr><th style="width:52px">星级</th><th style="width:64px">日期</th><th>问题</th><th>处理动作</th><th style="width:110px">状态</th>${readonly?'':'<th style="width:40px"><span hidden>删除</span></th>'}</tr></thead><tbody>
+    ${bad.length?bad.map(({x,i})=>`<tr><td class="star">${esc(x.star)}★</td><td class="d">${short(x.date)}</td><td>${esc(x.issue)}</td><td>${inp(l,'reviews.bad.'+i+'.action',{ph:'回复 / 联系买家 / 反馈工厂',label:'处理动作'})}</td><td>${sel(l,'reviews.bad.'+i+'.status',ent(BAD_ST),'处理状态')}</td>${readonly?'':`<td><button class="x" data-act="row-del" data-list="reviews.bad" data-i="${i}" aria-label="删除这条差评">×</button></td>`}</tr>`).join(''):`<tr><td colspan="${readonly?5:6}" class="hint">暂无差评</td></tr>`}
    </tbody></table></div>
-   ${rowForm('reviews.bad','<select class="in w-s" name="star" aria-label="星级"><option>1</option><option>2</option><option>3</option></select>'+dateIn('date')+'<input class="in" name="issue" placeholder="买家反映的问题" required aria-label="问题"><input class="in" name="action" placeholder="处理动作" aria-label="处理动作">','登记差评')}</div>`;
+   ${readonly?'':rowForm('reviews.bad','<select class="in w-s" name="star" aria-label="星级"><option>1</option><option>2</option><option>3</option></select>'+dateIn('date')+'<input class="in" name="issue" placeholder="买家反映的问题" required aria-label="问题"><input class="in" name="action" placeholder="处理动作" aria-label="处理动作">','登记差评')}</div>`;
 }
 
 const PERF_UNIT_AMOUNT_MAX=1000000;
@@ -2689,7 +2670,14 @@ render(true);
       const data={...existing,...(window.systemActor?.restricted?{sharedRoster:true}:{}),sid:item.sid,sku:item.sku,asin:item.asin,
         launchDate:item.launchDate??existing.launchDate,owner:item.operator??existing.owner,ownerSelected:!!item.operator||existing.ownerSelected};
       const snapshot=master?.trackerSnapshots?.find(row=>row.scope===syncScope(data));
-      if(window.publishedSnapshotReadonly&&snapshot)data.lingxingUpdate=snapshot;
+      if(window.publishedSnapshotReadonly&&snapshot){
+        if(snapshot.stages){
+          const {content,promo,reviews,issue}=snapshot.stages;
+          Object.assign(data,{content,promo,reviews,issue,
+            sharedSections:{content:!!content,promo:!!promo,reviews:!!reviews,logistics:false}});
+        }
+        data.lingxingUpdate=snapshot;
+      }
       const doc={id:index>=0?latestLinks[index].id:item.id,exists:true,data:()=>data};
       if(index>=0)latestLinks[index]=doc;else latestLinks.push(doc);
     }

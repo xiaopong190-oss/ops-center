@@ -18,7 +18,6 @@ function alertLink(alert,report){
   const url=new URL('./warehouse.html',location.href);
   const month=new URL(location.href).searchParams.get('month');
   if(month)url.searchParams.set('month',month);
-  url.searchParams.set('ui',document.documentElement.dataset.warehouseUi);
   const snapshot=reportSnapshot(report);
   if(snapshot)url.searchParams.set('snapshot',snapshot);
   for(const [name,value] of Object.entries(alert.target))url.searchParams.set(name,value);
@@ -121,7 +120,7 @@ function openHistory(row){
 
 function renderHomeRisk(status) {
   const panel=document.getElementById('whHeroReview');
-  if(!panel||document.documentElement.dataset.warehouseUi!=='v2')return;
+  if(!panel)return;
   panel.hidden=false;
   const report=status.live;
   const pageSnapshot=window.systemData?.warehouseVersion;

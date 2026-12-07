@@ -1,18 +1,9 @@
 <!DOCTYPE html>
-<html lang="zh-CN">
+<html lang="zh-CN" data-warehouse-ui="v2">
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <title>仓库经营分析大屏 · 跨境电商经营系统</title>
-  <script>
-    {
-      const requested = new URLSearchParams(location.search).get('ui');
-      let preferred;
-      try { preferred = localStorage.getItem('warehouse.ui'); } catch {}
-      document.documentElement.dataset.warehouseUi = ['v1','v2'].includes(requested)
-        ? requested : preferred === 'v1' ? 'v1' : 'v2';
-    }
-  </script>
   <link rel="stylesheet" href="./global-navigation.css" />
   <link rel="stylesheet" href="./warehouse.css" />
 </head>
@@ -44,7 +35,6 @@
         </div>
 
         <div class="wh-toolbar-actions" role="toolbar" aria-label="视图与无障碍控制">
-          <a class="wh-btn wh-btn--ghost wh-version-control" data-warehouse-ui-switch href="?ui=v1">界面版本</a>
           <button type="button" class="wh-btn wh-btn--ghost" id="btnReduceMotion" aria-pressed="false">
             减少动态效果
           </button>
@@ -103,7 +93,7 @@
     </header>
 
     <main id="mainContent" class="wh-main">
-      <section class="wh-section wh-ops-hero wh-v2-only" aria-label="库存与风险总览">
+      <section class="wh-section wh-ops-hero" aria-label="库存与风险总览">
         <article class="wh-card wh-stock-hero">
           <div class="wh-stock-hero__main">
             <div class="wh-stock-hero__copy">
@@ -127,7 +117,7 @@
           <div class="wh-risk-counts" id="whHeroReviewCounts"></div>
         </article>
       </section>
-      <section class="wh-section wh-card wh-fee-overview wh-v2-only" id="whFeeOverview" aria-labelledby="whFeeOverviewTitle" hidden>
+      <section class="wh-section wh-card wh-fee-overview" id="whFeeOverview" aria-labelledby="whFeeOverviewTitle" hidden>
         <header class="wh-fee-overview__header">
           <div>
             <h2 id="whFeeOverviewTitle">库存费用</h2>
@@ -168,10 +158,10 @@
             </select>
           </label>
         </div>
-        <dl class="wh-review-inputs wh-v2-only" id="whReviewInputs" aria-label="复盘取数范围" hidden></dl>
+        <dl class="wh-review-inputs" id="whReviewInputs" aria-label="复盘取数范围" hidden></dl>
         <p id="whReviewSummary" class="wh-review-summary" hidden></p>
         <div class="wh-review-lanes" id="whReviewPriorities"></div>
-        <details class="wh-review-details wh-v2-only">
+        <details class="wh-review-details">
           <summary>分析过程与证据核对</summary>
           <ol class="wh-review-process">
             <li><strong>核对来源</strong><span>读取库存、共享订单与结算快照，记录日期、账期和待核项。</span></li>
@@ -194,7 +184,7 @@
       </section>
       <!-- 1. 核心指标：回答“哪项指标异常、影响多大、应查看哪里” -->
       <section class="wh-section wh-section--kpis" aria-label="核心经营指标">
-        <h2 class="wh-ops-section-title wh-v2-only">经营指标</h2>
+        <h2 class="wh-ops-section-title">经营指标</h2>
         <div class="wh-kpi-grid" id="kpiGrid"></div>
         <div class="wh-missing-bar" id="missingFieldsBar" hidden role="status"></div>
       </section>

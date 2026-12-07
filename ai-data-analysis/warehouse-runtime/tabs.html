@@ -18,8 +18,8 @@
 <button type="button" role="tab" id="vouchers-tab" data-panel="vouchers" aria-selected="false" aria-controls="vouchers-panel" tabindex="-1">扣费凭证</button>
 <button type="button" role="tab" id="aged-tab" data-panel="aged" aria-selected="false" aria-controls="aged-panel" tabindex="-1">超龄库存</button>
 <button type="button" role="tab" id="fast-tab" data-panel="fast" aria-selected="false" aria-controls="fast-panel" tabindex="-1">畅销 SKU</button>
-<button type="button" role="tab" id="review-tab" class="wh-v2-only" data-panel="review" aria-selected="false" aria-controls="review-panel" tabindex="-1">AI 复盘</button>
-</div><a class="wh-btn wh-btn--ghost wh-version-control" data-warehouse-ui-switch href="?ui=v1">界面版本</a></div>
+<button type="button" role="tab" id="review-tab" data-panel="review" aria-selected="false" aria-controls="review-panel" tabindex="-1">AI 复盘</button>
+</div></div>
 <details class="wh-sync-status">
 <summary>数据同步口径与状态</summary>
 <p>可售库存与库龄共用一份库存快照。任一站点到 05:30、13:30、20:30 时触发一次全量拉取，同时到点的站点合并执行。</p>
@@ -32,7 +32,7 @@
 <section id="vouchers-panel" role="tabpanel" aria-labelledby="vouchers-tab" hidden><iframe title="扣费凭证" data-src="./annual-details.html?section=vouchers" data-filters="sid month warehouse sku currency feeType voucherStatus voucher"></iframe></section>
 <section id="aged-panel" role="tabpanel" aria-labelledby="aged-tab" hidden><iframe title="超龄库存与费用明细" data-src="./aged-inventory.html" data-filters="sid sku warehouse age"></iframe></section>
 <section id="fast-panel" role="tabpanel" aria-labelledby="fast-tab" hidden><iframe title="畅销 SKU 可售天数" data-src="./warehouse.html?view=metric-data&amp;metric=fast&amp;embedded=fast" data-filters="sid sku warehouse"></iframe></section>
-<section id="review-panel" class="wh-review-shell wh-v2-only" role="tabpanel" aria-labelledby="review-tab" hidden>
+<section id="review-panel" class="wh-review-shell" role="tabpanel" aria-labelledby="review-tab" hidden>
   <header class="wh-review-banner">
     <h1>AI 仓库复盘</h1>
     <p>全仓预警按报告周期展示。手动诊断沿用经营概览的筛选范围。</p>
@@ -63,12 +63,11 @@ syncStatus.parentElement.addEventListener('toggle',()=>{
   if(syncStatus.parentElement.open)void showSyncStatus();
 });
 setInterval(()=>{if(syncStatus.parentElement.open)void showSyncStatus();},30_000);
-const enhanced=document.documentElement.dataset.warehouseUi==='v2';
-const tabs=[...document.querySelectorAll('.wh-view-tabs [role="tab"]')].filter(tab=>enhanced||tab.dataset.panel!=='review');
+const tabs=[...document.querySelectorAll('.wh-view-tabs [role="tab"]')];
 const panels=tabs.map(tab=>document.getElementById(tab.getAttribute('aria-controls')));
 const tabIndex=panel=>tabs.findIndex(tab=>tab.dataset.panel===panel);
 const initial=new URL(location.href).searchParams;
-if(enhanced&&!initial.has('view')){
+if(!initial.has('view')){
   const target=document.getElementById('review-panel');
   target.append(document.getElementById('warehouseNativeReview'),document.getElementById('aiSection'));
 }
@@ -108,7 +107,6 @@ function selectTab(index,hash='',voucherFilters){
     }
     const version=window.systemData?.warehouseVersion;
     if(version)source.searchParams.set('snapshot',version);
-    source.searchParams.set('ui',enhanced?'v2':'v1');
     if(frame.getAttribute('src')!==source.href)frame.src=source.href;
   }
   if(index===0)current.searchParams.delete('panel');

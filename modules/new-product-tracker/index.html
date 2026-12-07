@@ -1450,7 +1450,10 @@ function orbitBuckets(rows,period){
   }
   return Array.from(groups,([date,items])=>{
     const totals={date};
-    for(const k of Object.keys(items[0]).filter(k=>k!=='date'&&k!=='bsr'))totals[k]=items.every(x=>typeof x[k]==='number')?items.reduce((n,x)=>n+x[k],0):null;
+    for(const k of Object.keys(items[0]).filter(k=>k!=='date'&&k!=='bsr')){
+      const usable=items.every(x=>Number.isFinite(x[k])&&(k!=='nature_order_items'||x[k]>=0));
+      totals[k]=usable?items.reduce((n,x)=>n+x[k],0):null;
+    }
     if(totals.spend!=null)totals.spend=Math.abs(totals.spend);
     const ratio=(a,b,scale)=>a!=null&&b>0?a/b*scale:null;
     totals.acos=ratio(totals.spend,totals.ad_sales_amount,100);totals.roas=ratio(totals.ad_sales_amount,totals.spend,1);totals.ctr=ratio(totals.clicks,totals.impressions,100);
@@ -1627,7 +1630,7 @@ function orbitTrendView(l,snap){
   const data=trackerTrendFacts(snap),factById=new Map(data.facts.map(f=>[f.id,f]));
   const available=data.facts.some(f=>f.value!=null||f.baseline!=null),report=trendReports.get(trendRunKey(l,snap));
   const dates=data.comparison?'<p class="hint">前段 '+esc(trendPeriod(data.comparison.previous))+'　·　最近 '+esc(trendPeriod(data.comparison.recent))+'</p>':'';
-  const ai='<section class="card360"><header><div><h3>AI 经营诊断</h3>'+dates+'</div><button class="btn primary" data-act="orbit-ai-trend" '+(!available||report?.pending?'disabled':'')+'>'+
+  const ai=window.publishedSnapshotReadonly?'':'<section class="card360"><header><div><h3>AI 经营诊断</h3>'+dates+'</div><button class="btn primary" data-act="orbit-ai-trend" '+(!available||report?.pending?'disabled':'')+'>'+
     (report?.pending?'正在分析…':report?.findings?'重新生成分析':'生成分析')+'</button></header>'+
     (report?.error?'<p role="status">'+esc(report.error)+'</p>':report?.pending?'<p role="status">正在核对广告、订单、访客和类目排名。</p>':
       !available?'<p class="hint">'+esc(snap.modules?.daily?.error||'所选周期没有可分析的日报数据。')+'</p>':'')+trendItems(report?.findings)+'</section>';
@@ -1677,7 +1680,8 @@ function dashboard360(l){
   }else if(fields){
     const daily=view.daily,rows=orbitBuckets(daily?.rows||[],period);
     const field=Object.hasOwn(fields,orbitField)?orbitField:Object.keys(fields)[0];
-    detail+='<section class="card360"><header><h3>'+orbitTabs[orbitSection]+'趋势</h3>'+buttons('orbit-period',periods,period)+budgetButton+'</header>'+buttons('orbit-field',fields,field)+(rows.length?trend360(rows,field,fields[field]):'')+budgetForm+'</section>'+orbitDetail('期间明细 · '+(m.currency||''),['期间',...Object.values(fields)],daily?.rows?{rows:[...rows].reverse().map(x=>[x.date,...Object.keys(fields).map(k=>x[k])])}:daily);
+    const orderNote=orbitSection==='orders'&&daily?.rows?.some(row=>row.nature_order_items<0)?'<p class="hint">广告订单按领星广告归因口径展示。领星返回为负数的自然订单按缺失处理，涉及的汇总周期也留空。</p>':'';
+    detail+='<section class="card360"><header><h3>'+orbitTabs[orbitSection]+'趋势</h3>'+buttons('orbit-period',periods,period)+budgetButton+'</header>'+buttons('orbit-field',fields,field)+orderNote+(rows.length?trend360(rows,field,fields[field]):'')+budgetForm+'</section>'+orbitDetail('期间明细 · '+(m.currency||''),['期间',...Object.values(fields)],daily?.rows?{rows:[...rows].reverse().map(x=>[x.date,...Object.keys(fields).map(k=>x[k])])}:daily);
   }
   if(orbitSection==='orders')detail+=chart;
   if(orbitSection==='overview' && modules.daily?.rows?.length){

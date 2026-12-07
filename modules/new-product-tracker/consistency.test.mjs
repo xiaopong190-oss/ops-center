@@ -73,6 +73,37 @@ test('ASIN 360 保留首页日期并用同一份完整日报计算缩短周期',
   assert.equal(windowFor({...report,modules:{daily:{rows:rows.slice(0,2)}}},2).metrics.orders,null);
 });
 
+test('ASIN 360 自然订单无效时留空，保留真实零值与广告归因订单',()=>{
+  const bucket=vm.runInNewContext(block('function orbitBuckets(','function trend360(')+'orbitBuckets');
+  const rows=[
+    {date:'2026-12-01',order_items:0,nature_order_items:-1,ad_order_quantity:1},
+    {date:'2026-12-02',order_items:0,nature_order_items:0,ad_order_quantity:0},
+    {date:'2026-12-03',order_items:2,nature_order_items:2,ad_order_quantity:0},
+  ];
+  const daily=bucket(rows,'day'),weekly=bucket(rows,'week'),monthly=bucket(rows,'month');
+  assert.equal(daily[0].nature_order_items,null);
+  assert.equal(daily[0].ad_order_quantity,1);
+  assert.equal(daily[1].nature_order_items,0);
+  assert.equal(daily[2].nature_order_items,2);
+  for(const totals of [weekly[0],monthly[0]]){
+    assert.equal(totals.order_items,2);
+    assert.equal(totals.ad_order_quantity,1);
+    assert.equal(totals.nature_order_items,null);
+  }
+  assert.equal(bucket(rows.slice(1),'week')[0].nature_order_items,2);
+});
+
+test('在线 AI 保留周期总结，实时生成入口只在有模型路由的版本显示',()=>{
+  const render=readonly=>vm.runInNewContext(block('function orbitTrendView(','function dashboard360(')+"orbitTrendView({}, {})",{
+    trackerTrendModule:{trackerTrendFacts:()=>({facts:[{value:1}]}),trendGroups:{}},
+    trendReports:new Map(),trendRunKey:()=>'',window:{publishedSnapshotReadonly:readonly},
+    cycleTrendView:()=>'<h3>自动周期总结</h3>',trendItems:()=>'',
+  });
+  assert.match(render(true),/自动周期总结/);
+  assert.doesNotMatch(render(true),/data-act="orbit-ai-trend"/);
+  assert.match(render(false),/data-act="orbit-ai-trend"/);
+});
+
 test('部分明细失败、恢复、无效时间与落盘失败的状态和时间戳',async()=>{
   let value=snap();
   const {ctx,link}=harness(async()=>({ok:true,json:async()=>value}));

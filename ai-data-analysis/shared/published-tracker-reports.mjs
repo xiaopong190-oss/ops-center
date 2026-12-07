@@ -1,4 +1,5 @@
 import {createHash,createHmac} from 'node:crypto';
+import {publishedTrackerStages} from './published-tracker-stages.mjs';
 
 const pick=(object,keys)=>Object.fromEntries(keys.split(' ')
   .filter(key=>object?.[key]!==undefined).map(key=>[key,object[key]]));
@@ -52,7 +53,7 @@ export function projectPublishedTrackerReports(docs,roster,allowed,key){
       });
       modules[name]={rows};
     }
-    return [{...safeKeys(source,'from to range scope syncedAt currency'),metrics,modules,
+    return [{...safeKeys(source,'from to range scope syncedAt currency'),metrics,modules,stages:publishedTrackerStages(link),
       warning:source.warning?'部分领星报表未更新':'',hours:cap(source.hours,24).map(row=>safeKeys(row,'hour orders units sales'))}];
   });
 }

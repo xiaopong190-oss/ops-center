@@ -250,10 +250,8 @@ function renderTopStatus() {
   badge.className = mInfo.cls;
 
   document.getElementById('periodRangeLabel').textContent = `${s.period.month} · ${s.period.cutoffLabel} (${s.period.timezone})`;
-  const modern = document.documentElement.dataset.warehouseUi === 'v2';
   const snapshotLabel = document.getElementById('snapshotDateLabel');
-  snapshotLabel.textContent = modern ? '统计数据截至 '+s.dataAsOf
-    : `期末快照：${s.kpis.latestSnapshotDate || '待补'} · 数据截至 ${s.dataAsOf}`;
+  snapshotLabel.textContent = '统计数据截至 '+s.dataAsOf;
   snapshotLabel.title = '所选账期期末快照 '+(s.kpis.latestSnapshotDate || '待补');
 
   const fxText =
@@ -262,7 +260,7 @@ function renderTopStatus() {
       : `币种：${s.primaryCurrency}`;
   const currencyLabel = document.getElementById('currencyFxLabel');
   currencyLabel.title = fxText;
-  currencyLabel.textContent = modern && s.currenciesInScope.length > 1
+  currencyLabel.textContent = s.currenciesInScope.length > 1
     ? '按 '+s.fx.baseCurrency+' 折算 · 汇率 '+(s.fx.rateDate || '待补') : fxText;
 
   const lxBadge = document.getElementById('lingxingStatusBadge');
@@ -299,7 +297,7 @@ function overviewQuery(overrides = {}) {
   const s = state.summary;
   return new URLSearchParams({month:s.period.month, sid:s.filters.sid,
     warehouse:s.filters.warehouseId, age:s.filters.ageBucket, sku:state.filters.skuQuery,
-    ui:document.documentElement.dataset.warehouseUi, ...overrides});
+    ...overrides});
 }
 
 function metricLink(metric, overrides = {}) {
@@ -307,25 +305,7 @@ function metricLink(metric, overrides = {}) {
   return './warehouse.html?' + overviewQuery({...overrides,...(version?{snapshot:version}:{}),view:'metric-data',metric});
 }
 
-function updateVersionLinks() {
-  const v2 = document.documentElement.dataset.warehouseUi === 'v2';
-  const target = new URL(location.href);
-  target.searchParams.set('ui', v2 ? 'v1' : 'v2');
-  if (v2 && target.searchParams.get('panel') === 'review') {
-    target.searchParams.delete('panel');
-    target.hash = '';
-  }
-  const snapshot = window.systemData?.warehouseVersion;
-  if (snapshot) target.searchParams.set('snapshot', snapshot);
-  for (const link of document.querySelectorAll('[data-warehouse-ui-switch]')) {
-    link.href = target;
-    link.dataset.targetVersion = v2 ? 'v1' : 'v2';
-    link.textContent = v2 ? 'V2 · 切换经典版' : 'V1 · 切换新版';
-  }
-}
-
 function renderOverviewHero() {
-  if (document.documentElement.dataset.warehouseUi !== 'v2') return;
   const summary = state.summary;
   const stock = state.currentInventory;
   const date = stock ? stock.date : summary.kpis.latestSnapshotDate;
@@ -370,8 +350,7 @@ function renderOverviewHero() {
 
 function renderFeeOverview() {
   const root = document.getElementById('whFeeOverview');
-  if (!state.hasDetailTabs || document.documentElement.dataset.warehouseUi!=='v2' ||
-      document.getElementById('overview-panel')?.hidden) return;
+  if (!state.hasDetailTabs || document.getElementById('overview-panel')?.hidden) return;
   root.hidden = false;
   const status = document.getElementById('whFeeCoverage');
   const version = window.systemData?.warehouseVersion;
@@ -1153,7 +1132,6 @@ function renderAll() {
   renderKpis();
   renderOverviewHero();
   renderFeeOverview();
-  updateVersionLinks();
   renderLegend();
   renderWarehouseAgeChart();
   renderPrecisionSidebar();
@@ -1504,14 +1482,12 @@ function bindEvents() {
 // ---------- Bootstrap ----------
 
 async function init() {
-  readUrlFilters();
-  updateVersionLinks();
-  for (const link of document.querySelectorAll('[data-warehouse-ui-switch]')) {
-    for (const event of ['focus','pointerdown']) link.addEventListener(event,updateVersionLinks);
-    link.addEventListener('click',()=> {
-      try { localStorage.setItem('warehouse.ui', link.dataset.targetVersion); } catch {}
-    });
+  const current = new URL(location.href);
+  if (current.searchParams.has('ui')) {
+    current.searchParams.delete('ui');
+    history.replaceState(history.state,'',current);
   }
+  readUrlFilters();
   if (new URLSearchParams(location.search).get('view') === 'metric-data') {
     return showWarehouseMetricData(document.querySelector('.wh-shell'),await loadWorkspaceData(),state.filters);
   }

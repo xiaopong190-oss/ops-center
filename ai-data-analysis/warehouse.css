@@ -1322,14 +1322,10 @@ a.wh-kpi-card:hover, a.wh-kpi-card:focus-visible { outline:2px solid #38bdf8 }
 .age-detail th button { font:inherit; color:inherit; background:transparent; border:0; cursor:pointer; white-space:nowrap; padding:.4rem }
 .age-detail th[aria-sort] button { color:#7dd3fc }
 .age-detail > .wh-table-scroll td { white-space:nowrap }
-/* Version switch and the compact tab bar also work in the classic layout. */
 .wh-tab-header { display: flex; align-items: center; gap: 10px; min-width: 0; padding-inline-end: 22px; }
 .wh-tab-header .wh-view-tabs { flex: 1; }
-.wh-version-control { text-decoration: none; white-space: nowrap; }
-.wh-tabs-layout #overview-panel .wh-version-control { display: none; }
-html:not([data-warehouse-ui="v2"]) .wh-v2-only { display: none !important; }
 
-/* V2 uses the shared warehouse renderers and scopes presentation to this shell. */
+/* Scope the warehouse theme to its dashboard and detail pages. */
 html[data-warehouse-ui="v2"] {
   color-scheme: dark;
   --wh-bg-0: #080c16;

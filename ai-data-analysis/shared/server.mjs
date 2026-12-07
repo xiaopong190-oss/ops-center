@@ -27,6 +27,7 @@ import {resolve, join} from 'node:path';
 import {homedir} from 'node:os';
 import {fileURLToPath} from 'node:url';
 import {randomUUID,createHash} from 'node:crypto';
+import {setTimeout as wait} from 'node:timers/promises';
 import {collectShop,scope} from './collect.mjs';
 import {connections} from './connections.mjs';
 
@@ -66,7 +67,14 @@ export function service({directory,providers=connections(),client=providers.sour
   async function persist(file,value){
     await mkdir(directory,{recursive:true,mode:0o700});
     const tmp=join(directory,randomUUID()+'.tmp');
-    await writeFile(tmp,JSON.stringify(value),{mode:0o600});await rename(tmp,join(directory,file));
+    await writeFile(tmp,JSON.stringify(value),{mode:0o600});
+    for(let attempt=0;;attempt++){
+      try{await rename(tmp,join(directory,file));return;}
+      catch(error){
+        if(file!=='tracker-schedule.json'||attempt===4||!['EPERM','EACCES','EBUSY'].includes(error.code))throw error;
+        await wait(25*(attempt+1));
+      }
+    }
   }
   const xiyou=demo?null:sharedXiyouSource(xiyouSource??localXiyouMarket(directory),sharedData);
   const listSnapshots=()=>readdir(directory).catch(error=>{if(error.code==='ENOENT')return [];throw error;});

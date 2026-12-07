@@ -505,6 +505,8 @@ try {
   await contentTab.click();
   await escapeFullscreenWithFocus(focused,contentTab);
   assert.equal(await contentTab.getAttribute('aria-current'),'page','内嵌新品页的当前视图保留');
+  assert.equal(await actions.count(),0,'关联模块仅出现在 ASIN 360');
+  await board.locator('[data-ui-tabs] [data-v="360"]').click();
   await actions.getByRole('link',{name:'广告投放'}).click();
   await focused.waitForURL(/advertising\.html/);
   await focused.waitForFunction(()=>document.querySelector('#status')?.textContent.includes('广告商品报表'));
@@ -512,6 +514,7 @@ try {
   assert.equal(await focused.locator('#basis').inputValue(),'product');
   await checkGlobalMenu(focused);
   await navigation.getByRole('link',{name:'新品跟踪'}).click();
+  await board.locator('[data-ui-tabs] [data-v="360"]').click();
   await actions.getByRole('link',{name:'运营成本复核'}).click();
   await focused.waitForURL(/Main\.dc\.html/);
   await focused.getByText('暂无包含此商品的已登记订单').waitFor();
@@ -559,7 +562,9 @@ try {
   },product);
   const identity=new URLSearchParams({productSid:product.sid,productAsin:product.asin,productSku:product.sku});
   await scheduleProbe.goto(origin+'/system/tracker.html?'+identity);
-  await scheduleProbe.frameLocator('iframe').getByRole('navigation',{name:'当前新品的关联模块'}).waitFor();
+  const scheduleBoard=scheduleProbe.frameLocator('iframe');
+  await scheduleBoard.locator('[data-ui-tabs] [data-v="360"]').click();
+  await scheduleBoard.getByRole('navigation',{name:'当前新品的关联模块'}).waitFor();
   assert.equal(await scheduleProbe.locator('iframe').evaluate(frame=>frame.contentWindow.trackerSourceMode),'live');
   await scheduleProbe.waitForLoadState('networkidle');
   assert.equal(scheduleWrites,0,'只打开一个新品时不得覆盖完整的定时跟踪名单');

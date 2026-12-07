@@ -4,6 +4,7 @@ const formatter=new Intl.DateTimeFormat('zh-CN',{dateStyle:'medium',timeStyle:'m
 const time=value=>value?formatter.format(new Date(value)):'暂无';
 const week=value=>value?value.start+' 至 '+value.end:'—';
 const number=value=>Number.isFinite(value)?value.toLocaleString('zh-CN'):'—';
+const percentage=value=>Number.isFinite(value)?value.toLocaleString('zh-CN',{maximumFractionDigits:6})+'%':'—';
 
 async function request(url,options){
   const response=await fetch(url,options);
@@ -17,9 +18,24 @@ export function readAbaEvidence({scope,keyword}){
 
 export function abaForReview(result){
   if(!result?.record)return null;
-  const {query,rank,searchVolume,retrievedAt,leaders}=result.record;
+  const {query,rank,searchVolume,retrievedAt}=result.record;
   return {来源:result.source,站点:result.country,报告周:result.period,关键词:query,写入时间:retrievedAt,
-    ABA排名:rank,市场周搜索量:searchVolume,头部商品:leaders.slice(0,3)};
+    ABA排名:rank,市场周搜索量:searchVolume};
+}
+
+export function abaShareEvidence(result){
+  if(!result?.record)return '';
+  const {leaders}=result.record;
+  const source=[result.source?.provider,result.source?.tool].filter(Boolean).join(' · ')||'—';
+  const period=week(result.period);
+  const rows=leaders.map(({asin,clickShare,conversionShare})=>'<tr><th scope="row">'+esc(asin)+
+    '</th><td>'+percentage(clickShare)+'</td><td>'+percentage(conversionShare)+'</td><td>'+esc(source)+
+    '</td><td>'+esc(period)+'</td></tr>').join('');
+  return '<section class="bid-diagnosis"><h3 id="aba-share-title">西柚 ABA 商品份额</h3>'+
+    (rows?'<p class="sub">按西柚周报原顺序列出。— 表示该字段缺值。</p><div class="scroll">'+
+      '<table aria-labelledby="aba-share-title"><thead><tr><th scope="col">ASIN</th><th scope="col">点击份额</th>'+
+      '<th scope="col">转化份额</th><th scope="col">来源</th><th scope="col">报告周</th></tr></thead><tbody>'+rows+
+      '</tbody></table></div>':'<p class="sub">这期西柚周报暂无 ASIN 份额记录。</p>')+'</section>';
 }
 
 function syncStatus(label,status){

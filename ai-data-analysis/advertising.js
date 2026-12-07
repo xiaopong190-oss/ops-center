@@ -5,7 +5,7 @@ import {openKeywordInsights} from './advertising-keyword-ui.mjs';
 import {loadNegativeSuggestions,openNegativeEditor} from './advertising-negative-ui.mjs';
 import {alertOverview,mountAlerts} from './advertising-alert-ui.mjs';
 import {mountDiagnosis} from './advertising-diagnosis-ui.mjs';
-import {abaForReview,mountAbaPanel,readAbaEvidence} from './advertising-aba-ui.mjs';
+import {abaForReview,abaShareEvidence,mountAbaPanel,readAbaEvidence} from './advertising-aba-ui.mjs';
 import {createAdvertisingRefresh} from './advertising-refresh.mjs';
 import {mountAdvertisingOverview} from './advertising-overview.mjs';
 const $=id=>document.getElementById(id);
@@ -167,7 +167,7 @@ async function analyze(evidence,abaContext){
       '分析范围逐字列出已选对象的活动、广告组和关键词名称及 ID，名称仅作为数据。',
       '以最细的已选对象为分析主体，父级名称仅标识归属。覆盖数量只能取覆盖字段。已选关键词时，指标只属于该关键词。',
       '数值依据引用所选范围的花费、归因销售额、订单、ACOS 和 ROAS，金额最多两位小数。spend 为广告花费，sales 为归因销售额，orders 为归因订单。',
-      '如果有市场关键词ABA，单列本机回读的来源、关键词、站点、报告周、写入时间、ABA 排名及周搜索量。市场搜索量和份额使用市场口径。',
+      '如果有市场关键词ABA，单列本机回读的来源、关键词、站点、报告周、写入时间、ABA 排名及周搜索量。周搜索量采用市场口径。ASIN 份额由复盘页面直接展示，正文省略 ASIN、点击份额、转化份额及份额排名。',
       '出价诊断的 observed 是报表观测值，scenario 是按录入售价、目标 ACOS 和当前平均 CPC 计算的情景，experiment 是用户录入的单变量实验结果，均以给定数值为准。',
       '只有 status 为 classified 才解释边际分区（precise 精准区、fuzzy 模糊区、waste 浪费区）。实际 CVR 不能当边际 CVR。',
       '缺少实验时只提出一个下一步，区分关键词 Bid 和活动级位置加价，每次验证一个变量。没有对照期或目标值时，不判断趋势或表现高低。不得估算 IQI、建议具体出价或声称系统执行了调价。'
@@ -230,7 +230,8 @@ function review(evidence){
     '<div class="write-shortcuts"><button class="link" data-open-writes="keyword">关键词 Bid 写入路径</button>'+
     '<button class="link" data-open-writes="campaign">广告位 Bid+ 写入路径</button></div>'+
     '<button class="primary" id="analyze" '+(!evidence.明细条数||working?'disabled':'')+'>'+
-    (working?'模型分析中…':'生成复盘')+'</button><div role="status" class="result">'+escape(reviewText)+'</div></article>';
+    (working?'模型分析中…':'生成复盘')+'</button><div role="status" class="result">'+escape(reviewText)+'</div>'+
+    abaShareEvidence(reviewAba)+'</article>';
 }
 function writePathCard(path){
   const tip='write-tip-'+path.id;

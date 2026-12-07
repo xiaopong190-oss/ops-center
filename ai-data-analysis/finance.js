@@ -1783,9 +1783,7 @@ function renderRawFeesTable(currencyLines, currency) {
         line.salesBatch,
         line.allocationBasis,
         ...(line.refs || []),
-        ...(entriesByLine?.get(line) || []).flatMap(row=>[
-          row.order,row.sourceId,row.reference,row.date,financeProofAccount(row.type),
-        ]),
+        ...(entriesByLine?.get(line) || []).map(publishedSourceSearchText),
       ]
         .join(' ')
         .toLowerCase();
@@ -1873,9 +1871,11 @@ function renderRawFeesTable(currencyLines, currency) {
   tbody.querySelectorAll('[data-published-raw-proof]').forEach(button=>{
     button.onclick=()=>{
       const line=filtered[Number(button.dataset.publishedRawProof)];
-      showProof({rows:[...entriesByLine.get(line)],currency:line.currency,label:'已发布账本逐笔来源',
+      const sources=entriesByLine.get(line);
+      const matches=search ? sources.filter(row=>publishedSourceSearchText(row).includes(search)) : [];
+      showProof({rows:[...(matches.length ? matches : sources)],currency:line.currency,label:'已发布账本逐笔来源',
         hideTotals:true,period:line.month,shopSid:line.sid,scopeLabel:line.asin || line.sku,
-        auditNote:'按分录列示销售、退款与费用金额，不跨科目加总。'});
+        auditNote:(matches.length ? '按来源搜索列示命中的分录。' : '')+'按分录列示销售、退款与费用金额，不跨科目加总。'});
     };
   });
   tbody.querySelectorAll('[data-raw-sku]').forEach(tr => {
@@ -1893,6 +1893,10 @@ function renderRawFeesTable(currencyLines, currency) {
 function getActiveStrategy() {
   const reg = state.aiState.registry;
   return reg.versions.find((v) => v.id === reg.activeVersionId) || reg.versions[0];
+}
+
+function publishedSourceSearchText(row) {
+  return [row.order,row.sourceId,row.reference,row.date,financeProofAccount(row.type)].filter(Boolean).join(' ').toLowerCase();
 }
 
 function renderPublishedSourceDetails(rows,index) {
@@ -3301,6 +3305,14 @@ function publishedLedgerEntryOrigin(sid,id) {
 
 function bindFinanceOrigin() {
   const dialog=$('finance-origin');
+  if (location.hash==='#finance-origin') {
+    // A reload rebuilds the ledger and its proof dialog, so this entry must return to the ledger.
+    const page=new URL(location.href);
+    page.hash='';
+    const restored={...history.state};
+    delete restored.financeOrigin;
+    history.replaceState(restored,'',page);
+  }
   let request;
   async function render() {
     request?.abort();

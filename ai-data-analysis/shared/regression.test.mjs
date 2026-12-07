@@ -213,9 +213,16 @@ test('指定商品最新报表：日期边界、币种、营业日和小时，�
   const dir=await mkdtemp(join(tmpdir(),'tracker-latest-'));
   const asin='B012345678',sid='1',calls=[];
   const start='2026-07-01',end='2026-09-30';
+  let dailyPending=false;
   const client={trackerRead:async(path,args)=>{
     calls.push(args);
     if(path.includes('ByHour'))throw Error('小时报表超时');
+    if(args.date_view_type==='day'){
+      assert.equal(dailyPending,false,'站点币种日报与人民币日报不能同时调用领星');
+      dailyPending=true;
+      await new Promise(resolve=>setImmediate(resolve));
+      dailyPending=false;
+    }
     const row={asins:[{sid:1,asin}],asin,order_items:2,volume:4,sessions_total:10,spend:0,amount:args.currency_code==='CNY'?80:10,
       currency_icon:args.currency_code==='CNY'?'￥':'£',rdate:end};
     return {data:{total:1,list:[row]}};
@@ -232,6 +239,7 @@ test('指定商品最新报表：日期边界、币种、营业日和小时，�
   assert.ok(Date.parse(report.syncedAt)>=before&&Date.parse(report.syncedAt)<=Date.now());
   assert.equal(report.metrics.sales,10);assert.equal(report.trialMetrics.sales,80);
   assert.equal(report.modules.daily.rows[0].order_items,2);assert.equal(report.modules.weekly.rows.at(-1).orders,null);
+  assert.deepEqual(calls.filter(row=>row.date_view_type==='day').map(row=>row.currency_code),['GBP','CNY']);
   assert.equal(report.hours.length,0);assert.match(report.warning,/小时/);
 });
 

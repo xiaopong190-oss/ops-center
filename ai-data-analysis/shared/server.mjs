@@ -302,7 +302,9 @@ export function service({directory,providers=connections(),client=providers.sour
         }
         const scope={sid,asin:metrics.asin,msku:metrics.resolvedSku,byAsin:!!asin,start,end,currency};
         const days=loadTrackerDays(read,{...scope,requireCny:currency==='CNY'});
-        const weeks=currency==='CNY'?days.then(rows=>trackerWeeks(rows,scope)):loadTrackerWeeks(read,scope);
+        // Both currency variants call the same Lingxing report tool, which limits concurrent requests.
+        const weeks=currency==='CNY'?days.then(rows=>trackerWeeks(rows,scope)):
+          days.catch(()=>{}).then(()=>loadTrackerWeeks(read,scope));
         const [details,weekly,daily]=await Promise.all([loadTrackerModules(client.trackerTool,scope),
           weeks.then(rows=>({rows})).catch(e=>({error:e.message})),
           days.then(rows=>({rows})).catch(e=>({error:e.message}))]);

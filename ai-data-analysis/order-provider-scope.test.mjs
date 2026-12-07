@@ -161,3 +161,10 @@ test('refund tab defaults to refunded orders and lookup navigation keeps active 
   const f=fixture();f.source.serviceOrderRows[0].refundTotal=20;let v=f.c.renderVals();v.workspaceTabs.find(t=>t.label==='退款追踪').pick();v=f.c.renderVals();assert.equal(v.showLedger,true);assert.equal(v.isRefunds,true);assert.equal(v.refundRowCount,1);assert.equal(v.refundRows[0].id,f.source.serviceOrderRows[0].orderId);
   v.clearOrderQuery();v=f.c.renderVals();assert.equal(v.workspaceTabs.find(t=>t.selected).label,'订单核对');assert.equal(v.isOrders,true);
 });
+
+
+test('legacy successful snapshots distinguish missing provenance from an unfinished sync',()=>{
+  const {c,source}=fixture(),r=source.trackedOrders[0];r.lastSuccessAt='2026-12-01T15:11:12.538Z';const saved=JSON.stringify(source),amount=c.renderVals().netValue;
+  let row=c.renderVals().monitorRows[0];assert.equal(row.last,r.lastSuccessAt);assert.equal(row.completed,'旧记录未提供完成时间');assert.equal(row.financial,'旧记录未提供财务读取时间');assert.equal(row.afterSales,'旧记录未提供售后读取时间');assert.equal(row.version,'旧记录未提供版本号');assert.equal(JSON.stringify(source),saved);assert.equal(c.renderVals().netValue,amount);
+  Object.assign(r,{lastCompletedAt:'2026-12-07T12:00:01Z',financialFetchedAt:'2026-12-07T12:00:00Z',afterSalesFetchedAt:'2026-12-07T12:00:01Z',dataVersion:'verified-v2'});row=c.renderVals().monitorRows[0];assert.equal(row.completed,r.lastCompletedAt);assert.equal(row.financial,r.financialFetchedAt);assert.equal(row.version,'verified-v2');
+});

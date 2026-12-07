@@ -6,6 +6,7 @@ import {Client} from '@modelcontextprotocol/sdk/client/index.js';
 import {Server} from '@modelcontextprotocol/sdk/server/index.js';
 import {InMemoryTransport} from '@modelcontextprotocol/sdk/inMemory.js';
 import {CallToolRequestSchema} from '@modelcontextprotocol/sdk/types.js';
+import {generateModelReview,modelReviewProgress} from './advertising-review-model.mjs';
 
 test('全局 MCP 共用一个协议会话，支持结构化及文本返回',async t=>{
   const [a,b]=InMemoryTransport.createLinkedPair();
@@ -96,4 +97,59 @@ test('模型 ID 误填密钥时不会出现在连接状态或发送到模型服�
     await assert.rejects(providers.check('llm'),/缺少服务端配置/);
     await assert.rejects(providers.generate('测试'),/缺少服务端配置/);
   }
+});
+
+test('全局模型重试超时和短期限流，通过复盘页面协议发送原因及次数',async t=>{
+  const {connections}=await import('./shared/connections.mjs');
+  const {service}=await import('./shared/server.mjs');
+  const {mkdtemp,rm}=await import('node:fs/promises');
+  const {tmpdir}=await import('node:os');
+  const {join}=await import('node:path');
+  const dir=await mkdtemp(join(tmpdir(),'model-retry-'));
+  const log=t.mock.method(console,'warn',()=>{});
+  const responses=[
+    ()=>{throw new TypeError('fetch failed',{cause:Object.assign(Error('internal detail'),{code:'UND_ERR_CONNECT_TIMEOUT'})});},
+    ()=>Response.json({error:{code:'rate_limit_exceeded',message:'private provider detail'}},
+      {status:429,headers:{'retry-after':'1.5','x-request-id':'req_example1'}}),
+    ()=>Response.json({model:'test-model',status:'completed',output:[{type:'message',content:[{type:'output_text',text:'测试通过'}]}]})
+  ];
+  const providers=connections({OPENAI_MODEL:'test-model',OPENAI_API_KEY:'key-placeholder'},
+    {fetchImpl:async()=>responses.shift()()});
+  const server=service({providers,directory:dir,demo:true});
+  await new Promise(resolve=>server.listen(0,'127.0.0.1',resolve));
+  t.after(async()=>{await new Promise(resolve=>server.close(resolve));await rm(dir,{recursive:true,force:true});});
+  const base='http://127.0.0.1:'+server.address().port;
+  const fetchImpl=(path,options)=>fetch(base+path,options);
+  const events=[];
+  const result=await generateModelReview('private input',{fetchImpl,onProgress:event=>events.push(event)});
+  assert.equal(result.text,'测试通过');
+  assert.equal(result.attempts,3);
+  assert.deepEqual(events.map(event=>[event.type,event.attempt,event.code]),[
+    ['attempt',1,undefined],['retry',1,'timeout'],['attempt',2,undefined],['retry',2,'rate_limit'],['attempt',3,undefined]
+  ]);
+  assert.ok(events[3].delayMs>=1500);
+  assert.match(modelReviewProgress(events[1]),/超时.*自动重试.*2 \/ 3/);
+  assert.match(modelReviewProgress(events[4],events[3].error),/3 \/ 3.*限流.*429/);
+  assert.ok(events.every(event=>event.requestId===result.requestId));
+  assert.deepEqual(log.mock.calls.map(call=>JSON.parse(call.arguments[0]).code),['timeout','rate_limit']);
+  assert.doesNotMatch(JSON.stringify([events,log.mock.calls.map(call=>call.arguments)]),
+    /key-placeholder|private input|private provider detail|internal detail/);
+
+  for(const [status,body,headers,message] of [
+    [401,{},undefined,/认证失败/],
+    [403,{},undefined,/访问被拒绝/],
+    [429,{error:{code:'insufficient_quota'}},undefined,/额度不足/],
+    [429,{error:{type:'rate_limit_exceeded'}},{'retry-after':'90'},/至少等待 90 秒/]
+  ]){
+    events.length=0;
+    responses.push(()=>Response.json(body,{status,headers}));
+    await assert.rejects(generateModelReview('private input',{fetchImpl,onProgress:event=>events.push(event)}),
+      error=>message.test(error.message)&&error.attempts===1&&Boolean(error.requestId));
+    assert.deepEqual(events.map(event=>event.type),['attempt']);
+  }
+
+  for(let i=0;i<3;i++)responses.push(()=>Response.json({},{status:503}));
+  await assert.rejects(generateModelReview('private input',{fetchImpl}),
+    error=>/暂时不可用.*503/.test(error.message)&&error.attempts===3);
+  assert.equal(responses.length,0);
 });

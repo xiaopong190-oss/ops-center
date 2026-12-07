@@ -8,6 +8,7 @@ import {mountDiagnosis} from './advertising-diagnosis-ui.mjs';
 import {abaForReview,abaShareEvidence,mountAbaPanel,readAbaEvidence} from './advertising-aba-ui.mjs';
 import {createAdvertisingRefresh} from './advertising-refresh.mjs';
 import {mountAdvertisingOverview} from './advertising-overview.mjs';
+import {generateModelReview,modelReviewProgress} from './advertising-review-model.mjs';
 const $=id=>document.getElementById(id);
 const escape=s=>String(s??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 const names={home:'投放大盘',alerts:'预警中心',campaign:'广告活动',group:'广告组',keyword:'关键词',diagnosis:'商品与类目诊断',review:'AI 复盘',write:'接口说明'};
@@ -19,6 +20,7 @@ let tab=linkableViews.includes(params.get('view'))?params.get('view'):'home';
 let writeLevel=Object.hasOwn(writeLevels,params.get('writeLevel'))?params.get('writeLevel'):'all';
 let data=null, scope=null, reviewVersion=0, reviewText='', working=false, error='', loading=false;
 let reviewAba=null;
+let reviewStatus='',reviewRequest=null;
 let biddingInput={};
 const labels={product:'广告商品报表',keyword:'关键词报表'};
 const number=(v,d=0)=>Number.isFinite(v)?v.toLocaleString('zh-CN',{maximumFractionDigits:d}):'—';
@@ -39,6 +41,7 @@ const refreshReport=createAdvertisingRefresh(async next=>{
   render();
 });
 function resetReview({keepBiddingInput=false}={}){
+  reviewRequest?.abort();reviewRequest=null;reviewStatus='';
   reviewVersion++;reviewText='';working=false;reviewAba=null;
   if(!keepBiddingInput)biddingInput={};
 }
@@ -156,7 +159,10 @@ function detail(rows,t){
     cells(t)+(campaignView?'':'<td></td>')+'</tr></tfoot></table></div>':empty)+'</article>';
 }
 async function analyze(evidence,abaContext){
-  const version=++reviewVersion;working=true;reviewText='';reviewAba=null;render();
+  const version=++reviewVersion,request=new AbortController();
+  reviewRequest=request;working=true;reviewText='';reviewAba=null;
+  reviewStatus='正在准备复盘依据…';render();
+  let lastFailure='';
   try{
     const market=abaContext?.keyword?await readAbaEvidence(abaContext).catch(()=>null):null;
     if(version!==reviewVersion)return;
@@ -172,12 +178,24 @@ async function analyze(evidence,abaContext){
       '只有 status 为 classified 才解释边际分区（precise 精准区、fuzzy 模糊区、waste 浪费区）。实际 CVR 不能当边际 CVR。',
       '缺少实验时只提出一个下一步，区分关键词 Bid 和活动级位置加价，每次验证一个变量。没有对照期或目标值时，不判断趋势或表现高低。不得估算 IQI、建议具体出价或声称系统执行了调价。'
     ].join('');
-    const r=await fetch('/api/llm/responses',{method:'POST',headers:{'Content-Type':'application/json'},
-      body:JSON.stringify({input:prompt+'\n'+JSON.stringify(aba?{...evidence,市场关键词ABA:aba}:evidence)})});
-    const body=await r.json();if(!r.ok || !body.text)throw Error(body.error||'模型未返回复盘文本');
-    if(version===reviewVersion)reviewText=body.model+'\n'+body.text;
-  }catch(e){if(version===reviewVersion)reviewText='复盘未完成 · '+e.message;}
-  if(version===reviewVersion){working=false;render();}
+    const input=prompt+'\n'+JSON.stringify(aba?{...evidence,市场关键词ABA:aba}:evidence);
+    const body=await generateModelReview(input,{signal:request.signal,onProgress(event){
+      if(version!==reviewVersion)return;
+      if(event.type==='retry')lastFailure=event.error;
+      reviewStatus=modelReviewProgress(event,lastFailure);
+      const status=$('model-review-status');
+      if(status)status.textContent=reviewStatus;
+    }});
+    if(version===reviewVersion){
+      reviewText=body.model+'\n'+body.text;
+      reviewStatus=(body.attempts>1?'复盘已生成（自动重试 '+(body.attempts-1)+' 次）':'复盘已生成')+
+        (lastFailure?' · 上次失败：'+lastFailure:'')+(body.requestId?' · 请求编号 '+body.requestId:'');
+    }
+  }catch(e){if(version===reviewVersion){
+    reviewText='复盘未完成 · '+e.message;
+    reviewStatus=[e.attempts?'共尝试 '+e.attempts+' 次':'',e.requestId?'请求编号 '+e.requestId:''].filter(Boolean).join(' · ');
+  }}
+  if(version===reviewVersion){working=false;reviewRequest=null;render();}
 }
 function biddingPanel(diagnosis){
   const {observed,scenario,experiment,status,supported}=diagnosis;
@@ -230,7 +248,8 @@ function review(evidence){
     '<div class="write-shortcuts"><button class="link" data-open-writes="keyword">关键词 Bid 写入路径</button>'+
     '<button class="link" data-open-writes="campaign">广告位 Bid+ 写入路径</button></div>'+
     '<button class="primary" id="analyze" '+(!evidence.明细条数||working?'disabled':'')+'>'+
-    (working?'模型分析中…':'生成复盘')+'</button><div role="status" class="result">'+escape(reviewText)+'</div>'+
+    (working?'模型分析中…':'生成复盘')+'</button><p id="model-review-status" class="sub" role="status">'+escape(reviewStatus)+'</p>'+
+    '<div role="status" class="result">'+escape(reviewText)+'</div>'+
     abaShareEvidence(reviewAba)+'</article>';
 }
 function writePathCard(path){
@@ -385,6 +404,7 @@ function render(){
       resetReview({keepBiddingInput:true});
       $('analyze').disabled=true;
       $('analyze').textContent='生成复盘';
+      $('model-review-status').textContent='';
       panel.querySelector('.result').textContent='';
       $('bid-edit-status').textContent='参数已编辑，应用后可生成复盘。';
     };

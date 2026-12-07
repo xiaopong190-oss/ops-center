@@ -1,6 +1,7 @@
 import {reportRequest} from './tracker-reports.mjs';
 import {globalSource} from './source.mjs';
 import {savedModelSettings} from './openai-vault.mjs';
+import {ModelRequestError,openaiRequest} from './model-request.mjs';
 
 const settings={
   api:['LINGXING_APP_ID','LINGXING_APP_SECRET'],
@@ -58,12 +59,6 @@ export function connections(env=process.env,{fetchImpl=fetch,sourceFactory=globa
     if(values.missing.length)throw Error(labels.llm+' 缺少服务端配置');
     return values;
   }
-  async function openai(key,path,options){
-    const response=await fetchImpl('https://api.openai.com/v1/'+path,{...options,redirect:'error',signal:AbortSignal.timeout(60000),
-      headers:{Authorization:'Bearer '+key,'Content-Type':'application/json'}});
-    if(!response.ok)throw Error('OpenAI HTTP '+response.status);
-    return response.json();
-  }
   return {
     freightApi:()=>dataClient('api'),
     describe:()=>({selected,providers:Object.keys(settings).map(status)}),
@@ -76,21 +71,22 @@ export function connections(env=process.env,{fetchImpl=fetch,sourceFactory=globa
     async check(id){
       if(id==='llm'){
         const {key,model}=requireModel();
-        await openai(key,'models/'+encodeURIComponent(model),{method:'GET'});
+        await openaiRequest(fetchImpl,key,'models/'+encodeURIComponent(model),{method:'GET'});
       }else{
         requireSettings(id);
         await dataClient(id).read('/erp/sc/data/seller/lists',{});
       }
       return {ok:true};
     },
-    async generate(input, research){
+    async generate(input, research, _format, {signal,onProgress}={}){
       const domains=['com','co.uk','co.jp','ca','de','fr','it','es','com.au','com.mx'].flatMap(site=>['sell.amazon.'+site,'sellercentral.amazon.'+site]);
       const lookup=research==='warehouse-amazon';
       const search=lookup ? {tools:[{type:'web_search',filters:{allowed_domains:domains}}],tool_choice:'required'} : {};
       const {key,model}=requireModel();
-      const result=await openai(key,'responses',{method:'POST',body:JSON.stringify({model,input,...search,store:false,max_output_tokens:2048})});
+      const result=await openaiRequest(fetchImpl,key,'responses',
+        {method:'POST',body:JSON.stringify({model,input,...search,store:false,max_output_tokens:2048})},{signal,onProgress,maxAttempts:3});
       const text=result.output?.filter(o=>o.type==='message').flatMap(o=>o.content||[]).filter(c=>c.type==='output_text').map(c=>c.text).join('\n');
-      if(result.status!=='completed'||!text)throw Error('模型未返回完整文本');
+      if(result.status!=='completed'||!text)throw new ModelRequestError('incomplete');
       const answer={text,model:result.model||model};
       if (lookup) {
         const searched=result.output.some(o=>o.type==='web_search_call' && o.status==='completed');

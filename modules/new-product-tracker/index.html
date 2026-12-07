@@ -899,27 +899,30 @@ function linkAsin(value){
   }catch{return '';}
 }
 function syncScope(l){return JSON.stringify([l.sid,l.asin||'',l.sku]);}
-function syncControl(){
+function reportTime(syncedAt){
+  if(!Number.isFinite(Date.parse(syncedAt)))return '';
+  return '<time class="report-source-time" datetime="'+esc(syncedAt)+'">'+esc(beijingTime(syncedAt))+' 更新（北京时间）</time>';
+}
+function syncControl(l=current(filtered()),showProduct=true){
   if(!window.trackerSourceMode)return '';
+  const snapshot=syncedReport(l);
+  const updated=reportTime(snapshot?.syncedAt);
   if(window.publishedSnapshotReadonly){
-    const data=window.systemData;
-    const updated=data?.syncedAt?beijingTime(data.syncedAt)+'（北京时间）':'待发布';
-    return '<div class="track-sync" role="status"><strong>领星已发布快照</strong><span>最近更新 '+esc(updated)+'</span></div>';
+    const source=showProduct?'<span>'+(updated?'领星取数 · '+updated:'等待领星快照')+'</span>':'';
+    return '<div class="track-sync" role="status"><strong>领星已发布快照</strong>'+source+'</div>';
   }
   if(window.productFocus?.asinUnique===false){
     return '<p class="hint" role="status">同店 ASIN 对应多个 SKU。经营报表按 ASIN 汇总，当前只显示可归属的共享商品数据。</p>';
   }
-  const l=current(filtered());
   if(state.loaded&&state.links.some(link=>link.sharedRoster)&&!state.links.some(link=>!link.sharedRoster&&specifiedAsin(link))){
     return '<p class="hint" role="status">正在使用底层共享的指定新品名单。</p>';
   }
   const choices=l&&asinChoices.get(syncScope(l));
   const choose=choices?'<label>跟踪链接 <select class="in" data-choose-asin><option value="">请选择 ASIN</option>'+choices.map(x=>'<option value="'+esc(x.asin)+'">'+esc(x.asin+' · '+x.msku)+'</option>').join('')+'</select></label>':'';
-  const snapshot=syncedReport(l);
   const total=field=>snapshot.metrics?(snapshot.metrics[field]??'—'):snapshot.hours.length && snapshot.hours.every(row=>row[field]!=null && row[field]!=='' && Number.isFinite(Number(row[field])))
     ?snapshot.hours.reduce((sum,row)=>sum+Number(row[field]),0).toLocaleString('zh-CN',{maximumFractionDigits:2}):'—';
-  const summary=snapshot?'<span>'+esc(snapshot.from)+' 至 '+esc(snapshot.to)+' · 订单 '+total('orders')+' · 销量 '+total('units')+' · 销售额 '+esc(snapshot.metrics?.currency||snapshot.currency)+total('sales')+' · 最近取数（本地时间） '+esc(new Date(snapshot.syncedAt).toLocaleString('zh-CN'))+'</span>':'';
-  const caption=snapshot?'领星取数 '+new Date(snapshot.syncedAt).toLocaleString('zh-CN'):'等待领星快照';
+  const summary=showProduct&&snapshot?'<span>'+esc(snapshot.from)+' 至 '+esc(snapshot.to)+' · 订单 '+total('orders')+' · 销量 '+total('units')+' · 销售额 '+esc(snapshot.metrics?.currency||snapshot.currency)+total('sales')+(updated?' · 领星取数 '+updated:'')+'</span>':'';
+  const caption=snapshot?'领星快照':'等待领星快照';
   return '<div class="track-sync" role="status"><strong>'+esc(batchStatus||caption)+'</strong>'+summary+
     '<span>'+esc([scheduleHint(l),snapshot?.warning,l&&syncErrors.get(l.id)].filter(Boolean).join(' · '))+'</span></div>'+choose+
     '<button class="btn primary" data-act="sync-link" '+(!state.links.length||batchRunning?'disabled':'')+'>'+(batchRunning?'正在同步…':'更新全部跟踪款')+'</button>';
@@ -1109,7 +1112,7 @@ function header(){
   const product=`<label class="fld track-sku">${scopeLabel}<select class="in" aria-label="${scopeLabel}" data-orbit-product ${list.length?'':'disabled'}>${canSummarize?'<option value="">当前筛选汇总</option>':''}${list.length?list.map(x=>`<option value="${esc(x.id)}" ${selected===x.id?'selected':''}>${esc(x.sku+' · '+(x.site||x.store))}</option>`).join(''):'<option>没有符合条件的商品</option>'}</select></label>`;
   const add=window.publishedSnapshotReadonly?'':'<button class="btn" data-act="add-open">新增链接</button>';
   return `<header class="track-shell"><div class="track-shell-top"><h1>新品跟踪</h1><div class="controls">${storage}${add}</div></div>
-    <div class="track-filter"><div class="controls" data-ui-fields>${filters}${product}</div>${syncControl()}</div>${nav}</header>`;
+    <div class="track-filter"><div class="controls" data-ui-fields>${filters}${product}</div>${syncControl(canSummarize&&selected?list.find(link=>link.id===selected):l,!canSummarize||Boolean(selected))}</div>${nav}</header>`;
 }
 
 function addForm(){
@@ -1203,6 +1206,7 @@ function dashboardHero(L,portfolio){
   const days=series?series.days.map(day=>({...day,amount:day.sales[currency],spend:day.spend?.[currency]})):
     shared?shared.days:orbitBuckets(native?.modules?.daily?.rows||[],'day');
   const fallback=daily??(aggregate?portfolio:shared);
+  const updated=reportTime((fallback??native)?.syncedAt);
   const missingNote=daily?'所选期间的日报字段覆盖不足。':fallback&&(homeMetric==='sessions'?'当前快照未包含访客日报':homeMetric==='adSpend'?'当前快照未包含广告日报':null);
   const detail=aggregate||l?.sharedRoster&&!native?'':native?.metrics?.report?`<button class="btn primary" data-act="go" data-v="360" data-section="${m.tab}" data-field="${m.daily}" data-id="${esc(l.id)}">查看${m.label}明细</button>`:
     `<button class="btn" data-act="go" data-v="perf" data-id="${esc(l.id)}">进入经营数据</button>`;
@@ -1216,7 +1220,7 @@ function dashboardHero(L,portfolio){
       <p>${esc(title)}</p>
       <div class="track-scope"><span>${esc(period)}</span>
         ${range||(!aggregate&&native?`<button class="track-date-link" data-act="go" data-v="perf" data-id="${esc(l.id)}">调整周期</button>`:'')}</div>
-      ${fallback?`<small class="hint">${daily?'领星 ASIN 日报':'领星共享快照'} · ${esc(beijingTime(fallback.syncedAt))} 更新（北京时间）</small>`:''}
+      ${updated?`<small class="hint">${daily||native?'领星 ASIN 日报':'领星共享快照'} · ${updated}</small>`:''}
       <span>${m.label}</span><strong data-home-value="${homeMetric}">${esc(value(homeMetric,m))}</strong>${detail}
       ${aggregate&&portfolio&&homeMetric==='adSpend'?`<small class="hint">已发布广告小计 · ${portfolio.adLinks} 条链接有记录</small>`:''}
       ${shared&&shared.metrics.orders===0?`<small class="hint">该商品在当前快照周期内没有订单${canSummarize?'，可切回当前筛选汇总':''}。</small>`:''}
@@ -1630,7 +1634,7 @@ function dashboard360(l){
   const hours=snap.hours||[];
   const chart='<section class="card360"><header><div><h3>小时表现</h3><span class="hint">'+esc(snap.from+' 至 '+snap.to)+'</span></div>'+buttons('orbit-metric',names,orbitMetric)+'</header>'+chart360(hours,orbitMetric,names[orbitMetric])+
     '<details><summary>小时明细（'+hours.length+'）</summary><div style="overflow-x:auto"><table><thead><tr><th>小时</th><th>销量</th><th>订单</th><th>销售额 '+esc(snap.currency)+'</th></tr></thead><tbody>'+hours.map(x=>'<tr><td>'+esc(x.hour)+':00</td><td>'+fmt(x.units)+'</td><td>'+fmt(x.orders)+'</td><td>'+fmt(x.sales,true)+'</td></tr>').join('')+'</tbody></table></div></details></section>';
-  const periodInfo='<div class="controls"><span>经营数据 · '+esc(snap.from+' 至 '+snap.to)+'</span><button class="btn" data-act="view" data-v="perf">在经营数据中选日期</button></div>';
+  const periodInfo='<div class="controls"><span>经营数据 · '+esc(snap.from+' 至 '+snap.to)+'</span>'+reportTime(snap.syncedAt)+'<button class="btn" data-act="view" data-v="perf">在经营数据中选日期</button></div>';
   const modules=snap.modules||{},fields=orbitFields[orbitSection];
   let detail='';
   const overview=orbitSection==='overview';

@@ -23,6 +23,19 @@ test('当前入口的全部内联脚本可解析',()=>{
   assert.ok(scripts.length);for(const [,js] of scripts)new vm.Script(js);
 });
 
+test('线上与本机显示所选商品领星取数时间，汇总时不显示单品时间',()=>{
+  const {ctx,link}=harness();
+  link.lingxingUpdate={...snap(),scope:JSON.stringify([link.sid,link.asin,link.sku])};
+  const stampOf=markup=>markup.match(/<time class="report-source-time" datetime="([^"]+)">([^<]+)<\/time>/)?.slice(1);
+  const local=stampOf(ctx.syncControl());
+  assert.equal(local[0],stamp);
+  assert.match(local[1],/20:00 更新（北京时间）/);
+  ctx.window.publishedSnapshotReadonly=true;
+  ctx.window.systemData={syncedAt:'2026-12-03T13:00:00Z'};
+  assert.deepEqual(stampOf(ctx.syncControl()),local);
+  assert.equal(stampOf(ctx.syncControl(link,false)),undefined);
+});
+
 test('部分明细失败、恢复、无效时间与落盘失败的状态和时间戳',async()=>{
   let value=snap();
   const {ctx,link}=harness(async()=>({ok:true,json:async()=>value}));

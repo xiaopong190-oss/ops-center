@@ -247,6 +247,12 @@ test('正式服务提供全部仓库路由，打开时共享快照锁定，日�
   assert.match(await(await fetch(base+'/system/annual-details.html')).text(),/逐月实际仓储费用/);
   assert.match(await(await fetch(base+'/system/aged-inventory.html')).text(),/费用/);
   assert.equal((await fetchJson('/system/aged-inventory.json')).rows[0].agedQty,6);
+  const refresh = await fetchJson('/api/warehouse-refresh?includePolicy=1');
+  assert.deepEqual(refresh.policy,{
+    delayMinutes:30,retryMinutes:10,inventoryLocalTimes:['05:30','13:30','20:30'],
+    settlementMinute:30,mskuLocalTime:'02:30',mskuTimeZone:'Asia/Shanghai'
+  });
+  assert.deepEqual(await fetchJson('/api/warehouse-refresh'),refresh.sources);
   const oldSummary=summarizeWarehouse(first.warehouse,{month:'2026-12'}).snapshotId;
   await atomicJson(snapshotFile,{...annual,retrieved:new Date(now+1000).toISOString(),
     inventory:[{...stock,afn_fulfillable_quantity:8}]});

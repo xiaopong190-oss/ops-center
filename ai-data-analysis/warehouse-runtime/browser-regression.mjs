@@ -157,6 +157,7 @@ try{
   await page.locator('#whReviewCycle').selectOption('live');
   await page.getByText('数据同步口径与状态',{exact:true}).click();
   await expectText(page.locator('#whSyncStatus p').filter({hasText:'库存与库龄'}),/最近成功/);
+  await expectText(page.locator('#whSyncPolicy'),/05:30、13:30、20:30.*每小时第 30 分钟.*北京时间 02:30.*每隔 10 分钟/s);
 
   const pressure=page.locator('[data-review-card="storage-P0"] a').first();
   const pressureUrl=new URL(await pressure.getAttribute('href'));

@@ -81,3 +81,83 @@ export function financeTableFilter(value,query,numeric) {
   }
   return String(value??'').normalize('NFKC').toLocaleLowerCase().includes(term.normalize('NFKC').toLocaleLowerCase());
 }
+
+export function financeSourceEntries(lines, collection) {
+  return lines.flatMap(line=>(line[collection] || []).map(row=>({
+    ...row, sid:line.sid, sku:line.sku, month:line.month, currency:line.currency,
+    asin:row.asin || line.asin || '',
+  })));
+}
+
+export function financeOriginUrl(value, origin) {
+  if (typeof value!=='string' || !value) return null;
+  let url;
+  try { url=new URL(value,origin); } catch { return null; }
+  return url.origin===origin && !url.username && !url.password && !url.hash &&
+    url.pathname==='/api/finance/source' && ['kind','sid','id'].every(key=>url.searchParams.get(key))
+    ? url : null;
+}
+
+export function publishedFinanceEntryKey(row) {
+  const asin=row.asin==='待归属' ? '' : row.asin || '';
+  return JSON.stringify([row.month,row.currency,row.sku,asin,row.type,row.date,row.reference]);
+}
+
+const adviceAccounts = {
+  purchase:/采购|进货|商品成本|COGS/i,
+  head:/头程|首程|物流|运费|运输/,
+  fulfillment:/尾程|末程|配送|履约|物流|运费|运输/,
+  storage:/仓储|存储费|库存持有|库存积压|储存费/,
+  agedStorage:/仓储|存储费|库存持有|库存积压|储存费/,
+  platform:/平台费|佣金/,
+  ads:/广告|推广费|投放|ACOS|ROAS/i,
+  refund:/退款|退货/,
+  returns:/退货|退件|售后/,
+  other:/其他费用/,
+  sales:/销售额|销售数据|销售收入|净销|销量|销售表现/,
+};
+
+export function publishedFinanceAdviceEvidence(entry, lines, scope) {
+  const scoped=lines.filter(row=>row.currency===scope.currency &&
+    (scope.month==='ALL'||row.month===scope.month) &&
+    (scope.sid==='ALL'||String(row.sid)===String(scope.sid)));
+  const action=String(entry.action || '');
+  const assessment=String(entry.assessment || '');
+  const advice=action+' '+assessment;
+  const tokens=new Set(advice.toUpperCase().match(/[A-Z0-9][A-Z0-9._/-]*/g) || []);
+  const explicitAsins=new Set([...tokens].filter(token=>/^B[A-Z0-9]{9}$/.test(token)));
+  const explicitSkus=new Set(scoped.map(row=>String(row.sku || '').toUpperCase())
+    .filter(sku=>sku.length>=3&&tokens.has(sku)));
+  const mentionedAccounts=text=>{
+    const fees=Object.entries(adviceAccounts).filter(([,pattern])=>pattern.test(text)).map(([fee])=>fee);
+    const specificHead=/头程|首程/.test(text), specificTail=/尾程|末程|配送|履约/.test(text);
+    const specificAged=/长期仓储/.test(text), specificRegular=/常规仓储/.test(text);
+    return fees.filter(fee=>!(fee==='head'&&specificTail&&!specificHead) &&
+      !(fee==='fulfillment'&&specificHead&&!specificTail) &&
+      !(fee==='storage'&&specificAged&&!specificRegular) && !(fee==='agedStorage'&&specificRegular&&!specificAged));
+  };
+  const actionFees=mentionedAccounts(action);
+  const fees=actionFees.length ? actionFees : mentionedAccounts(assessment);
+  const sources=[
+    ...financeSourceEntries(scoped,'costSources'),
+    ...financeSourceEntries(scoped,'incomeSources').filter(row=>row.type==='sales'||row.type==='refund'),
+  ].filter(row=>(!explicitAsins.size||explicitAsins.has(String(row.asin).toUpperCase())) &&
+    (!explicitSkus.size||explicitSkus.has(String(row.sku).toUpperCase())) &&
+    (fees.length ? fees.includes(row.type) : row.type!=='sales') &&
+    (row.order || row.sourceId || row.reference));
+  const groups=Map.groupBy(sources,row=>JSON.stringify([String(row.sid),row.asin,row.type]));
+  const candidates=[...groups.values()].map(rows=>{
+    const [{sid,asin,type:fee}]=rows;
+    const amounts=rows.filter(row=>Number.isFinite(row.amount));
+    const amount=amounts.length ? money(amounts.reduce((sum,row)=>sum+(fee==='refund' ? -row.amount : row.amount),0)) : null;
+    return {sid:String(sid),asin,fee,amount,missing:rows.length-amounts.length,rows};
+  });
+  candidates.sort((left,right)=>Number(Boolean(right.asin))-Number(Boolean(left.asin)) ||
+    Math.abs(right.amount ?? 0)-Math.abs(left.amount ?? 0) || right.missing-left.missing);
+  const takeRelevant=entries=>{
+    const relevant=entries.filter(entry=>entry.missing || entry.rows.some(row=>row.amount!==0));
+    return (relevant.length ? relevant : entries).slice(0,3);
+  };
+  const ranked=fees.length ? fees.flatMap(fee=>takeRelevant(candidates.filter(row=>row.fee===fee))) : takeRelevant(candidates);
+  return {basis:fees.length ? 'mentioned-accounts' : 'ledger-context', entries:ranked};
+}

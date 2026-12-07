@@ -7,7 +7,11 @@ import {compareFinanceRevision, financeReviewCostGaps, financeReviewKey} from '.
  * analysis/verification/replay (./finance-ai.mjs).
  */
 
-import { summarize, requiredSaleCosts, criticalCostIssues, financeAlertGroups, financePriorityNames, financeTableNumber, financeTableFilter } from './finance-ledger.mjs';
+import {
+  summarize, requiredSaleCosts, criticalCostIssues, financeAlertGroups, financePriorityNames,
+  financeTableNumber, financeTableFilter, financeSourceEntries, financeOriginUrl,
+  publishedFinanceAdviceEvidence, publishedFinanceEntryKey,
+} from './finance-ledger.mjs';
 import {
   buildStandardScenarios,
   deriveScenarioParamsFromSummary,
@@ -665,7 +669,8 @@ function renderFinanceAlerts(target, groups, currency, fromDashboard) {
     '<button type="button" class="fin-alert-priority '+id+'" data-fin-priority="'+id+'" '+(groups[id].length?'':'disabled')+
     ' title="'+rules[id]+'"><b>'+id+'</b> '+name+' <strong>'+groups[id].length+'</strong></button>').join('')+
     '<button type="button" class="fin-btn fin-btn-primary" data-fin-alert-ai '+(!hasAlerts || state.aiRequest?'disabled':'')+
-    ' title="将当前范围的财务汇总、商品样本与异常计数发送至已配置的 OpenAI 模型">AI 分析异常</button></div>';
+    (window.publishedSnapshotReadonly ? '>查看 AI 复盘' :
+      ' title="将当前范围的财务汇总、商品样本与异常计数发送至已配置的 OpenAI 模型">AI 分析异常')+'</button></div>';
   target.querySelectorAll('[data-fin-priority]').forEach(button=>{
     button.addEventListener('click',()=>{
       const id=button.dataset.finPriority;
@@ -675,7 +680,7 @@ function renderFinanceAlerts(target, groups, currency, fromDashboard) {
   });
   target.querySelector('[data-fin-alert-ai]').addEventListener('click',()=>{
     if (fromDashboard) selectWorkspace('ai');
-    handleRunAiAnalysis(true);
+    if(!window.publishedSnapshotReadonly)handleRunAiAnalysis(true);
   });
 }
 
@@ -1089,7 +1094,8 @@ function draw3DChart() {
 }
 
 function tick3DAnimation() {
-  if (workspacePage === 'expense' && !state.animPaused && !state.reduceMotion && !state.chart3d.dragging && !state.tableView) {
+  const playing=window.dashboardPlayback?.isPlayingFor?.($('cost-3d-canvas'))??!state.animPaused;
+  if (workspacePage === 'expense' && playing && !state.reduceMotion && !state.chart3d.dragging && !state.tableView) {
     state.chart3d.yaw += 0.0022;
     draw3DChart();
   }
@@ -1759,6 +1765,10 @@ function renderRawFeesTable(currencyLines, currency) {
   const countEl = $('raw-fees-count');
   const search = (state.rawSearch || '').trim().toLowerCase();
   const costFilter = state.rawCostFilter || 'all';
+  const published = window.publishedSnapshotReadonly;
+  const entriesByLine = published ? new Map(currencyLines.map(line=>[line,[
+    ...financeSourceEntries([line],'incomeSources'), ...financeSourceEntries([line],'costSources'),
+  ]])) : null;
 
   const filtered = currencyLines.filter((line) => {
     if (state.focusedSkuKey && `${line.sid || ''}::${line.sku}` !== state.focusedSkuKey) {
@@ -1773,6 +1783,9 @@ function renderRawFeesTable(currencyLines, currency) {
         line.salesBatch,
         line.allocationBasis,
         ...(line.refs || []),
+        ...(entriesByLine?.get(line) || []).flatMap(row=>[
+          row.order,row.sourceId,row.reference,row.date,financeProofAccount(row.type),
+        ]),
       ]
         .join(' ')
         .toLowerCase();
@@ -1784,6 +1797,11 @@ function renderRawFeesTable(currencyLines, currency) {
     }
     if (costFilter === 'missing') {
       return (Array.isArray(line.missing) && line.missing.length > 0) || line.inventoryValue == null;
+    }
+    if (published && costFilter !== 'all') {
+      const components = {storage:['storage','agedStorage'],freight:['head','fulfillment','residual']};
+      const accounts = components[costFilter] || [costFilter];
+      if (entriesByLine.get(line).some(row=>accounts.includes(row.type))) return true;
     }
     if (costFilter === 'storage') {
       return toNum(line.storage, 0) !== 0 || toNum(line.agedStorage, 0) !== 0;
@@ -1803,7 +1821,7 @@ function renderRawFeesTable(currencyLines, currency) {
   }
 
   tbody.innerHTML = filtered
-    .map((line) => {
+    .map((line,index) => {
       const singleSum = summarize([line]);
       const storageAll = toNum(line.storage, 0) + toNum(line.agedStorage, 0);
       const invMissing =
@@ -1841,7 +1859,8 @@ function renderRawFeesTable(currencyLines, currency) {
         <td class="num ${invMissing ? 'fin-text-warn' : ''}">${escapeHtml(formatCurrency(line.inventoryValue, cur, invMissing))}</td>
         <td class="num ${singleSum.profit < 0 ? 'fin-text-neg' : 'fin-text-pos'}">${escapeHtml(formatCurrency(singleSum.profit, cur))}</td>
         <td>
-          <details><summary>来源明细（${line.refs?.length || 0}）</summary><ul>${(line.refs || []).map(ref=>'<li>'+sourceReference(ref,line)+'</li>').join('')}</ul></details>
+          ${published ? renderPublishedSourceDetails(entriesByLine.get(line),index) :
+            `<details><summary>来源明细（${line.refs?.length || 0}）</summary><ul>${(line.refs || []).map(ref=>'<li>'+sourceReference(ref,line)+'</li>').join('')}</ul></details>`}
           <div>
             ${prov ? `<span class="fin-badge fin-badge-warn">暂估${line.missing?.length ? `: ${escapeHtml(line.missing.join(','))}` : ''}</span>` : ''}
             ${hasRev ? '<span class="fin-badge fin-badge-live">含冲回</span>' : ''}
@@ -1851,6 +1870,14 @@ function renderRawFeesTable(currencyLines, currency) {
     })
     .join('');
 
+  tbody.querySelectorAll('[data-published-raw-proof]').forEach(button=>{
+    button.onclick=()=>{
+      const line=filtered[Number(button.dataset.publishedRawProof)];
+      showProof({rows:[...entriesByLine.get(line)],currency:line.currency,label:'已发布账本逐笔来源',
+        hideTotals:true,period:line.month,shopSid:line.sid,scopeLabel:line.asin || line.sku,
+        auditNote:'按分录列示销售、退款与费用金额，不跨科目加总。'});
+    };
+  });
   tbody.querySelectorAll('[data-raw-sku]').forEach(tr => {
     tr.addEventListener('click', event => {
       if (event.target.closest('details')) return;
@@ -1866,6 +1893,12 @@ function renderRawFeesTable(currencyLines, currency) {
 function getActiveStrategy() {
   const reg = state.aiState.registry;
   return reg.versions.find((v) => v.id === reg.activeVersionId) || reg.versions[0];
+}
+
+function renderPublishedSourceDetails(rows,index) {
+  if (!rows.length) return '<span class="fin-text-muted">无已发布来源分录</span>';
+  return '<details><summary>来源明细（'+rows.length+'）</summary><button type="button" class="ledger-link"'+
+    ' data-published-raw-proof="'+index+'">逐笔核对凭证</button></details>';
 }
 
 function persistAi() {
@@ -1920,7 +1953,61 @@ function bindFinanceReviewFacts(target,snap) {
   });
 }
 
+function publishedAdviceEvidenceMarkup(evidence,scope) {
+  if (!evidence.entries.length) return '<p class="fin-text-muted">当前范围没有与此建议匹配的已发布分录。</p>';
+  const label=evidence.basis==='mentioned-accounts' ? '建议涉及科目的账本核查' : '当前账本主要费用核查';
+  return '<details><summary>'+label+'（'+evidence.entries.length+' 项）</summary>'+
+    '<p class="fin-text-muted">按同店铺、账期和币种匹配账本分录。</p>'+evidence.entries.map((item,index)=>{
+      const parts=[item.asin || unresolved,item.sid,financeProofAccount(item.fee),formatCurrency(item.amount,scope.currency)];
+      if (item.missing) parts.push(item.missing+' 笔金额待补');
+      return '<div><button type="button" class="ledger-link" data-published-advice-proof="'+index+'">'+
+        escapeHtml(parts.join(' · ')+' · 查看凭证')+'</button></div>';
+    }).join('')+'</details>';
+}
+
 function renderAiSection() {
+  if(window.publishedSnapshotReadonly){
+    const snap=state.latestSnapshot;
+    const scope=snap?.scope;
+    $('ai-strategy-badge').textContent='已发布评估';
+    $('ai-payload-meta').textContent=scope?[scope.month==='ALL'?'全部月份':scope.month,scope.currency].filter(Boolean).join(' · '):'等待财务快照';
+    $('btn-run-ai').hidden=true;
+    $('review-steps').hidden=true;
+    $('ai-raw-details').hidden=true;
+    $('ai-strategy-panel').closest('article').hidden=true;
+    $('ai-finance-alerts').hidden=!snap;
+    if(snap){
+      const alerts=$('ai-finance-alerts');
+      renderFinanceAlerts(alerts,state.financeAlerts,scope.currency,false);
+      alerts.querySelector('[data-fin-alert-ai]').hidden=true;
+    }
+    const facts=$('ai-asin-ledger');
+    facts.innerHTML=financeReviewFactsMarkup(snap);
+    bindFinanceReviewFacts(facts,snap);
+    const exact=scope&&scope.sku==='ALL'&&scope.asin==='ALL';
+    const reportKey=exact?'fin:'+scope.month+':'+scope.currency+(scope.sid==='ALL'?'':':'+scope.sid):'';
+    const entry=state.finance?.publishedAnalysis?.[reportKey];
+    const result=$('ai-summary-box');
+    result.closest('article').querySelector('h3').textContent='AI 财务评估';
+    result.closest('article').querySelector('.fin-sub').textContent='按已发布账期和原币生成。采购、物流和仓储数据可沿来源明细核对。';
+    if(entry){
+      const evidence=publishedFinanceAdviceEvidence(entry,getActiveCurrencyLines(),scope);
+      result.innerHTML='<h4>经营评估</h4><p>'+escapeHtml(entry.assessment)+'</p><h4>下一步核查</h4><p>'+
+        escapeHtml(entry.action)+'</p><small>OpenAI · '+escapeHtml(new Date(entry.generatedAt).toLocaleString('zh-CN'))+'</small>'+
+        publishedAdviceEvidenceMarkup(evidence,scope);
+      result.querySelectorAll('[data-published-advice-proof]').forEach(button=>{
+        button.onclick=()=>{
+          const item=evidence.entries[Number(button.dataset.publishedAdviceProof)];
+          const rows=item.rows.map(row=>({...row,amount:item.fee==='refund'&&row.amount!=null ? -row.amount : row.amount}));
+          showProof({rows,currency:scope.currency,label:financeProofAccount(item.fee),expected:item.amount,
+            period:scope.month,shopSid:item.sid,scopeLabel:item.asin || unresolved});
+        };
+      });
+    }else{
+      result.textContent=exact?'该店铺、账期和币种暂无已发布的模型评估。':'模型评估按店铺、账期和币种发布。当前商品的凭证和异常仍可逐项核对。';
+    }
+    return;
+  }
   const activeStrategy = getActiveStrategy();
   $('ai-strategy-badge').textContent = `策略版本：${activeStrategy.id} (${activeStrategy.version})`;
 
@@ -2332,6 +2419,7 @@ function renderStrategyPanel() {
 }
 
 async function handleRunAiAnalysis(anomalyOnly=false) {
+  if (window.publishedSnapshotReadonly) return;
   anomalyOnly=anomalyOnly===true;
   const requestedSnapshot=state.latestSnapshot;
   if (!requestedSnapshot || state.aiRequest) return;
@@ -2411,6 +2499,25 @@ function applyTableViewMode() {
   $('waterfall-table-wrap').classList.toggle('fin-hidden', !isTable);
 }
 
+const loadingPublishedReviews=new Set();
+let activePublishedReview;
+function reviewBaseline(finance,month,sid,currency){
+  const key=financeReviewKey(month,sid,currency);
+  activePublishedReview=key;
+  const cached=finance?.reviewBaselines?.[key];
+  if(cached||!window.publishedSnapshotReadonly||!finance?.reviewScopes?.includes(key)||loadingPublishedReviews.has(key))return cached;
+  loadingPublishedReviews.add(key);
+  const query=new URLSearchParams({month,sid,currency,version:finance.reviewVersion});
+  fetch('/api/finance/review-baseline?'+query,{cache:'no-store'}).then(async response=>{
+    if(!response.ok)return;
+    const baseline=await response.json();
+    if(!Array.isArray(baseline.lines)||state.finance!==finance)return;
+    finance.reviewBaselines??={};
+    finance.reviewBaselines[key]=baseline;
+    if(activePublishedReview===key)renderAll();
+  }).catch(()=>{}).finally(()=>loadingPublishedReviews.delete(key));
+}
+
 function renderAll() {
   const fin = state.finance;
   const hasLines = Boolean(fin && Array.isArray(fin.lines) && fin.lines.length > 0);
@@ -2486,7 +2593,7 @@ function renderAll() {
 
   // Keep the comparison in the same ledger scope as the review and the proof dialogs.
   const scopeSid = focusedRow?.sid || state.filters.sid;
-  const baseline = fin?.reviewBaselines?.[financeReviewKey(state.filters.month,scopeSid,activeCurrency)];
+  const baseline = reviewBaseline(fin,state.filters.month,scopeSid,activeCurrency);
   const review = focusSummary ? {
     comparison:compareFinanceRevision(baseline,focusLines,{sid:scopeSid},{
       skuMatch:state.filters.sku || '',exactSku:focusedRow?.sku || '',
@@ -2595,11 +2702,12 @@ function bindEvents() {
   const pauseAnimation = $('btn-pause-anim');
   function showPlayback(playing) {
     state.animPaused = !playing;
+    if (!pauseAnimation) return;
     pauseAnimation.setAttribute('aria-pressed', String(state.animPaused));
     pauseAnimation.textContent = playing ? '暂停动画' : '恢复动画';
   }
   window.addEventListener('dashboardplaybackchange', event => showPlayback(event.detail));
-  pauseAnimation.addEventListener('click', () => window.dashboardPlayback.setPlaying(state.animPaused));
+  pauseAnimation?.addEventListener('click', () => window.dashboardPlayback.setPlaying(state.animPaused));
   showPlayback(window.dashboardPlayback.playing);
 
   $('btn-reduce-motion').addEventListener('click', (e) => {
@@ -3085,9 +3193,12 @@ const auditAccounts = {
   agedStorage: '长期仓储', platform: '平台费', ads: '广告费', other: '其他费用'
 };
 
+function financeProofAccount(type) {
+  return type==='sales' ? '商品销售' : auditAccounts[type] || assetSourceLabels[type] || type;
+}
+
 function sourceEntries(lines, source) {
-  return lines.flatMap(l => (l[source] || []).map(r => ({...r, sid:l.sid, sku:l.sku,
-    asin:r.asin || l.asin || unresolved})));
+  return financeSourceEntries(lines,source).map(row=>({...row,asin:row.asin || unresolved}));
 }
 
 function openMetricSources(metric, lines, summary, currency, period) {
@@ -3141,9 +3252,10 @@ function openAssetSources(type,lines,summary,currency) {
 
 function sourceLink(kind,sid,id,text=id) {
   if (!id || !sid) return escapeHtml(text);
+  if(window.publishedSnapshotReadonly&&!['order','refund','warehouse','entry'].includes(kind))return escapeHtml(text);
   const query=new URLSearchParams({kind,sid,id});
   const target=escapeHtml('/api/finance/source?'+query.toString());
-  if (kind==='advertising') return '<button type="button" class="ledger-link" data-origin-link="'+target+'">'+escapeHtml(text)+'</button>';
+  if (kind==='advertising'||kind==='entry') return '<button type="button" class="ledger-link" data-origin-link="'+target+'">'+escapeHtml(text)+'</button>';
   return '<a data-origin-link href="'+target+'">'+escapeHtml(text)+'</a>';
 }
 
@@ -3176,13 +3288,24 @@ function financeAdvertisingOrigin(sid,id) {
   return {title:'领星广告费用来源',sid,id,sections};
 }
 
+function publishedLedgerEntryOrigin(sid,id) {
+  const lines=(state.finance?.lines || []).filter(line=>String(line.sid)===sid);
+  const rows=['incomeSources','costSources'].flatMap(source=>financeSourceEntries(lines,source))
+    .filter(row=>publishedFinanceEntryKey(row)===id);
+  if (!rows.length) throw new Error('当前快照没有匹配的已发布账本分录');
+  const records=rows.map(row=>({'ASIN':row.asin || unresolved,'SKU':row.sku,'账期':row.month,
+    '日期':row.date,'币种':row.currency,'科目':financeProofAccount(row.type),
+    '入账金额':formatCurrency(row.amount,row.currency),'来源号':row.reference}));
+  return {title:'已发布账本分录',sid,id:rows[0].reference,sections:[{title:'账本来源明细',records}]};
+}
+
 function bindFinanceOrigin() {
   const dialog=$('finance-origin');
   let request;
   async function render() {
     request?.abort();
-    const url=history.state?.financeOrigin;
-    if (!url?.startsWith('/api/finance/source?')) {
+    const url=financeOriginUrl(history.state?.financeOrigin,location.origin);
+    if (!url) {
       if (dialog.open) dialog.close();
       return;
     }
@@ -3193,12 +3316,15 @@ function bindFinanceOrigin() {
     $('origin-body').textContent='正在读取原始记录…';
     if (!dialog.open) dialog.showModal();
     try {
-      const params=new URL(url,location.origin).searchParams;
+      const {searchParams:params}=url;
+      const kind=params.get('kind'), sid=params.get('sid'), id=params.get('id');
       let data;
-      if (params.get('kind')==='advertising') {
-        data=financeAdvertisingOrigin(params.get('sid'),params.get('id'));
+      if (kind==='entry' && window.publishedSnapshotReadonly) {
+        data=publishedLedgerEntryOrigin(sid,id);
+      } else if (kind==='advertising' && !window.publishedSnapshotReadonly) {
+        data=financeAdvertisingOrigin(sid,id);
       } else {
-        const response=await fetch(url,{signal:controller.signal});
+        const response=await fetch(url.href,{signal:controller.signal});
         data=await response.json();
         if (!response.ok) throw new Error(data.error || '读取原始记录失败');
       }
@@ -3222,7 +3348,9 @@ function bindFinanceOrigin() {
     const link=event.target.closest('[data-origin-link]');
     if (!link || event.button!==0 || event.ctrlKey || event.metaKey || event.shiftKey || event.altKey) return;
     event.preventDefault();
-    history.pushState({financeOrigin:link.dataset.originLink || link.getAttribute('href')},'', '#finance-origin');
+    const url=financeOriginUrl(link.dataset.originLink || link.getAttribute('href'),location.origin);
+    if (!url) return;
+    history.pushState({...history.state,financeOrigin:url.href},'', '#finance-origin');
     render();
   });
   $('origin-back').onclick=()=>history.back();
@@ -3230,7 +3358,17 @@ function bindFinanceOrigin() {
   window.addEventListener('popstate',render);
 }
 
-function showProof({rows,currency,label,expected,split=false,showCosts=false,scopeLabel='',missing=[],period=state.filters.month,shopSid=state.filters.sid,auditOnly=false,auditNote=''}) {
+function proofSourceLinks(row) {
+  const {sid,order,sourceKind,sourceId,reference}=row;
+  const canOpenSource=sourceKind && sourceId &&
+    (!window.publishedSnapshotReadonly || ['order','refund','warehouse'].includes(sourceKind));
+  const details=canOpenSource ? sourceLink(sourceKind,sid,sourceId,reference || sourceId) :
+    window.publishedSnapshotReadonly && !order && reference && row.month && row.currency ?
+      sourceLink('entry',sid,publishedFinanceEntryKey(row),reference) : escapeHtml(reference);
+  return sourceLink('order',sid,order)+'<small>'+details+'</small>';
+}
+
+function showProof({rows,currency,label,expected,split=false,showCosts=false,scopeLabel='',missing=[],period=state.filters.month,shopSid=state.filters.sid,auditOnly=false,auditNote='',hideTotals=false}) {
   rows.sort((a,b)=>String(b.date).localeCompare(String(a.date)));
   const covered=rows.reduce((n,row)=>n+(row.amount ?? 0),0);
   const subtotal = type => rows.reduce((sum,row)=>sum+(row.type===type ? row.amount ?? 0 : 0),0);
@@ -3239,7 +3377,7 @@ function showProof({rows,currency,label,expected,split=false,showCosts=false,sco
   const shop=state.finance?.shops?.find(s=>String(s.sid)===String(shopSid));
   $('proof-scope').textContent=[period,shop?.name || '全部店铺',currency,scopeLabel || state.focusedSkuKey?.split('::').join(' / ') || state.asin || '全部 ASIN'].join(' / ');
   $('income-proof-title').textContent=label+' · 来源明细';
-  $('proof-totals').innerHTML=auditOnly ? [...new Set(rows.map(row=>row.status))].map(status=>
+  $('proof-totals').innerHTML=hideTotals ? '' : auditOnly ? [...new Set(rows.map(row=>row.status))].map(status=>
     '<div>'+status+'<strong>'+rows.filter(row=>row.status===status).length+' 条</strong></div>').join('') : [['所选金额',expected],...(split?[['销售入账',sales],['退款扣减',refund]]:[]),
     ...(showCosts?[['成本扣减及冲回',covered-sales-refund]]:[]),
     ['明细合计',rows.some(row=>row.amount!=null) ? covered : null],['核对差额',expected==null ? null : expected-covered]]
@@ -3250,15 +3388,14 @@ function showProof({rows,currency,label,expected,split=false,showCosts=false,sco
   let page=0, visibleRows=rows, pageCount=1;
   const size=40;
   const proofRows=$('proof-rows');
-  const values=r=>[r.date,r.type==='sales'?'商品销售':auditAccounts[r.type] || assetSourceLabels[r.type] || r.type,
-    [r.sid,r.asin,r.sku].join(' / '),[r.order,r.reference].filter(Boolean).join(' '),r.quantity??'—',fmt(r.amount)];
+  const values=r=>[r.date,financeProofAccount(r.type),
+    [r.sid,r.asin || unresolved,r.sku].join(' / '),[r.order,r.reference,r.sourceId].filter(Boolean).join(' '),r.quantity??'—',fmt(r.amount)];
   function show() {
     pageCount=Math.max(1,Math.ceil(visibleRows.length/size));
     proofRows.innerHTML=visibleRows.slice(page*size,(page+1)*size).map(r=>{
       const [date,type,product,,quantity,amount]=values(r);
       return '<tr><td>'+escapeHtml(date)+'</td><td>'+escapeHtml(type)+'</td><td>'+escapeHtml(product)+'</td><td>'+
-        sourceLink('order',r.sid,r.order)+'<small>'+(r.sourceKind ? sourceLink(r.sourceKind,r.sid,r.sourceId,r.reference) : escapeHtml(r.reference))+
-        '</small></td><td>'+escapeHtml(quantity)+'</td><td>'+escapeHtml(amount)+(r.status?' · '+escapeHtml(r.status):'')+'</td></tr>';
+        proofSourceLinks(r)+'</td><td>'+escapeHtml(quantity)+'</td><td>'+escapeHtml(amount)+(r.status?' · '+escapeHtml(r.status):'')+'</td></tr>';
     }).join('') || '<tr><td colspan="6">'+(rows.length?'没有匹配的记录':'当前范围没有关联来源记录')+'</td></tr>';
     $('proof-prev').disabled=page===0;
     $('proof-next').disabled=page+1===pageCount;

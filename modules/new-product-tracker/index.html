@@ -664,8 +664,8 @@ function chartSVG(o){
 }
 const axMoney=v=>Math.abs(v)>=10000?(v/10000).toFixed(Math.abs(v)%10000?1:0)+'万':String(Math.round(v));
 const axPct=v=>(v*100).toFixed(Math.abs(v)<0.1&&v!==0?1:0)+'%';
-function tipFor(l,r){const c=perfCalc(l,[r]);
-  return `${r.from} ~ ${r.to||''}\n销售额 ${moneyS(c.S.sales)} · ${c.S.units} 件\n净利润 ${moneyS(c.net)}\nTACoS ${pct(c.tacos)} · 保本 ${pct(c.beTacos)}\nCPA ${money2(c.cpa)} · CVR ${pct(c.cvr)}\n退货率 ${pct(c.retRate)}`;}
+function tipFor(l,r,showCosts=true){const c=perfCalc(l,[r]);
+  return `${r.from} ~ ${r.to||''}\n销售额 ${moneyS(c.S.sales)} · ${c.S.units??'—'} 件${showCosts?`\n净利润 ${moneyS(c.net)}`:''}\nTACoS ${pct(c.tacos)}${showCosts?' · 保本 '+pct(c.beTacos):''}\nCPA ${money2(c.cpa)} · CVR ${pct(c.cvr)}\n退货率 ${pct(c.retRate)}`;}
 function trackerQuery(l){
   if(trackerProductFocus&&!trackerProductFocus.error){
     const {sid,sku,asin}=trackerProductFocus;
@@ -1634,7 +1634,7 @@ function dashboard360(l){
   const hours=snap.hours||[];
   const chart='<section class="card360"><header><div><h3>小时表现</h3><span class="hint">'+esc(snap.from+' 至 '+snap.to)+'</span></div>'+buttons('orbit-metric',names,orbitMetric)+'</header>'+chart360(hours,orbitMetric,names[orbitMetric])+
     '<details><summary>小时明细（'+hours.length+'）</summary><div style="overflow-x:auto"><table><thead><tr><th>小时</th><th>销量</th><th>订单</th><th>销售额 '+esc(snap.currency)+'</th></tr></thead><tbody>'+hours.map(x=>'<tr><td>'+esc(x.hour)+':00</td><td>'+fmt(x.units)+'</td><td>'+fmt(x.orders)+'</td><td>'+fmt(x.sales,true)+'</td></tr>').join('')+'</tbody></table></div></details></section>';
-  const periodInfo='<div class="controls"><span>经营数据 · '+esc(snap.from+' 至 '+snap.to)+'</span>'+reportTime(snap.syncedAt)+'<button class="btn" data-act="view" data-v="perf">在经营数据中选日期</button></div>';
+  const periodInfo='<div class="controls"><span>经营数据 · '+esc(snap.from+' 至 '+snap.to)+'</span>'+reportTime(snap.syncedAt)+'<button class="btn" data-act="view" data-v="perf">'+(window.publishedSnapshotReadonly?'查看经营数据':'在经营数据中选日期')+'</button></div>';
   const modules=snap.modules||{},fields=orbitFields[orbitSection];
   let detail='';
   const overview=orbitSection==='overview';
@@ -1683,6 +1683,9 @@ function stageView(L){
   if(!L.length)return state.links.some(link=>!window.trackerSourceMode||specifiedAsin(link))?emptyBox('没有符合筛选的链接','换一个运营或站点试试。'):emptyBox('暂无指定新品','运营选定店铺并录入 ASIN 后，该商品才会加入跟踪。',!window.publishedSnapshotReadonly);
   const l=current(L);const s=sharedStages(l,derive(l));const v=state.view;
   if(v==='360'&&syncedReport(l))return dashboard360(l);
+  if(v==='perf'&&syncedReport(l)&&(l.sharedRoster||window.publishedSnapshotReadonly)){
+    return `<section class="detail" aria-label="${esc(VIEW_NAME[v])}">${detailHead(l,perfHealth(l))}${perfView(l)}</section>`;
+  }
   if(l.sharedRoster||window.publishedSnapshotReadonly){
     const stages=sharedStages(l,s);
     const stage=v==='perf'||v==='360'?{label:'领星 ASIN 日报'}:stageOf(v,stages);
@@ -2101,6 +2104,9 @@ function perfLatestView(link,records=null,previewWarning=''){
   if(selected.status!=='ready')return open+'<p class="note" role="status">'+messages[selected.status]+'</p></section>';
   const r=selected.row,c=perfCalc(link,[r]);
   const intro='<p class="note" data-latest-period>分析周期 <b>'+esc(r.from)+' — '+esc(r.to)+'</b></p>'+(selected.invalid?'<p class="note" role="status">'+selected.invalid+' 条无效日期记录未参与选择；此处为最新有效一期，请核对异常日期。</p>':'')+(previewWarning?'<p class="note" role="alert">成本输入存在异常；此处暂用已明确提示的有效值预览，异常值未保存。</p>':'');
+  if(window.publishedSnapshotReadonly||link.sharedRoster){
+    return open+intro+'<p class="hint">CVR '+pct(c.cvr,2)+' · 退货率 '+pct(c.retRate)+' · CPA '+money2(c.cpa)+' · TACoS '+pct(c.tacos)+'。单件利润与保本测算在本机查看。</p></section>';
+  }
   const safe=v=>num(v)&&v>=0&&v<=Number.MAX_SAFE_INTEGER;
   const required=['units','sales','adSpend','returns'];
   if(required.some(k=>!safe(r[k]))||r.units<=0||r.sales<=0||r.returns>r.units||['adOrders','adSales'].some(k=>r[k]!=null&&!safe(r[k])))return open+intro+'<p class="note" role="status">最新一期关键数据不足或无效：需要正数销售额、销售件数及有效广告花费、退货件数。空白不按零处理，退货不能超过销量；未提供的广告订单不推算 CPA。</p></section>';
@@ -2128,6 +2134,7 @@ function perfPreviewPeriodInput(input){
 }
 
 function perfView(l,editorsOnly=false,previewOnly=false){
+  const readonly=window.publishedSnapshotReadonly||l.sharedRoster;
   const all=perfOf(l.id);const recs=window.trackerSourceMode?all:rangeRecs(all,state.range);const c=perfCalc(l,recs);const S=c.S;const ue=c.ue;const e=l.econ;
   const seg=(items,cur,act,label)=>`<div class="seg" role="group" aria-label="${label}">${items.map(([k,t])=>`<button data-act="${act}" data-v="${k}" class="${cur===k?'on':''}" aria-pressed="${cur===k}">${t}</button>`).join('')}</div>`;
   const kpi=(k,v,nt,cls,vcls)=>`<div class="kpi"><span class="k">${k}</span><span class="v ${vcls||''}">${v}</span><span class="n ${cls||''}">${nt}</span></div>`;
@@ -2148,10 +2155,11 @@ function perfView(l,editorsOnly=false,previewOnly=false){
   const report=syncedReport(l),selection=window.trackerSourceMode?reportSelection(l):{range:state.range};
   const matched=report&&reportKey(l,report)===reportKey(l,selection);
   const dates=selection.range==='custom'?selection:report;
-  const dateForm=window.trackerSourceMode?'<form class="controls" data-ui-fields data-report-dates><label>开始日期 <input class="in" type="date" name="from" value="'+esc(dates?.from||addDays(TODAY,-27))+'" required></label><label>结束日期 <input class="in" type="date" name="to" value="'+esc(dates?.to||TODAY)+'" required></label><button class="btn" '+(syncPending.has(l.id)?'disabled':'')+'>应用自定义日期</button></form>':'';
-  let h=`<div class="panel"><div class="ph"><h2>经营数据</h2>${seg([['4w','近 4 周'],['12w','近 12 周'],['all','全部']],selection.range,'range','时间范围')}</div>${dateForm}
-   ${!matched&&window.trackerSourceMode?`<p class="hint" role="status">${syncErrors.has(l.id)?'所选范围同步失败': '正在读取所选范围的领星数据…'}${report?' · 下方保留上次同步结果':''}</p>`:''}
-   ${report?`<div class="kpis">${[['orders','订单数'],['units','销售件数'],['sales','销售额'],['profit','领星毛利'],['sessions','访客'],['adSpend','广告花费'],['adSales','广告销售额'],['adOrders','广告订单'],['returns','退货件数']].map(([key,label])=>{
+  const dateForm=window.trackerSourceMode&&!readonly?'<form class="controls" data-ui-fields data-report-dates><label>开始日期 <input class="in" type="date" name="from" value="'+esc(dates?.from||addDays(TODAY,-27))+'" required></label><label>结束日期 <input class="in" type="date" name="to" value="'+esc(dates?.to||TODAY)+'" required></label><button class="btn" '+(syncPending.has(l.id)?'disabled':'')+'>应用自定义日期</button></form>':'';
+  const period=report?`<span class="hint">${esc(report.from+' 至 '+report.to)} · ${reportTime(report.syncedAt)}</span>`:'';
+  let h=`<div class="panel"><div class="ph"><h2>经营数据</h2>${readonly?period:seg([['4w','近 4 周'],['12w','近 12 周'],['all','全部']],selection.range,'range','时间范围')}</div>${dateForm}
+   ${!readonly&&!matched&&window.trackerSourceMode?`<p class="hint" role="status">${syncErrors.has(l.id)?'所选范围同步失败': '正在读取所选范围的领星数据…'}${report?' · 下方保留上次同步结果':''}</p>`:''}
+   ${report?`<div class="kpis" data-perf-kpis>${[['orders','订单数'],['units','销售件数'],['sales','销售额'],['profit','领星毛利'],['sessions','访客'],['adSpend','广告花费'],['adSales','广告销售额'],['adOrders','广告订单'],['returns','退货件数']].map(([key,label])=>{
       const v=report.metrics[key],money=['sales','profit','adSpend','adSales'].includes(key);
       return kpi(label,v==null?'—':esc((money?report.metrics.currency:'')+String(v)),v==null?'领星未返回':report.from+' 至 '+report.to);
     }).join('')}</div>`:window.trackerSourceMode?'':master?`<div class="kpis">
@@ -2170,14 +2178,15 @@ function perfView(l,editorsOnly=false,previewOnly=false){
     ${kpi('ACoS',pct(c.acos),'广告销售额 '+moneyS(S.adSales))}
    </div>`:`<p class="hint">${all.length?'这个时间范围内没有记录，换「全部」看看。':'还没有经营数据。取得周期数据并填好单件成本后，就能算出 CPA、保本 TACoS 和净利润。'}</p>`}</div>`;
 
-  if(master?.trackerScoped){
+  if(master?.trackerScoped||readonly&&report){
     const trend=report;
     h+='<section class="panel"><div class="ph"><h2>分时表现</h2></div>';
     if(trend?.hours?.length){
-      h+='<p>'+esc(trend.from)+' 至 '+esc(trend.to)+' · '+esc(l.asin||l.sku)+'</p><table><thead><tr><th>小时</th><th>订单量</th><th>销量</th><th>销售额 '+esc(trend.currency)+'</th></tr></thead><tbody>'+trend.hours.map(r=>'<tr>'+[r.hour,r.orders,r.units,r.sales].map(v=>'<td>'+esc(v??'—')+'</td>').join('')+'</tr>').join('')+'</tbody></table>';
+      h+='<p>'+esc(trend.from)+' 至 '+esc(trend.to)+' · '+esc(l.asin||l.sku)+'</p><table data-perf-hours><thead><tr><th>小时</th><th>订单量</th><th>销量</th><th>销售额 '+esc(trend.currency)+'</th></tr></thead><tbody>'+trend.hours.map(r=>'<tr>'+[r.hour,r.orders,r.units,r.sales].map(v=>'<td>'+esc(v??'—')+'</td>').join('')+'</tr>').join('')+'</tbody></table>';
     }else h+='<p role="status">'+esc(trend?.warning||(trend?'所选时段没有数据':'等待 Tab 同步领星小时趋势'))+'</p>';
     h+='</section>';
   }
+  if(!readonly){
   const trialEcon=perfPreviewEcon(e),trial=perfTrialContext({...l,econ:trialEcon},c,recs),trialPrice=trial.price,trialUE=unitEcon({...l,econ:trialEcon},trialPrice,trial.rate);
   const linked=perfLinkedAnalysis(trialEcon,trial.c,trialUE,trial.recs);
   let be=editorsOnly?'':perfAnalysisHTML(trialEcon,trial.c,trialUE,trial.recs);
@@ -2210,19 +2219,22 @@ function perfView(l,editorsOnly=false,previewOnly=false){
         const field=inp(inputLink,'econ.'+k,{type:'number',kind:'num',ph:num(ah)?'留空用货件均值 '+ah.toFixed(2):''}).replace(' step="any"',' min="'+'0'+'" max="'+(percent?'100':['trialUnits','trialAdOrders'].includes(k)?'100000000':PERF_UNIT_AMOUNT_MAX)+'" aria-describedby="'+(k==='unsellable'?'perf-unsellable-help':'perf-econ-help')+'" step="'+(['trialUnits','trialAdOrders'].includes(k)?'1':'any')+'"');
         return fact(k==='price'?'售价（单件试算）':k==='unsellable'?'退货中不可再售 %':n,field+(k==='unsellable'?'<span class="hint" id="perf-unsellable-help">占退回商品的比例，不是退货率。0＝全部可再售；20＝20% 不能再售；100＝全部不能再售。按实际质检结果填写。</span>':''));}).join('')}</div><p class="hint" id="perf-econ-help">输入范围：佣金、退货中不可再售比例、目标净利率均为 0%–100%；售价须大于 0，单件售价及各项成本上限为 1,000,000 元（防误输保护），成本不能为负。成本超过售价可正常测算亏损。试算广告花费、销售件数、广告订单与退货率可直接修改，实时联动左侧分析和下方分解图；尚未设置时显示所选周期的参考值，清空后不按零广告处理。退货率空白按 0% 试算并明确提示。这些试算输入不会改写周期记录。</p><div id="perf-unit-output" data-perf-unit aria-live="polite">${wf}</div></div>
   </div>`;
+  }
 
   // trend
   if(!editorsOnly&&!previewOnly){
-  const R=recs.filter(r=>r.from);const m=state.metric;
+  const R=recs.filter(r=>r.from);
+  const metrics=readonly?[['tacos','TACoS'],...METRICS.filter(([key])=>['cvr','ret','cpa'].includes(key))]:METRICS;
+  const m=metrics.some(([key])=>key===state.metric)?state.metric:'cvr';
   let series=[],axis=axPct,legend='';
   const cs=R.map(r=>perfCalc(l,[r]));
   if(m==='net'){series=[{kind:'bar',vals:cs.map(x=>x.net)}];axis=axMoney;legend='<span><i class="pos"></i>盈利</span><span><i class="neg"></i>亏损</span>';}
-  else if(m==='tacos'){series=[{kind:'line',vals:cs.map(x=>x.tacos)},{kind:'line',ref:true,vals:cs.map(x=>x.beTacos)}];legend='<span><i></i>实际 TACoS</span><span><i class="ref"></i>保本 TACoS</span>';}
+  else if(m==='tacos'){series=[{kind:'line',vals:cs.map(x=>x.tacos)}];legend='<span><i></i>实际 TACoS</span>';if(!readonly){series.push({kind:'line',ref:true,vals:cs.map(x=>x.beTacos)});legend+='<span><i class="ref"></i>保本 TACoS</span>';}}
   else if(m==='cvr'){series=[{kind:'line',vals:cs.map(x=>x.cvr)}];legend='<span><i></i>CVR = 订单 ÷ 访客</span>';}
   else if(m==='ret'){series=[{kind:'line',vals:cs.map(x=>x.retRate)}];legend='<span><i></i>退货率 = 退货 ÷ 订单</span>';}
-  else{series=[{kind:'line',vals:cs.map(x=>x.cpa)},{kind:'line',ref:true,vals:cs.map(x=>x.beCpa)}];axis=v=>currencyLabel()+axMoney(v);legend='<span><i></i>CPA</span><span><i class="ref"></i>保本 CPA（含自然单）</span>';}
-  h+=`<div class="panel"><div class="ph"><h2>趋势</h2>${seg(METRICS,m,'metric','指标')}</div>
-    ${R.length?`<div class="lg">${legend}</div>`+chartSVG({labels:R.map(r=>short(r.from)),series,axis,aria:(METRICS.find(x=>x[0]===m)||['',''])[1]+' 趋势',tips:R.map(r=>tipFor(l,r))}):'<p class="hint">有周期数据后显示趋势。</p>'}</div>`;
+  else{series=[{kind:'line',vals:cs.map(x=>x.cpa)}];axis=v=>currencyLabel()+axMoney(v);legend='<span><i></i>CPA</span>';if(!readonly){series.push({kind:'line',ref:true,vals:cs.map(x=>x.beCpa)});legend+='<span><i class="ref"></i>保本 CPA（含自然单）</span>';}}
+  h+=`<div class="panel"><div class="ph"><h2>趋势</h2>${seg(metrics,m,'metric','指标')}</div>
+    ${R.length?`<div class="lg">${legend}</div>`+chartSVG({labels:R.map(r=>short(r.from)),series,axis,aria:metrics.find(([key])=>key===m)[1]+' 趋势',tips:R.map(r=>tipFor(l,r,!readonly))}):'<p class="hint">有周期数据后显示趋势。</p>'}</div>`;
 
   }
   if(previewOnly)return h;
@@ -2233,19 +2245,22 @@ function perfView(l,editorsOnly=false,previewOnly=false){
   const suggested=validPeriodDate(lastDate)?addDays(lastDate,1):fallbackDate;
   const nf=validPeriodDate(suggested)&&validPeriodDate(addDays(suggested,6))?suggested:fallbackDate,nt=addDays(nf,6);
   const rowsDesc=all.slice().reverse(),auto=!!window.trackerSourceMode;
+  const costHeads=readonly?'':'<th class="c">保本 TACoS</th><th class="c">净利润</th>';
+  const removeHead=readonly||auto?'':'<th><span hidden>删除</span></th>';
   h+=`<div class="panel"><div class="ph"><h2>周期数据</h2><span class="hint">${auto?'领星自动更新 · 周一至周日 · 金额为人民币 · 首尾周按所选日期统计':productFor(l)?'按订单日期汇总 · '+esc(productFor(l).currency):'建议每周一录上一周（周一到周日）。周期数据和单件试算均按人民币，经营卡片按领星报表币种。'}</span></div>
-   <div class="scrollx"><table class="tbl ptbl"><thead><tr><th>起始</th><th>结束</th>${PF.map(k=>`<th>${PF_NAME[k]}</th>`).join('')}<th class="c">CVR</th><th class="c">退货率</th><th class="c">CPA</th><th class="c">TACoS</th><th class="c">保本 TACoS</th><th class="c">净利润</th><th><span hidden>删除</span></th></tr></thead><tbody>
+   <div class="scrollx"><table class="tbl ptbl" data-perf-periods><thead><tr><th>起始</th><th>结束</th>${PF.map(k=>`<th>${PF_NAME[k]}</th>`).join('')}<th class="c">CVR</th><th class="c">退货率</th><th class="c">CPA</th><th class="c">TACoS</th>${costHeads}${removeHead}</tr></thead><tbody>
    ${rowsDesc.length?rowsDesc.map(r=>{const x=perfCalc(l,[r]);return `<tr><td class="d">${esc(r.from)}</td>
      ${auto?`<td class="d">${esc(r.to)}</td>${PF.map(k=>`<td>${num(r[k])?r[k]:'—'}</td>`).join('')}`:`<td><input class="in" type="date" id="pf-${esc(r.id)}-to" ${productFor(l)?'readonly':''} data-pf="${esc(r.id)}" data-field="to" value="${esc(r.to||'')}" aria-label="结束日期"></td>
      ${PF.map(k=>`<td><input class="in" type="number" step="any" inputmode="decimal" id="pf-${esc(r.id)}-${k}" ${productFor(l)?'readonly':''} data-pf="${esc(r.id)}" data-field="${k}" value="${num(r[k])?r[k]:''}" aria-label="${PF_NAME[k]}"></td>`).join('')}`}
-     <td class="c">${pct(x.cvr,2)}</td><td class="c">${pct(x.retRate)}</td><td class="c">${money2(x.cpa)}</td><td class="c ${num(x.tacos)&&num(x.beTacos)&&x.tacos>x.beTacos?'neg':''}">${pct(x.tacos)}</td><td class="c">${pct(x.beTacos)}</td><td class="c ${num(x.net)?(x.net<0?'neg':'pos'):''}">${moneyS(x.net)}</td>
-     <td><button ${auto||productFor(l)?'hidden disabled':''} class="x" data-act="perf-del" data-id="${esc(r.id)}" aria-label="删除 ${esc(r.from)} 这条记录">×</button></td></tr>`;}).join(''):`<tr><td colspan="17" class="hint">${auto?esc(syncedReport(l)?.modules?.weekly?.error||'等待领星周报更新'):'还没有记录'}</td></tr>`}
+     <td class="c">${pct(x.cvr,2)}</td><td class="c">${pct(x.retRate)}</td><td class="c">${money2(x.cpa)}</td><td class="c ${!readonly&&num(x.tacos)&&num(x.beTacos)&&x.tacos>x.beTacos?'neg':''}">${pct(x.tacos)}</td>
+     ${readonly?'':`<td class="c">${pct(x.beTacos)}</td><td class="c ${num(x.net)?(x.net<0?'neg':'pos'):''}">${moneyS(x.net)}</td>`}
+     ${removeHead?`<td><button ${productFor(l)?'hidden disabled':''} class="x" data-act="perf-del" data-id="${esc(r.id)}" aria-label="删除 ${esc(r.from)} 这条记录">×</button></td>`:''}</tr>`;}).join(''):`<tr><td colspan="${PF.length+6+(costHeads?2:0)+(removeHead?1:0)}" class="hint">${auto?esc(syncedReport(l)?.modules?.weekly?.error||'等待领星周报更新'):'还没有记录'}</td></tr>`}
    </tbody></table></div>
-   <form ${auto||productFor(l)?'style="display:none"':''} class="rowform perfform" data-form="perf">
+   ${readonly||auto?'':`<form ${productFor(l)?'style="display:none"':''} class="rowform perfform" data-form="perf">
      <input class="in w-date" type="date" name="from" value="${nf}" required aria-label="起始日期">
      <input class="in w-date" type="date" name="to" value="${nt}" required aria-label="结束日期">
      ${PF.map(k=>`<input class="in" type="number" step="any" inputmode="decimal" name="${k}" placeholder="${PF_NAME[k]}" aria-label="${PF_NAME[k]}">`).join('')}
-     <button class="btn primary" type="submit">添加一期</button></form></div>`;
+     <button class="btn primary" type="submit">添加一期</button></form>`}</div>`;
   h+=perfLatestView(l);
   return h;
 }

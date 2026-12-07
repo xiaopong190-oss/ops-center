@@ -36,6 +36,17 @@ test('线上与本机显示所选商品领星取数时间，汇总时不显示�
   assert.equal(stampOf(ctx.syncControl(link,false)),undefined);
 });
 
+test('线上有完整快照时，经营数据用周报页面替代共享名单摘要',()=>{
+  const link={id:'product'};
+  const ctx={state:{view:'perf',loaded:true},window:{publishedSnapshotReadonly:true},current:()=>link,
+    derive:()=>({}),sharedStages:()=>({}),syncedReport:()=>({}),perfHealth:()=>({}),
+    detailHead:()=>'<header>商品</header>',perfView:()=>'<h2>周期数据</h2>',esc:String,VIEW_NAME:{perf:'经营数据'}};
+  const output=vm.runInNewContext(block('function stageView(L){','function ownerLabel(')+'stageView([current()])',ctx);
+  assert.match(output,/aria-label="经营数据"/);
+  assert.match(output,/<h2>周期数据<\/h2>/);
+  assert.doesNotMatch(output,/共享指定新品/);
+});
+
 test('部分明细失败、恢复、无效时间与落盘失败的状态和时间戳',async()=>{
   let value=snap();
   const {ctx,link}=harness(async()=>({ok:true,json:async()=>value}));

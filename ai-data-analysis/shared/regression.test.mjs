@@ -271,33 +271,66 @@ test('相同店铺、商品和实际日期只取一份报表，人民币日报�
   assert.equal(calls.length,9);
 });
 
-test('跟踪定时入口只登记指定商品，到时在服务端取数并公开下次重试',async t=>{
+test('共享新品名单、首页和 ASIN 360 复用已同步快照，定时失败后按十分钟重试',async t=>{
   const dir=await mkdtemp(join(tmpdir(),'tracker-scheduled-http-'));
   const first=Date.parse('2026-12-03T08:30:00Z');
-  let now=first-1,calls=0;
-  const client={trackerRead:async()=>{calls++;throw Error('领星网络请求失败');}};
+  let now=first-1;
+  const calls=[];
+  const client={trackerRead:async(_path,args)=>{calls.push([args.sid,args.search_value[0]]);throw Error('领星网络请求失败');}};
+  const links=[{id:'fb100',sid:'1',sku:'FB100',asin:'B012345678'}, {id:'wsc01',sid:'2',sku:'WSC01',asin:'B012345679'}];
+  const from='2026-11-06',to='2026-12-03';
   const server=service({directory:dir,client,providers:{source:client},trackerClock:()=>now,
-    loadModel:async()=>({shops:[{sid:'1',currency:'GBP'}],from:'2026-11-06',to:'2026-12-03'})});
+    loadModel:async()=>({shops:[{sid:'1',currency:'USD'},{sid:'2',currency:'GBP'}],from,to,
+      rows:[],products:[...links,{sid:'2',sku:'未指定商品',asin:'B012345670'}]})});
   server.listen(0,'127.0.0.1');await once(server,'listening');
   t.after(async()=>{await new Promise(r=>server.close(r));await rm(dir,{recursive:true,force:true});});
-  const url='http://127.0.0.1:'+server.address().port+'/api/tracker/schedule';
-  const links=[{id:'tracked',sid:'1',sku:'S',asin:'B012345678',range:'4w'}];
-  const post=async()=>{
-    const r=await fetch(url,{method:'POST',headers:{'Content-Type':'application/json'},
-      body:JSON.stringify({board:'10000000-0000-4000-a000-000000000001',links})});
+  const base='http://127.0.0.1:'+server.address().port,url=base+'/api/tracker/documents';
+  const post=async(op,path,value)=>{
+    const r=await fetch(url,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({op,path,value})});
     assert.equal(r.status,200);
-    return (await r.json()).links[0];
+    return r.json();
   };
-  const registered=await post();
-  assert.equal(registered.next,'2026-12-03T08:30:00.000Z');assert.equal(calls,0);
+  const snapshots=[];
+  for(const [index,link] of links.entries()){
+    const {sid,sku,asin,id}=link;
+    const orders=index+1,currency=index?'£':'$';
+    const snapshot={from,to,range:'4w',scope:JSON.stringify([sid,asin,sku]),syncedAt:
+      new Date(now).toISOString(),metrics:{asin,currency,orders,units:orders,sales:20,sessions:30,adSpend:0,report:{}},
+      modules:{daily:{rows:[{date:to,order_items:orders,volume:orders,amount:20,sessions_total:30,spend:0}]}},hours:[]};
+    const registered=await post('set','links/'+id,{sid,sku,asin,lingxingUpdate:snapshot});
+    assert.equal(registered.status.find(item=>item.id===id).next,'2026-12-03T08:30:00.000Z');
+    snapshots.push(snapshot);
+  }
+  assert.equal(calls.length,0);
+  const current=await (await fetch(url)).json();
+  for(const path of ['/system/','/system/board']){
+    const response=await fetch(base+path);
+    assert.equal(response.status,200);
+    const html=await response.text();
+    if(path==='/system/')assert.match(html,/id="products-heading"><a[^>]+href="\.\/tracker\.html"/);
+    const data=JSON.parse(html.match(/window\.systemData=(.*?);window\.trackerSourceMode=/s)[1]);
+    assert.deepEqual(data.trackerReports,current.trackerReports);
+    if(path==='/system/')assert.deepEqual(data.trackerImports.map(row=>row.sku),['FB100','WSC01']);
+  }
+  assert.equal(calls.length,0);
+  const postUnchanged=()=>post('update','links/fb100',{sku:'FB100'});
   now=first;
-  let status;
+  let failed;
+  await postUnchanged();
   for(let i=0;i<30;i++){
-    status=await post();
-    if(status.error)break;
+    failed=await (await fetch(url)).json();
+    if(failed.status.every(status=>status.error))break;
     await new Promise(resolve=>setTimeout(resolve,10));
   }
-  assert.equal(calls,1);assert.equal(status.report,null);
-  assert.equal(status.next,'2026-12-03T08:40:00.000Z');assert.match(status.error,/网络请求失败/);
-  now=first+599999;await post();assert.equal(calls,1);
+  assert.deepEqual(calls.toSorted(),links.map(({sid,asin})=>[sid,asin]));
+  for(const [index,link] of links.entries()){
+    assert.deepEqual(failed.docs['links/'+link.id].lingxingUpdate,snapshots[index]);
+    const status=failed.status.find(item=>item.id===link.id);
+    assert.equal(status.next,'2026-12-03T08:40:00.000Z');assert.match(status.error,/网络请求失败/);
+  }
+  now=first+599999;
+  await postUnchanged();assert.equal(calls.length,2);
+  await post('delete','links/wsc01');
+  const restored=await post('set','links/wsc01',{sid:'2',sku:'WSC01',asin:links[1].asin,lingxingUpdate:snapshots[1]});
+  assert.equal(restored.status.find(row=>row.id==='wsc01').next,'2026-12-03T08:40:00.000Z');
 });

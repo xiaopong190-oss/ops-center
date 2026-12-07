@@ -1,4 +1,4 @@
-import {matchesProduct, parseProductScope, productKeys, projectProductFinance, projectProductOrders,
+import {designatedTrackerLinks, matchesProduct, parseProductScope, productKeys, projectProductFinance, projectProductOrders,
   projectProductWarehouse, refineProductScope, validSid, validSku} from '../product-scope.mjs';
 import {openSharedData} from './shared-data.mjs';
 import {sharedLingxingSource,sharedXiyouSource} from './shared-data-source.mjs';
@@ -11,7 +11,9 @@ import {localXiyouMarket} from './xiyou-market-mcp.mjs';
 import {advertisingAbaKeywords} from './advertising-aba-keywords.mjs';
 import {createAbaSchedule} from './advertising-aba-schedule.mjs';
 import {loadTrackerModules,loadTrackerShipments} from './tracker-modules.mjs';
-import {createTrackerSchedule} from './tracker-schedule.mjs';
+import {createTrackerSchedule,scheduledTrackerLinks} from './tracker-schedule.mjs';
+import {readTrackerMutation,trackerSelection,trackerSnapshot} from './tracker-documents.mjs';
+import {projectTrackerDashboard} from './tracker-dashboard-source.mjs';
 import {addTrackerModelSummary,summarizeTrackerCycle} from '../tracker-intelligence.mjs';
 import {hourlyPath,loadTrackerPerformance,loadTrackerDays,loadTrackerWeeks,readTrackerReport,trackerReads,trackerWeeks} from './tracker-reports.mjs';
 import {orderIntegration,orderFee} from './order-monitor-integration.mjs';
@@ -25,6 +27,7 @@ import {resolve, join} from 'node:path';
 import {homedir} from 'node:os';
 import {fileURLToPath} from 'node:url';
 import {randomUUID,createHash} from 'node:crypto';
+import {setTimeout as wait} from 'node:timers/promises';
 import {collectShop,scope} from './collect.mjs';
 import {connections} from './connections.mjs';
 
@@ -64,7 +67,14 @@ export function service({directory,providers=connections(),client=providers.sour
   async function persist(file,value){
     await mkdir(directory,{recursive:true,mode:0o700});
     const tmp=join(directory,randomUUID()+'.tmp');
-    await writeFile(tmp,JSON.stringify(value),{mode:0o600});await rename(tmp,join(directory,file));
+    await writeFile(tmp,JSON.stringify(value),{mode:0o600});
+    for(let attempt=0;;attempt++){
+      try{await rename(tmp,join(directory,file));return;}
+      catch(error){
+        if(file!=='tracker-schedule.json'||attempt===4||!['EPERM','EACCES','EBUSY'].includes(error.code))throw error;
+        await wait(25*(attempt+1));
+      }
+    }
   }
   const xiyou=demo?null:sharedXiyouSource(xiyouSource??localXiyouMarket(directory),sharedData);
   const listSnapshots=()=>readdir(directory).catch(error=>{if(error.code==='ENOENT')return [];throw error;});
@@ -185,7 +195,8 @@ export function service({directory,providers=connections(),client=providers.sour
   function trackerMeta(master){
     const {shops,mode,dataset,transport,from,to,syncedAt,error,syncError}=master;
     const operatorNames=[...new Set([...(master.products||[]),...(master.rows||[])].map(row=>row.operatorName).filter(Boolean))];
-    return {shops,mode,dataset,transport,from,to,syncedAt,error,syncError,operatorNames,trackerScoped:true};
+    return {shops,mode,dataset,transport,from,to,syncedAt,error,syncError,operatorNames,trackerScoped:true,
+      trackerShared:!demo,trackerReports:master.trackerReports,trackerImports:demo?master.trackerImports:undefined};
   }
   function productMetadata(row) {
     const shop=published.shops.find(shop=>String(shop.sid)===String(row.sid));
@@ -223,6 +234,10 @@ export function service({directory,providers=connections(),client=providers.sour
   async function bootstrap(page,params,{board=false}={}){
     let master=await workspace();
     let focus=productFocus(params);
+    if(!demo && (page==='home.html'||board)){
+      const {roster,trackerReports}=await trackerWorkspace(master);
+      master={...master,trackerReports,...(page==='home.html'?{trackerImports:roster}:{})};
+    }
     if (page === 'home.html' || page === 'finance.html') {
       if(financeSource) master=await financeSource(master);
       const warehouse = warehouseProjection(master);
@@ -325,7 +340,7 @@ export function service({directory,providers=connections(),client=providers.sour
       await initialize();
       if(!published.syncedAt)throw Error('等待全局领星数据同步');
       if(!published.shops.some(shop=>String(shop.sid)===query.sid))throw Error('该店铺已不在领星连接中');
-      const end=query.to||new Date().toISOString().slice(0,10),range=query.range==='custom'?'4w':query.range;
+      const end=query.to||new Date(trackerClock?.()??Date.now()).toISOString().slice(0,10),range=query.range==='custom'?'4w':query.range;
       const days=range==='4w'?28:84,cutoff=new Date(Date.parse(end)-(days-1)*86400000).toISOString().slice(0,10);
       const from=query.from||(range==='all'?published.from:null);
       if(from&&(Date.parse(end)-Date.parse(from)>91*86400000||from>end))throw Error('领星查询范围超过 92 天，请改用近 4 周或近 12 周');
@@ -336,6 +351,38 @@ export function service({directory,providers=connections(),client=providers.sour
       return body;
     }
   });
+  const loadTrackerSchedule=()=>readJson('tracker-schedule.json').catch(error=>{
+    if(error.code!=='ENOENT')throw error;
+    return null;
+  });
+  async function trackerWorkspace(master,mutation){
+    const saved=await loadTrackerSchedule();
+    const store=sharedData.tracker, shops=new Set(master.shops.map(shop=>String(shop.sid)));
+    store.seed(saved);
+    if(mutation)store.mutate(mutation,shops);
+    const docs=store.list(shops);
+    const previous=new Map(scheduledTrackerLinks(saved).map(link=>[link.id,link]));
+    const links=Object.entries(docs).filter(([path])=>path.startsWith('links/')).map(([path,link])=>{
+      const id=path.slice(6),{sid,sku,asin}=link;
+      const old=previous.get(id);
+      const selection=trackerSelection(trackerSnapshot(link))??
+        (old?.sid===sid&&old.sku===sku&&old.asin===asin?trackerSelection(old):null)??{range:'4w'};
+      return {id,sid,sku,asin,...selection};
+    });
+    const plans=new Map(links.map(link=>[link.id,link]));
+    const results=await schedule.configure('shared',links,true);
+    const status=results.map(({report,...entry})=>{
+      const link=docs['links/'+entry.id];
+      const stored=trackerSnapshot(link);
+      if(report && (!stored||Date.parse(report.syncedAt)>Date.parse(stored.syncedAt))){
+        const {range}=plans.get(entry.id);
+        link.lingxingUpdate={...report,range,scope:JSON.stringify([link.sid,link.asin,link.sku])};
+      }
+      return entry;
+    });
+    const roster=designatedTrackerLinks(links,master.products,master.shops);
+    return {docs,status,roster,trackerReports:projectTrackerDashboard(docs,master.shops)};
+  }
   const server=http.createServer(async (req,res)=>{
     const origin = 'http://127.0.0.1:'+req.socket.localPort;
     function send(status,value,type='application/json; charset=utf-8') {
@@ -424,8 +471,23 @@ export function service({directory,providers=connections(),client=providers.sour
         return send(lastError?502:200,{syncedAt:published.syncedAt,error:lastError});
       }
       if(path.startsWith('/api/tracker/') && req.headers['sec-fetch-site']==='cross-site')return send(403,{error:'请从新品跟踪页查询'});
+      if(path==='/api/tracker/documents' && !demo){
+        const master=await workspace();
+        if(!master.syncedAt)return send(503,{error:lastError||'等待全局领星数据同步'});
+        if(req.method==='GET')return send(200,await trackerWorkspace(master));
+        if(req.method!=='POST')return send(405,{error:'请求方式无效'});
+        let mutation;
+        try{mutation=await readTrackerMutation(req);}catch{return send(400,{error:'登记请求无效'});}
+        try{
+          const result=await trackerWorkspace(master,mutation);
+          tickTracker();
+          return send(200,result);
+        }
+        catch(error){if(error.code)throw error;return send(400,{error:'登记失败，请核对店铺、ASIN 和记录归属'});}
+      }
       if(path==='/api/tracker/schedule' && req.method==='POST'){
         if(demo||req.headers['content-type']!=='application/json')return send(400,{error:'定时同步需要真实数据源与 JSON 请求'});
+        if(sharedData.tracker.initialized())return send(409,{error:'名单已迁移到共享登记，请刷新页面'});
         let size=0;
         const chunks=[];
         for await(const chunk of req){
@@ -596,10 +658,16 @@ export function service({directory,providers=connections(),client=providers.sour
     if(!demo)schedule.analyze().catch(error=>console.error('新品周期分析：'+error.message));
   }
   if(!demo)server.once('listening',()=>{
-    const timer=setInterval(tickTracker,15_000);
-    timer.unref();
-    const startup=setTimeout(tickTracker,0);
-    server.once('close',()=>{clearInterval(timer);clearTimeout(startup);});
+    let timer;
+    const start=()=>workspace().then(master=>master.syncedAt&&trackerWorkspace(master)).then(()=>{
+      if(server.listening)tickTracker();
+    }).catch(error=>console.error('新品共享名单初始化失败',error.message));
+    start().finally(()=>{
+      if(!server.listening)return;
+      timer=setInterval(tickTracker,15_000);
+      timer.unref();
+    });
+    server.once('close',()=>clearInterval(timer));
   });
   if(warehouseRuntime && enableWarehouseScheduler){
     server.once('listening',()=>warehouseRuntime.start().catch(()=>console.error('仓库运行目录初始化失败')));

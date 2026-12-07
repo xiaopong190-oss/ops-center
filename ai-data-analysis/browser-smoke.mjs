@@ -235,6 +235,60 @@ async function checkAdvertisingSort(context,origin) {
   }
 }
 
+async function checkSharedTracker(browser) {
+  const directory=await mkdtemp(join(tmpdir(),'analysis-shared-tracker-browser-'));
+  const shops=[{sid:'101',name:'Test US',site:'US',currency:'USD'},{sid:'102',name:'Test UK',site:'UK',currency:'GBP'}];
+  const listings=[{id:'fb100',sid:'101',sku:'FB100',asin:'B000000001',orders:3,currency:'$'},
+    {id:'wsc01',sid:'102',sku:'WSC01',asin:'B000000002',orders:7,currency:'£'}];
+  const start=Date.parse('2026-11-09'),clock=Date.parse('2026-12-06T14:00:00Z');
+  const from='2026-11-09',to='2026-12-06';
+  let reportReads=0;
+  const client={trackerRead:()=>{reportReads++;throw Error('已同步的快照无需再取报表');}};
+  const server=service({directory,client,providers:{source:client},trackerClock:()=>clock,
+    loadModel:async()=>({shops,products:listings,rows:[],from,to}),warehouseDirectory:null});
+  server.listen(0,'127.0.0.1');
+  await once(server,'listening');
+  const origin='http://127.0.0.1:'+server.address().port;
+  const context=await browser.newContext();
+  try{
+    for(const {id,sid,asin,sku,orders,currency} of listings){
+      const days=Array.from({length:28},(_,index)=>({date:new Date(start+index*86_400_000).toISOString().slice(0,10),
+        order_items:index?0:orders,volume:index?0:orders,sessions_total:index?0:20,amount:index?0:80,spend:0}));
+      const report={from,to,range:'4w',scope:JSON.stringify([sid,asin,sku]),syncedAt:new Date(clock).toISOString(),
+        metrics:{asin,orders,currency,units:orders,sessions:20,sales:80,adSpend:0,report:{}},modules:{daily:{rows:days}},hours:[]};
+      const response=await context.request.post(origin+'/api/tracker/documents',{data:{op:'set',path:'links/'+id,value:{sid,asin,sku,lingxingUpdate:report}}});
+      assert.equal(response.status(),200);
+      const {status}=await response.json();
+      assert.equal(status.find(item=>item.id===id).next,'2026-12-06T21:30:00.000Z');
+    }
+    await context.route('**/*',route=>new URL(route.request().url()).origin===origin?route.continue():route.abort());
+    const page=await context.newPage();
+    let pageReads=0;
+    page.on('request',request=>{if(new URL(request.url()).pathname==='/api/tracker/hourly')pageReads++;});
+    await page.goto(origin+'/system/');
+    await page.locator('#products-heading a').click();
+    const board=page.frameLocator('iframe[title="新品跟踪工作区"]');
+    for(const {id,asin,orders} of listings){
+      await board.locator('[data-orbit-product]').selectOption(id);
+      await board.locator('[data-act="dashboard-period"][data-v="28"]').click();
+      assert.equal(await board.locator('.track-scope > span').textContent(),from+' 至 '+to);
+      assert.equal(await board.locator('.track-stat[data-v="orders"] strong').textContent(),orders+' 单');
+      assert.equal(await board.locator('.track-stat[data-v="sessions"] strong').textContent(),'20 次');
+      await board.locator('[data-act="view"][data-v="360"]').first().click();
+      await board.locator('.hero360 h2').filter({hasText:asin}).waitFor();
+      assert.equal((await board.locator('.metrics360 .metric360 b').allTextContents())[2],String(orders));
+      await board.getByRole('button',{name:'大盘首页',exact:true}).click();
+    }
+    assert.equal(pageReads,0);
+    assert.equal(reportReads,0);
+    console.log('PASS 主首页新品入口、两款共享快照与无重复取数');
+  }finally{
+    await context.close();
+    await new Promise(resolve=>server.close(resolve));
+    await rm(directory,{recursive:true,force:true});
+  }
+}
+
 const {chromium} = createRequire(import.meta.url)(process.env.PLAYWRIGHT_PATH || 'playwright');
 const directory = await mkdtemp(join(tmpdir(), 'analysis-browser-'));
 const shopLabel = '演示 <b>品牌</b> & 门店';
@@ -411,6 +465,7 @@ try {
         const add = board.locator('form[data-form="add"]');
         const product = demoClient.products.find(item => item.sid === '101');
         await add.locator('[name="sku"]').fill(product.sku);
+        await add.locator('[name="asin"]').fill(product.asin);
         await add.locator('[name="sid"]').selectOption(product.sid);
         await add.getByRole('button', {name: '创建'}).click();
         await board.getByRole('button', {name: '大盘首页', exact: true}).click();
@@ -450,6 +505,8 @@ try {
   await contentTab.click();
   await escapeFullscreenWithFocus(focused,contentTab);
   assert.equal(await contentTab.getAttribute('aria-current'),'page','内嵌新品页的当前视图保留');
+  assert.equal(await actions.count(),0,'关联模块仅出现在 ASIN 360');
+  await board.locator('[data-ui-tabs] [data-v="360"]').click();
   await actions.getByRole('link',{name:'广告投放'}).click();
   await focused.waitForURL(/advertising\.html/);
   await focused.waitForFunction(()=>document.querySelector('#status')?.textContent.includes('广告商品报表'));
@@ -457,6 +514,7 @@ try {
   assert.equal(await focused.locator('#basis').inputValue(),'product');
   await checkGlobalMenu(focused);
   await navigation.getByRole('link',{name:'新品跟踪'}).click();
+  await board.locator('[data-ui-tabs] [data-v="360"]').click();
   await actions.getByRole('link',{name:'运营成本复核'}).click();
   await focused.waitForURL(/Main\.dc\.html/);
   await focused.getByText('暂无包含此商品的已登记订单').waitFor();
@@ -504,11 +562,14 @@ try {
   },product);
   const identity=new URLSearchParams({productSid:product.sid,productAsin:product.asin,productSku:product.sku});
   await scheduleProbe.goto(origin+'/system/tracker.html?'+identity);
-  await scheduleProbe.frameLocator('iframe').getByRole('navigation',{name:'当前新品的关联模块'}).waitFor();
+  const scheduleBoard=scheduleProbe.frameLocator('iframe');
+  await scheduleBoard.locator('[data-ui-tabs] [data-v="360"]').click();
+  await scheduleBoard.getByRole('navigation',{name:'当前新品的关联模块'}).waitFor();
   assert.equal(await scheduleProbe.locator('iframe').evaluate(frame=>frame.contentWindow.trackerSourceMode),'live');
   await scheduleProbe.waitForLoadState('networkidle');
   assert.equal(scheduleWrites,0,'只打开一个新品时不得覆盖完整的定时跟踪名单');
   console.log('PASS 商品联查不修改新品定时配置');
+  await checkSharedTracker(browser);
 } finally {
   await browser?.close();
   await new Promise(resolve => server.close(resolve));

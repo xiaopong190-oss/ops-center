@@ -15,6 +15,24 @@ export const validSku = value => typeof value === 'string' && value.length <= 20
   Boolean(value.trim()) && !/[\u0000-\u001f\u007f]/.test(value);
 export const normalizeAsin = value => String(value ?? '').trim().toUpperCase();
 
+export function designatedTrackerLinks(items=[], products=[], shops) {
+  const allowed=shops&&new Set(shops.map(shop=>String(shop.sid)));
+  const catalog=Map.groupBy(products.filter(Boolean),row=>JSON.stringify([String(row.sid),normalizeAsin(row.asin)]));
+  const links=new Map();
+  for(const item of items){
+    const sid=String(item?.sid??''),asin=normalizeAsin(item?.asin),sku=item?.sku;
+    if(!validSid(sid)||!validAsin(asin)||!validSku(sku)||(allowed&&!allowed.has(sid)))continue;
+    const candidates=sku===asin?catalog.get(JSON.stringify([sid,asin])):null;
+    const matched=candidates?.map(row=>row.sku).filter(validSku);
+    for(const [index,listing] of (matched?.length?[...new Set(matched)]:[sku]).entries()){
+      const key=JSON.stringify([sid,asin,listing]);
+      const id=matched?.length>1?`${item.id||'asin'}-${index+1}`:item.id;
+      if(!links.has(key))links.set(key,{...item,sid,asin,sku:listing,id});
+    }
+  }
+  return [...links.values()];
+}
+
 export function parseProductScope(params) {
   if (!productKeys.some(key => params.has(key))) return null;
   const [sid, inputAsin, sku] = productKeys.map(key => params.get(key));

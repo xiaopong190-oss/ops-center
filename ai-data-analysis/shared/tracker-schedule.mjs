@@ -1,5 +1,8 @@
 import {publicTrackerDiagnosis} from '../tracker-intelligence.mjs';
 
+export const scheduledTrackerLinks=(schedule,excludedBoard)=>Object.entries(schedule?.boards??{})
+  .flatMap(([board,links])=>board!==excludedBoard&&Array.isArray(links)?links:[]);
+
 const minute=60_000,day=24*60*minute,beijing=8*60*minute;
 const retryDelay=10*minute;
 
@@ -30,18 +33,20 @@ export function createTrackerSchedule({load,save,collect,summarize,enrich,now=Da
     writes=work;
     return work;
   }
-  async function configure(board,links){
+  async function configure(board,links,exclusive=false){
     await change(current=>{
-      if(JSON.stringify(current.boards[board])===JSON.stringify(links))return current;
-      const boards={...current.boards,[board]:links},jobs={},learning={};
+      if((!exclusive||Object.keys(current.boards).every(key=>key===board))&&JSON.stringify(current.boards[board]??[])===JSON.stringify(links))return current;
+      const boards={...(exclusive?{}:current.boards),[board]:links},jobs={},learning=exclusive?{...current.learning}:{};
       if(!links.length)delete boards[board];
       for(const list of Object.values(boards))for(const query of list){
         const key=jobKey(query);
-        jobs[key]??=current.jobs[key]||{query,next:trackerWindows(now()).next};
+        jobs[key]??=current.jobs[key]||current.archive?.[key]||{query,next:trackerWindows(now()).next};
         const product=learningKey(query);
         if(current.learning?.[product])learning[product]=current.learning[product];
       }
-      return {...current,boards,jobs,learning};
+      const archive={...current.archive};
+      if(exclusive)for(const [key,job] of Object.entries(current.jobs))if(!jobs[key])archive[key]=job;
+      return {...current,boards,jobs,learning,...(Object.keys(archive).length?{archive}:{})};
     });
     return links.map(({id,since,...query})=>{
       const key=jobKey(query),job=state.jobs[key],enabled=automatic(query,now());
@@ -56,7 +61,7 @@ export function createTrackerSchedule({load,save,collect,summarize,enrich,now=Da
     await loadState();
     for(const [key,job] of Object.entries(state.jobs)){
       const started=now();
-      if(state.jobs[key]!==job||!automatic(job.query,started)||job.next>started)continue;
+      if(!/^[A-Z0-9]{10}$/.test(job.query.asin)||state.jobs[key]!==job||!automatic(job.query,started)||job.next>started)continue;
       active.add(key);
       try{
         let report,candidates,error='';

@@ -104,14 +104,11 @@ try{
   await page.getByRole('button',{name:'复盘与进化',exact:true}).click();
   await page.getByRole('table',{name:'周期记录',exact:true}).waitFor();
   await view('overview');
-  const version=page.getByLabel('界面版本',{exact:true});
-  await version.selectOption('v1');
-  await page.getByRole('heading',{name:'新品跟踪大屏',exact:true}).waitFor();
+  await page.evaluate(()=>localStorage.setItem('xp-ui-version','v1'));
   await page.reload();
-  await page.getByRole('heading',{name:'新品跟踪大屏',exact:true}).waitFor();
   assert.equal((await doc()).lingxingUpdate.syncedAt,scheduledReport.syncedAt);
-  await version.selectOption('v2');
   await page.getByRole('heading',{name:'新品经营大盘',exact:true}).waitFor();
+  assert.equal(await page.getByLabel('界面版本',{exact:true}).count(),0);
   await page.setViewportSize({width:400,height:840});
   assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth<=window.innerWidth),true);
   await page.setViewportSize({width:1280,height:840});
@@ -164,5 +161,5 @@ try{
   assert.match(reads[1],/from=2026-11-09/);
   assert.match(reads[1],/refresh=1/);
   assert.deepEqual(errors,[]);
-  console.log('Chrome 已验证首页和明细共享快照、图表与预警下钻、AI 证据与复盘、经典版回退以及移动布局。');
+  console.log('Chrome 已验证首页与明细共享快照、图表与预警下钻、AI 复盘、V2 单一入口以及移动布局。');
 }finally{await browser.close();}

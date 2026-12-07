@@ -1,4 +1,6 @@
 import {initScreen} from './home-screen.js';
+import {designatedTrackerLinks} from './product-scope.mjs';
+import {trackerDailyOverview} from './tracker-trends.mjs';
 
 const chartColors=['#4ddfc3','#729cff','#b399ff','#f6b563'];
 
@@ -653,11 +655,25 @@ function summarizeProducts(data, selectedSid) {
 
 function homeProductSummary(data, sid) {
   const identity = row => JSON.stringify([String(row.sid),row.asin,row.sku]);
-  const imports = Array.isArray(data.trackerImports) ? data.trackerImports : [];
-  const tracked = new Set(imports.filter(row => row && (sid==='all' || String(row.sid)===sid)).map(identity));
-  if (!tracked.size) return {...summarizeProducts(data,sid),productScope:'共享商品目录'};
-  const products = (data.products || []).filter(row => row && tracked.has(identity(row)));
-  return {...summarizeProducts({...data,products},sid),productScope:'新品跟踪名单'};
+  const catalog = data.products??[];
+  const byIdentity = new Map(catalog.filter(Boolean).map(product=>[identity(product),product]));
+  const roster = designatedTrackerLinks(data.trackerImports??[],catalog,data.shops)
+    .filter(product=>sid==='all'||product.sid===sid);
+  const shared = Array.isArray(data.trackerReports);
+  if(!shared&&!roster.length)return {...summarizeProducts(data,sid),productScope:'共享商品目录'};
+  const performance = shared?[]:[...(data.performance??[])];
+  const products = roster.map((link,index)=>{
+    const product=byIdentity.get(identity(link))??link;
+    if(!shared)return product;
+    const id='tracker-daily-'+index;
+    const report=data.trackerReports.find(row=>identity(row)===identity(link));
+    const days=report?.days??[];
+    const from=data.from??days[0]?.date,to=data.to??days.at(-1)?.date;
+    const units=trackerDailyOverview(report?[report]:[],[link],from,to)?.units;
+    if(Number.isFinite(units))performance.push({linkId:id,units});
+    return {...product,id};
+  });
+  return {...summarizeProducts({...data,products,performance},sid),productScope:'新品跟踪名单'};
 }
 
 function renderEmptyState(container, title, detail) {

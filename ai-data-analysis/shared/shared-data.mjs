@@ -1,4 +1,5 @@
 import {normalizeAsin, validAsin, validSid, validSku} from '../product-scope.mjs';
+import {trackerDocuments} from './tracker-documents.mjs';
 import {AsyncLocalStorage} from 'node:async_hooks';
 import {createHash} from 'node:crypto';
 import {mkdirSync} from 'node:fs';
@@ -162,6 +163,7 @@ export function openSharedData(directory, {demo = false, now = Date.now} = {}) {
     return structuredClone(await task);
   }
   return {
+    tracker: trackerDocuments(db),
     get, save(name, value) { save.run(name, JSON.stringify(value)); }, saveWorkspace, workspace, product, searchProducts, resolveProduct, peek, read,
     remember(provider, operation, args, ttl, value) { put.run(cacheKey(provider,operation,args),now()+ttl,JSON.stringify(value)); },
     note: (provider, operation, outcome) => record.run(provider, operation, outcome),

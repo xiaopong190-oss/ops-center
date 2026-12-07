@@ -3,6 +3,7 @@ import {mkdir,readFile} from 'node:fs/promises';
 import {join} from 'node:path';
 import {projectWarehouseOrders,warehouseProjection} from '../shared/warehouse-projection.mjs';
 import {financeProjection} from '../shared/finance-projection.mjs';
+import {warehouseRefreshPolicy} from '../warehouse-refresh.mjs';
 import {addDays,buildWarehouseFacts,recentWarehouseMonths,shiftMonth} from '../warehouse-model.mjs';
 import {closedLedgerBuckets,inventoryQuantity} from '../warehouse-shared-tabs.mjs';
 import {createWarehouseNativeReview} from '../warehouse-native-review.mjs';
@@ -148,7 +149,11 @@ export function createWarehouseRuntime({directory,getMaster,loadOrders=getMaster
     if (req.headers['sec-fetch-site']==='cross-site' && req.headers['sec-fetch-mode']!=='navigate') {
       send(403,{error:'仅支持系统内访问'});return true;
     }
-    if (path==='/api/warehouse-refresh') {send(200,await source.status(),json);return true;}
+    if (path==='/api/warehouse-refresh') {
+      const sources=await source.status();
+      send(200,url.searchParams.get('includePolicy')==='1'?{policy:warehouseRefreshPolicy,sources}:sources,json);
+      return true;
+    }
     if (path==='/api/warehouse-ai-review') {send(200,await review.status(),json);return true;}
     if (rawPages.has(file)) {send(200,await readFile(new URL(file,import.meta.url),'utf8'),html);return true;}
     const requested=url.searchParams.get('snapshot');

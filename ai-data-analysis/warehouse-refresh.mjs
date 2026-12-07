@@ -1,7 +1,27 @@
 const minute = 60_000;
 const hour = 60 * minute;
-export const refreshDelay = 30 * minute;
-export const retryDelay = 10 * minute;
+const delayMinutes = 30;
+const retryMinutes = 10;
+const inventoryUpstreamHours = [5, 13, 20];
+const mskuUpstreamHour = 2;
+const mskuTimeZone = 'Asia/Shanghai';
+export const refreshDelay = delayMinutes * minute;
+export const retryDelay = retryMinutes * minute;
+
+const twoDigits = value => String(value).padStart(2,'0');
+function localTime(hour, delay = 0) {
+  const minutesFromMidnight = (hour * 60 + delay) % (24 * 60);
+  return `${twoDigits(Math.floor(minutesFromMidnight / 60))}:${twoDigits(minutesFromMidnight % 60)}`;
+}
+
+export const warehouseRefreshPolicy = Object.freeze({
+  delayMinutes,
+  retryMinutes,
+  inventoryLocalTimes: Object.freeze(inventoryUpstreamHours.map(hour=>localTime(hour,delayMinutes))),
+  settlementMinute: delayMinutes % 60,
+  mskuLocalTime: localTime(mskuUpstreamHour,delayMinutes),
+  mskuTimeZone
+});
 
 const europe = {
   BE: 'Europe/Brussels', DE: 'Europe/Berlin', ES: 'Europe/Madrid', FR: 'Europe/Paris',
@@ -14,7 +34,7 @@ const siteZones = {
   IN: 'Asia/Kolkata', SG: 'Asia/Singapore', AE: 'Asia/Dubai', SA: 'Asia/Riyadh',
   TR: 'Europe/Istanbul', EG: 'Africa/Cairo'
 };
-const inventoryHours = new Set(['05:00', '13:00', '20:00']);
+const inventoryHours = new Set(inventoryUpstreamHours.map(hour=>localTime(hour)));
 const clocks = new Map();
 
 function clock(timestamp, zone) {
@@ -47,7 +67,7 @@ export function settlementSlot(now) {
 
 export function mskuSlot(now) {
   // Lingxing describes an overnight recalculation. 02:00 China time is the planning reference.
-  return latestDailySlot(now, time => clock(time, 'Asia/Shanghai') === '02:00');
+  return latestDailySlot(now, time => clock(time, mskuTimeZone) === localTime(mskuUpstreamHour));
 }
 
 export function createWarehouseRefresh({tasks, read, publish, readRetries, saveRetries, now = Date.now, reportFailure}) {

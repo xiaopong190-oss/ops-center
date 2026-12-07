@@ -22,9 +22,7 @@
 </div></div>
 <details class="wh-sync-status">
 <summary>数据同步口径与状态</summary>
-<p>可售库存与库龄共用一份库存快照。任一站点到 05:30、13:30、20:30 时触发一次全量拉取，同时到点的站点合并执行。</p>
-<p>结算明细按每小时第 30 分钟拉取。最近完整月 MSKU 费用按北京时间 02:30 拉取。两项使用计划时间，源接口未公布准确的完成时间。</p>
-<p>畅销 SKU 复用订单中心共享快照，并在快照发布时间 30 分钟后纳入计算。失败时保留上一版，每隔 10 分钟重试直至成功。</p>
+<div id="whSyncPolicy"></div>
 <div id="whSyncStatus"></div>
 </details>
 <section id="stock-panel" role="tabpanel" aria-labelledby="stock-tab" hidden><iframe title="当前 FBA 库存" data-src="./annual-details.html?section=stock" data-filters="sid sku warehouse"></iframe></section>
@@ -43,19 +41,25 @@
 import {readWarehouseDetails} from './warehouse-shared-tabs.mjs';
 window.loadWarehouseDetails = readWarehouseDetails;
 const syncStatus=document.getElementById('whSyncStatus');
+const syncPolicy=document.getElementById('whSyncPolicy');
 const syncLabels={inventory:'库存与库龄',ledger:'月度仓储费',vouchers:'其他库存扣费凭证',msku:'ASIN 明细费用',orders:'畅销 SKU 订单'};
 const formatSyncTime=value=>new Date(value).toLocaleString('zh-CN',{timeZoneName:'short'});
+const paragraph=text=>Object.assign(document.createElement('p'),{textContent:text});
 async function showSyncStatus(){
   try{
-    const reply=await fetch('/api/warehouse-refresh');
+    const reply=await fetch('/api/warehouse-refresh?includePolicy=1');
     if(!reply.ok)throw Error();
-    const sources=await reply.json();
+    const {policy,sources}=await reply.json();
+    const mskuZone=policy.mskuTimeZone==='Asia/Shanghai'?'北京时间':policy.mskuTimeZone;
+    syncPolicy.replaceChildren(
+      paragraph('可售库存与库龄共用一份快照。任一站点当地 '+policy.inventoryLocalTimes.join('、')+' 触发全量拉取，同一时间到点的站点合并执行。'),
+      paragraph('月度仓储费和其他扣费凭证每小时第 '+policy.settlementMinute+' 分钟拉取。最近完整月的 MSKU 费用按'+mskuZone+' '+policy.mskuLocalTime+' 拉取。这两类时间为计划触发时间。'),
+      paragraph('畅销 SKU 在共享订单快照发布 '+policy.delayMinutes+' 分钟后重新计算。失败时保留上次成功快照，每隔 '+policy.retryMinutes+' 分钟重试直至成功。')
+    );
     syncStatus.replaceChildren(...Object.entries(sources).map(([id,source])=>{
-      const row=document.createElement('p');
       const last=source.last?'最近成功 '+formatSyncTime(source.last):'正在使用已有快照';
       const state=source.running?' · 同步中':source.retry?' · 下次重试 '+formatSyncTime(source.retry.at):'';
-      row.textContent=syncLabels[id]+' · '+last+state;
-      return row;
+      return paragraph(syncLabels[id]+' · '+last+state);
     }));
   }catch{syncStatus.textContent='同步状态暂不可用';}
 }

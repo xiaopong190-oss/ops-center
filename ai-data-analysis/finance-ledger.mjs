@@ -124,12 +124,17 @@ export function publishedFinanceAdviceEvidence(entry, lines, scope) {
   const action=String(entry.action || '');
   const assessment=String(entry.assessment || '');
   const advice=action+' '+assessment;
-  const explicitAsins=new Set(advice.toUpperCase().match(/\bB[A-Z0-9]{9}\b/g) || []);
+  const tokens=new Set(advice.toUpperCase().match(/[A-Z0-9][A-Z0-9._/-]*/g) || []);
+  const explicitAsins=new Set([...tokens].filter(token=>/^B[A-Z0-9]{9}$/.test(token)));
+  const explicitSkus=new Set(scoped.map(row=>String(row.sku || '').toUpperCase())
+    .filter(sku=>sku.length>=3&&tokens.has(sku)));
   const mentionedAccounts=text=>{
     const fees=Object.entries(adviceAccounts).filter(([,pattern])=>pattern.test(text)).map(([fee])=>fee);
-    if (/长期仓储/.test(text) && !/常规仓储/.test(text)) return fees.filter(fee=>fee!=='storage');
-    if (/常规仓储/.test(text) && !/长期仓储/.test(text)) return fees.filter(fee=>fee!=='agedStorage');
-    return fees;
+    const specificHead=/头程|首程/.test(text), specificTail=/尾程|末程|配送|履约/.test(text);
+    const specificAged=/长期仓储/.test(text), specificRegular=/常规仓储/.test(text);
+    return fees.filter(fee=>!(fee==='head'&&specificTail&&!specificHead) &&
+      !(fee==='fulfillment'&&specificHead&&!specificTail) &&
+      !(fee==='storage'&&specificAged&&!specificRegular) && !(fee==='agedStorage'&&specificRegular&&!specificAged));
   };
   const actionFees=mentionedAccounts(action);
   const fees=actionFees.length ? actionFees : mentionedAccounts(assessment);
@@ -137,6 +142,7 @@ export function publishedFinanceAdviceEvidence(entry, lines, scope) {
     ...financeSourceEntries(scoped,'costSources'),
     ...financeSourceEntries(scoped,'incomeSources').filter(row=>row.type==='sales'||row.type==='refund'),
   ].filter(row=>(!explicitAsins.size||explicitAsins.has(String(row.asin).toUpperCase())) &&
+    (!explicitSkus.size||explicitSkus.has(String(row.sku).toUpperCase())) &&
     (fees.length ? fees.includes(row.type) : row.type!=='sales') &&
     (row.order || row.sourceId || row.reference));
   const groups=Map.groupBy(sources,row=>JSON.stringify([String(row.sid),row.asin,row.type]));

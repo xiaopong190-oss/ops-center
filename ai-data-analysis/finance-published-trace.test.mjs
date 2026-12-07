@@ -80,3 +80,13 @@ test('a named but absent ASIN or fee does not borrow an unrelated voucher',()=>{
   const advertising=publishedFinanceAdviceEvidence({action:'复核广告投放效果。'},[line()],scope);
   assert.deepEqual(advertising.entries.map(x=>x.fee),['ads']);
 });
+
+test('a named SKU and a specific freight leg exclude other products and the other leg',()=>{
+  const other=line({asin:prodB,sku:'OTHER-SKU',costSources:[
+    {type:'head',order:'SN-other',reference:'SN-other',amount:50},
+  ]});
+  const original=line();
+  original.costSources.push({type:'fulfillment',order:'SN-order',reference:'SN-tail',amount:16});
+  const checked=publishedFinanceAdviceEvidence({action:'核对 fixture-item 的头程运费。'},[original,other],scope);
+  assert.deepEqual(checked.entries.map(({asin,fee,amount})=>[asin,fee,amount]),[[prodA,'head',4]]);
+});

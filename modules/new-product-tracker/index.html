@@ -472,9 +472,11 @@ try{
   if(v&&VIEW_NAME[v])state.view=v;
   else state.view='overview';
   state.sel=localStorage.getItem('xp-focus-product');
+  dashboardProduct=localStorage.getItem('xp-home-product')??state.sel??'';
 }catch{}
 function rememberView(){try{localStorage.setItem(viewPreference,state.view);}catch{}}
-function focusProduct(id){state.sel=id;try{localStorage.setItem('xp-focus-product',id);}catch{}}
+function focusDashboard(id){dashboardProduct=id;try{localStorage.setItem('xp-home-product',id);}catch{}}
+function focusProduct(id){state.sel=id;focusDashboard(id);try{localStorage.setItem('xp-focus-product',id);}catch{}}
 
 /* ---------- helpers ---------- */
 const esc=s=>String(s==null?'':s).replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
@@ -498,8 +500,14 @@ function trackerProductActions(link){
   if(!validSid(sid)||!validSku(sku)||!validAsin(asin))return '';
   const identity={sid,sku,asin};
   return '<nav class="controls" aria-label="当前新品的关联模块">'+
-    ['advertising.html','Main.dc.html','warehouse.html','finance.html','logistics.html'].map(page=>
-      '<a class="btn" target="_top" href="'+esc(productUrl(page,identity))+'">'+esc(productRoutes[page])+'</a>').join('')+'</nav>';
+    ['advertising.html','Main.dc.html','warehouse.html','finance.html','logistics.html'].map(page=>{
+      const url=new URL(productUrl(page,identity),location.origin);
+      if(page==='warehouse.html'){
+        url.searchParams.set('sid',sid);
+        url.searchParams.set('sku',sku);
+      }
+      return '<a class="btn" target="_top" href="'+esc(url.pathname+url.search+url.hash)+'">'+esc(productRoutes[page])+'</a>';
+    }).join('')+'</nav>';
 }
 function trackerMsKu(link,snapshot=syncedReport(link)){
   const metrics=snapshot?.metrics;
@@ -1129,7 +1137,7 @@ function emptyBox(title,body,btn){return `<div class="panel"><div class="empty">
 
 const HOME_METRICS={
   orders:{label:'订单量',daily:'order_items',tab:'orders',unit:'单'},
-  sessions:{label:'访客（Sessions）',daily:'sessions_total',tab:'trend',unit:'次'},
+  sessions:{label:'访客（Sessions）',daily:'sessions_total',tab:'overview',unit:'次'},
   sales:{label:'销售额',daily:'amount',tab:'overview',money:true},
   adSpend:{label:'广告花费',daily:'spend',tab:'promo',money:true}
 };
@@ -1192,7 +1200,7 @@ function dashboardHero(L,portfolio){
   const fallback=daily??(aggregate?portfolio:shared);
   const updated=reportTime((fallback??native)?.syncedAt);
   const missingNote=daily?'所选期间的日报字段覆盖不足。':fallback&&(homeMetric==='sessions'?'当前快照未包含访客日报':homeMetric==='adSpend'?'当前快照未包含广告日报':null);
-  const detail=aggregate||l?.sharedRoster&&!native?'':native?.metrics?.report?`<button class="btn primary" data-act="go" data-v="360" data-section="${m.tab}" data-field="${m.daily}" data-id="${esc(l.id)}">查看${m.label}明细</button>`:
+  const detail=aggregate||l?.sharedRoster&&!native?'':native?.metrics?.report?`<button class="btn primary" data-act="go" data-v="360" data-section="${m.tab}" data-field="${m.daily}" data-id="${esc(l.id)}"${daily?` data-days="${dashboardDays}" data-from="${esc(daily.from)}" data-to="${esc(daily.to)}"`:''}>查看${m.label}明细</button>`:
     `<button class="btn" data-act="go" data-v="perf" data-id="${esc(l.id)}">进入经营数据</button>`;
   const period=snap?snap.from+' 至 '+snap.to:master?.from&&master?.to?master.from+' 至 '+master.to:'等待经营数据同步';
   const title=aggregate?'当前筛选汇总 · '+(master?.trackerCatalogLabel||'新品跟踪')+' · '+L.length+' 条链接'+
@@ -1397,14 +1405,40 @@ function sourcePanel(l,view){
   return h+'</section>';
 }
 let orbitMetric='units',orbitSection='overview',orbitPeriod='day',orbitField='volume',orbitReview='all',orbitCompare=false;
+let orbitDays=0,orbitBounds=null;
 const orbitTabs={overview:'概览',orders:'订单',promo:'广告',logistics:'库存与物流',profit:'利润',returns:'售后',reviews:'评论',content:'商品与日志',trend:'AI 趋势分析'};
+try{
+  const previous=JSON.parse(sessionStorage.getItem('xp-orbit-view')||'{}');
+  if(Object.hasOwn(orbitTabs,previous.section))orbitSection=previous.section;
+  if([7,28].includes(previous.days))orbitDays=previous.days;
+}catch{}
+function rememberOrbitView(){
+  try{sessionStorage.setItem('xp-orbit-view',JSON.stringify({section:orbitSection,days:orbitDays}));}catch{}
+}
 const orbitFields={
-  overview:{volume:'销量',amount:'销售额',order_items:'订单量',net_amount:'净销售额',ads_sales_volume_quantity:'广告销量'},
+  overview:{volume:'销量',amount:'销售额',order_items:'订单量',sessions_total:'访客（Sessions）',net_amount:'净销售额',ads_sales_volume_quantity:'广告销量'},
   orders:{order_items:'订单量',nature_order_items:'自然订单',ad_order_quantity:'广告订单',b2b_order_items:'B2B 订单',b2b_volume:'B2B 销量',b2b_amount:'B2B 销售额',promotion_volume:'促销销量',promotion_amount:'促销销售额',promotion_discount:'促销折扣'},
   promo:{spend:'广告花费',ad_sales_amount:'广告销售额',impressions:'曝光',clicks:'点击',acos:'ACOS (%)',roas:'ROAS',ctr:'CTR (%)'},
   profit:{amount:'销售额',net_amount:'净销售额',gross_profit:'订单毛利',return_amount:'退款额'},
   returns:{return_goods_count:'退货件数',return_count:'退款量',return_amount:'退款额'}
 };
+function orbitReportWindow(snap,days,bounds){
+  const daily=snap.modules?.daily,all=daily?.rows||[];
+  const to=bounds?.to&&bounds.to<snap.to?bounds.to:snap.to;
+  const start=days?(bounds?.from||addDays(to,1-days)):snap.from;
+  const from=start>snap.from?start:snap.from;
+  if(from===snap.from&&to===snap.to)return {from,to,daily,metrics:snap.metrics,narrow:false};
+  const rows=all.filter(row=>row.date>=from&&row.date<=to);
+  const expected=(Date.parse(to)-Date.parse(from))/86400000+1;
+  const complete=expected>0&&rows.length===expected&&new Set(rows.map(row=>row.date)).size===expected;
+  const metrics={...snap.metrics};
+  for(const [key,field] of Object.entries({units:'volume',sales:'amount',orders:'order_items',adSpend:'spend',profit:'gross_profit'})){
+    const value=complete&&rows.every(row=>Number.isFinite(row[field]))?
+      Math.round(rows.reduce((sum,row)=>sum+(key==='adSpend'?Math.abs(row[field]):row[field]),0)*100)/100:null;
+    metrics[key]=value;
+  }
+  return {from,to,daily:daily?.rows?{rows}:daily,metrics,narrow:true};
+}
 function orbitBuckets(rows,period){
   const groups=new Map();
   for(const row of rows){
@@ -1613,7 +1647,8 @@ function orbitTrendView(l,snap){
 function dashboard360(l){
   const snap=syncedReport(l);
   if(!snap?.metrics?.report)return sourcePanel(l,'360');
-  const m=snap.metrics,r=m.report;
+  const view=orbitReportWindow(snap,orbitDays,orbitBounds);
+  const m=view.metrics,r=m.report;
   const msku=trackerMsKu(l,snap);
   const image=/^https:\/\//i.test(r.small_image_url||'')?'<img alt="商品缩略图" onerror="this.hidden=true" src="'+esc(r.small_image_url)+'" referrerpolicy="no-referrer">':'';
   const fmt=(v,money=false)=>v==null||v===''||!Number.isFinite(Number(v))?'—':Number(v).toLocaleString('zh-CN',{minimumFractionDigits:money?2:0,maximumFractionDigits:2});
@@ -1625,18 +1660,22 @@ function dashboard360(l){
   const hours=snap.hours||[];
   const chart='<section class="card360"><header><div><h3>小时表现</h3><span class="hint">'+esc(snap.from+' 至 '+snap.to)+'</span></div>'+buttons('orbit-metric',names,orbitMetric)+'</header>'+chart360(hours,orbitMetric,names[orbitMetric])+
     '<details><summary>小时明细（'+hours.length+'）</summary><div style="overflow-x:auto"><table><thead><tr><th>小时</th><th>销量</th><th>订单</th><th>销售额 '+esc(snap.currency)+'</th></tr></thead><tbody>'+hours.map(x=>'<tr><td>'+esc(x.hour)+':00</td><td>'+fmt(x.units)+'</td><td>'+fmt(x.orders)+'</td><td>'+fmt(x.sales,true)+'</td></tr>').join('')+'</tbody></table></div></details></section>';
-  const periodInfo='<div class="controls"><span>经营数据 · '+esc(snap.from+' 至 '+snap.to)+'</span>'+reportTime(snap.syncedAt)+'<button class="btn" data-act="view" data-v="perf">'+(window.publishedSnapshotReadonly?'查看经营数据':'在经营数据中选日期')+'</button></div>';
+  const dateControls=snap.modules?.daily?.rows?.length?buttons('orbit-days',{7:'近 7 天',28:'近 4 周',0:'完整快照'},String(orbitDays)):'';
+  const periodInfo='<div class="controls"><span>经营数据 · '+esc(view.from+' 至 '+view.to)+'</span>'+dateControls+reportTime(snap.syncedAt)+'<button class="btn" data-act="view" data-v="perf">'+(window.publishedSnapshotReadonly?(view.narrow?'查看整份经营数据':'查看经营数据'):'在经营数据中选日期')+'</button></div>';
   const modules=snap.modules||{},fields=orbitFields[orbitSection];
   let detail='';
   const overview=orbitSection==='overview';
   const periods=overview?{hour:'小时',day:'日',week:'周',month:'月'}:{day:'日',week:'周',month:'月'};
   const period=!overview&&orbitPeriod==='hour'?'day':orbitPeriod;
-  const budgetButton=overview?'<button class="btn" data-act="orbit-budget" aria-expanded="'+(budgetEditorFor===l.id)+'">分时预算草稿（仅本地）</button>':'';
-  const budgetForm=overview&&budgetEditorFor===l.id?hourlyBudgetForm(l,snap):'';
+  const readOnly=trackerReadOnly(l);
+  const budgetButton=overview?(readOnly?'<a class="btn" href="https://www.lingxing.com/help/article/timingTactics-1" target="_blank" rel="noopener noreferrer">领星分时策略说明</a>':
+    '<button class="btn" data-act="orbit-budget" aria-expanded="'+(budgetEditorFor===l.id)+'">分时预算草稿（仅本地）</button>'):'';
+  const budgetForm=overview&&!readOnly&&budgetEditorFor===l.id?hourlyBudgetForm(l,snap):'';
+  if(view.narrow)detail+='<p class="hint">指标和日趋势按所选日期统计。分时、库存及已发布复盘等明细采用原快照 '+esc(snap.from+' 至 '+snap.to)+'。</p>';
   if(overview&&period==='hour'){
     detail+='<section class="card360"><header><h3>概览趋势 · 小时订单</h3>'+buttons('orbit-period',periods,period)+budgetButton+'</header>'+hourlyOverview(l,snap)+budgetForm+'</section>';
   }else if(fields){
-    const daily=modules.daily,rows=orbitBuckets(daily?.rows||[],period);
+    const daily=view.daily,rows=orbitBuckets(daily?.rows||[],period);
     const field=Object.hasOwn(fields,orbitField)?orbitField:Object.keys(fields)[0];
     detail+='<section class="card360"><header><h3>'+orbitTabs[orbitSection]+'趋势</h3>'+buttons('orbit-period',periods,period)+budgetButton+'</header>'+buttons('orbit-field',fields,field)+(rows.length?trend360(rows,field,fields[field]):'')+budgetForm+'</section>'+orbitDetail('期间明细 · '+(m.currency||''),['期间',...Object.values(fields)],daily?.rows?{rows:[...rows].reverse().map(x=>[x.date,...Object.keys(fields).map(k=>x[k])])}:daily);
   }
@@ -1645,7 +1684,7 @@ function dashboard360(l){
     const days=modules.daily.rows,byDate=new Map(days.map(row=>[row.date,row]));
     detail+='<section class="card360"><header><h3>同星期对比</h3>'+buttons('orbit-compare',{hide:'收起',show:'展开'},orbitCompare?'show':'hide')+'</header></section>';
     const linkRate=day=>day?.sessions_total>0 && Number.isFinite(day.order_items)?(100*day.order_items/day.sessions_total).toFixed(2)+'%':null;
-    if(orbitCompare)detail+=orbitDetail('与上周同一天对照',['日期','销量','上周销量','订单量','上周订单量','销售额','上周销售额','流量（Sessions）','上周流量','链接转化率','上周链接转化率'],{rows:[...days].reverse().map(row=>{
+    if(orbitCompare)detail+=orbitDetail('与上周同一天对照',['日期','销量','上周销量','订单量','上周订单量','销售额','上周销售额','流量（Sessions）','上周流量','链接转化率','上周链接转化率'],{rows:[...(view.daily?.rows||[])].reverse().map(row=>{
       const prev=byDate.get(addDays(row.date,-7));return [row.date,row.volume,prev?.volume,row.order_items,prev?.order_items,row.amount,prev?.amount,row.sessions_total,prev?.sessions_total,linkRate(row),linkRate(prev)];
     })});
   }
@@ -2283,11 +2322,16 @@ function perfLiveInput(changedField=''){
 /* ---------- events ---------- */
 const app=document.getElementById('app');
 function navigateTracker(element,focusLink){
-  const {v,id,ship,section,field}=element.dataset;
+  const {v,id,ship,section,field,days,from,to}=element.dataset;
   state.view=v;state.delAsk=null;
-  if(focusLink){focusProduct(id);state.shipSel=ship||null;state.shipFilter='all';}
+  if(focusLink){
+    if(state.sel!==id)orbitBounds=null;
+    focusProduct(id);state.shipSel=ship||null;state.shipFilter='all';
+  }
   if(v==='360'&&section){
     orbitSection=section;orbitPeriod='day';cyclePane='result';
+    if(days){orbitDays=Number(days);orbitBounds={from,to};}
+    rememberOrbitView();
     if(field)orbitField=field;
     if(field==='sessions_total')trendMetricSelection.traffic='sessions';
   }
@@ -2314,7 +2358,7 @@ app.addEventListener('click',async e=>{
     app.querySelector((chart?'.track-hero-plot ':'.track-stats ')+'[data-act=home-metric][aria-pressed=true]')?.focus();
     return;
   }
-  if(a==='home-product'){dashboardProduct=t.dataset.id;focusProduct(t.dataset.id);render(true);return;}
+  if(a==='home-product'){orbitBounds=null;focusProduct(t.dataset.id);render(true);return;}
   if(a==='dashboard-period'){dashboardDays=Number(t.dataset.v);render(true);return;}
   if(a==='cycle-pane'){
     cyclePane=t.dataset.v;render(true);app.querySelector('[data-act=cycle-pane][aria-pressed=true]')?.focus();return;
@@ -2322,10 +2366,11 @@ app.addEventListener('click',async e=>{
   if(a==='orbit-budget'){budgetEditorFor=budgetEditorFor===state.sel?'':state.sel;orbitPeriod='hour';render(true);return;}
   if(a==='orbit-metric'){orbitMetric=t.dataset.v;render(true);return;}
   if(a==='orbit-period'){orbitPeriod=t.dataset.v;render(true);return;}
+  if(a==='orbit-days'){orbitDays=Number(t.dataset.v);orbitBounds=null;rememberOrbitView();render(true);return;}
   if(a==='orbit-field'){orbitField=t.dataset.v;render(true);return;}
   if(a==='orbit-review'){orbitReview=t.dataset.v;render(true);return;}
   if(a==='orbit-compare'){orbitCompare=t.dataset.v==='show';render(true);return;}
-  if(a==='orbit-section'){orbitSection=t.dataset.v;render(true);if(orbitSection==='trend')loadTrendModule();return;}
+  if(a==='orbit-section'){orbitSection=t.dataset.v;rememberOrbitView();render(true);if(orbitSection==='trend')loadTrendModule();return;}
   if(a==='orbit-trend-load'){loadTrendModule();return;}
   if(a==='orbit-trend-metric'){trendMetricSelection[t.dataset.topic]=t.dataset.v;render(true);return;}
   if(a==='orbit-ai-trend'){generateTrendReport();return;}
@@ -2388,11 +2433,12 @@ app.addEventListener('change',e=>{
   if(t.dataset.sharedShop){const shop=window.systemData?.shops.find(s=>s.sid===t.value);if(shop)save(t.dataset.sharedShop,{sid:shop.sid,store:shop.name,site:shop.site});return;}
   if(t.hasAttribute('data-dashboard-currency')){dashboardCurrency=t.value;render(true);app.querySelector('[data-dashboard-currency]')?.focus();return;}
   if(t.hasAttribute('data-orbit-product')){
-    if(state.view==='overview')dashboardProduct=t.value;
+    orbitBounds=null;
+    if(state.view==='overview'&&!t.value)focusDashboard('');
     if(t.value)focusProduct(t.value);
     render(true);app.querySelector('[data-orbit-product]')?.focus();return;
   }
-  if(t.dataset.filter){state.f[t.dataset.filter]=t.value;state.sel=null;dashboardProduct='';render(true);return;}
+  if(t.dataset.filter){state.f[t.dataset.filter]=t.value;state.sel=null;orbitBounds=null;focusDashboard('');render(true);return;}
   if(t.dataset.front!==undefined){const l=state.links.find(x=>x.id===state.sel);if(!l)return;
     let v=t.value.trim();if(v&&!/^https?:\/\//i.test(v))v='https://'+v;if(v===l.content.frontUrl)return;
     const rv=l.content.review;const patch={frontUrl:v};

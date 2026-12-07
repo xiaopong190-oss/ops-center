@@ -55,6 +55,24 @@ test('线上和本机都使用各阶段的明细组件',()=>{
   }
 });
 
+test('ASIN 360 保留首页日期并用同一份完整日报计算缩短周期',()=>{
+  const context={addDays:(day,days)=>new Date(Date.parse(day)+days*86400000).toISOString().slice(0,10)};
+  const windowFor=vm.runInNewContext(block('function orbitReportWindow(','function orbitBuckets(')+'orbitReportWindow',context);
+  const rows=[{date:'2026-12-01',order_items:1,gross_profit:3},{date:'2026-12-02',order_items:2,gross_profit:5},
+    {date:'2026-12-03',order_items:4,gross_profit:6}];
+  const report={from:'2026-12-01',to:'2026-12-03',metrics:{orders:7,profit:14},modules:{daily:{rows}}};
+  const recent=windowFor(report,2);
+  assert.equal(recent.from,'2026-12-02');
+  assert.equal(recent.metrics.orders,6);
+  assert.equal(recent.metrics.profit,11);
+  assert.equal(recent.metrics.sales,null);
+  const passed=windowFor(report,2,{from:'2026-12-01',to:'2026-12-02'});
+  assert.equal(passed.to,'2026-12-02');
+  assert.equal(passed.metrics.orders,3);
+  assert.equal(windowFor(report,0).metrics,report.metrics);
+  assert.equal(windowFor({...report,modules:{daily:{rows:rows.slice(0,2)}}},2).metrics.orders,null);
+});
+
 test('部分明细失败、恢复、无效时间与落盘失败的状态和时间戳',async()=>{
   let value=snap();
   const {ctx,link}=harness(async()=>({ok:true,json:async()=>value}));

@@ -21,6 +21,7 @@ import {fileURLToPath} from 'node:url';
 import {randomUUID,createHash} from 'node:crypto';
 import {collectShop,scope} from './collect.mjs';
 import {connections} from './connections.mjs';
+import {ModelRequestError,sendModelResponse} from './model-request.mjs';
 
 import {demoPerformance} from '../demo-catalog.mjs';
 
@@ -36,6 +37,7 @@ for (const asset of ['advertising.css','advertising.js','advertising-metrics.mjs
   'advertising-management-ui.mjs','advertising-keyword-ui.mjs','advertising-keyword-analysis.mjs','advertising-negative-ui.mjs','advertising-refresh.mjs',
   'advertising-alert-rules.mjs','advertising-alert-ui.mjs','advertising-diagnosis.mjs','advertising-diagnosis-ui.mjs','advertising-aba-ui.mjs']) systemFiles.add(asset);
 systemFiles.add('advertising-overview.mjs');
+systemFiles.add('advertising-review-model.mjs');
 systemFiles.add('tracker-trends.mjs');
 systemFiles.add('tracker-intelligence.mjs');
 export function service({directory,providers=connections(),client=providers.source,demo=false,loadModel,trackerClock,orderClock,orderPause,
@@ -263,8 +265,10 @@ export function service({directory,providers=connections(),client=providers.sour
         const provider=providers.describe().providers.find(p=>p.id===id);
         if(!provider || (!check && (typeof params?.input!=='string'||!params.input.trim()||params.input.length>8000)))return send(400,{error:'请检查服务名或输入文本（最多 8000 字符）'});
         if(!provider.configured)return send(503,{error:provider.label+' 待配置',missing:provider.missing});
-        try{return send(200,check?await providers.check(id):await providers.generate(params.input,params.research));}
-        catch(e){return send(502,{error:provider.label+' 请求失败，请检查连接、权限和服务配置'+(/^OpenAI HTTP \d{3}$/.test(e.message)?' · '+e.message:'')});}
+        if(!check)return await sendModelResponse(res,send,options=>providers.generate(params.input,params.research,undefined,options),
+          req.headers.accept==='application/x-ndjson');
+        try{return send(200,await providers.check(id));}
+        catch(error){return send(502,{error:error instanceof ModelRequestError?error.message:provider.label+' 请求失败，请检查连接、权限和服务配置'});}
       }
       await initialize();
       if(await keywords.handle(req,url,send,published))return;

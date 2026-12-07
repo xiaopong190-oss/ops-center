@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import {Readable} from 'node:stream';
-import {abaForReview} from './advertising-aba-ui.mjs';
+import {abaForReview,abaShareEvidence} from './advertising-aba-ui.mjs';
 import {abaWeekFromStart,advertisingAbaKeywords} from './shared/advertising-aba-keywords.mjs';
 import {createAbaSchedule,recentAbaWeek} from './shared/advertising-aba-schedule.mjs';
 
@@ -86,6 +86,7 @@ test('manual refresh and historical backfill retain per-keyword status and share
   assert.equal(f.calls.length,1);
   assert.equal(keywordPage.record.rank,aiPage.ABA排名);
   assert.equal(keywordPage.record.searchVolume,aiPage.市场周搜索量);
+  assert.match(abaShareEvidence(keywordPage),/<td>12\.5%<\/td><td>25%<\/td><td>西柚洞察 · get_keyword_aba_trends<\/td><td>2026-11-01 至 2026-11-07<\/td>/);
   assert.equal(keywordPage.manual.lastSuccess,keywordPage.record.retrievedAt);
   f.offline(true);
   assert.match((await f.http(schedule,'POST',historical)).body.error,/同步失败/);
@@ -97,4 +98,22 @@ test('manual refresh and historical backfill retain per-keyword status and share
   const recent=(await f.http(schedule,'POST',{sid:'123',keyword:'blue mug'})).body;
   assert.equal(recent.week.start,'2026-11-15');
   assert.equal(recent.synced,1);
+});
+
+test('review displays every source ASIN in provider order and keeps share rows out of model input',()=>{
+  const result={source:{provider:'西柚洞察',tool:'get_keyword_aba_trends'},country:'US',period:abaWeekFromStart('2026-11-08'),
+    record:{query:'blue mug',leaders:[{asin:'B000000001',clickShare:18.35,conversionShare:13.21},
+      {asin:'B000000002',clickShare:8.129999999999999,conversionShare:3.47},
+      {asin:'B000000003',clickShare:6.45,conversionShare:6.55},
+      {asin:'B000000004',clickShare:0,conversionShare:null}]}};
+  const markup=abaShareEvidence(result);
+  const shares=[...markup.matchAll(/<th scope="row">([^<]+)<\/th><td>([^<]+)<\/td><td>([^<]+)<\/td><td>([^<]+)<\/td><td>([^<]+)<\/td>/g)]
+    .map(row=>row.slice(1));
+  assert.deepEqual(shares,[['B000000001','18.35%','13.21%'],['B000000002','8.13%','3.47%'],
+    ['B000000003','6.45%','6.55%'],['B000000004','0%','—']].map(row=>
+    [...row,'西柚洞察 · get_keyword_aba_trends','2026-11-08 至 2026-11-14']));
+  assert.doesNotMatch(markup,/前三|排名/);
+  assert.doesNotMatch(JSON.stringify(abaForReview(result)),/B000000001|clickShare|conversionShare|头部商品/);
+  assert.equal(abaShareEvidence(null),'');
+  assert.match(abaShareEvidence({...result,record:{...result.record,leaders:[]}}),/暂无 ASIN 份额记录/);
 });

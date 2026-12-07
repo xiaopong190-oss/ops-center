@@ -7,6 +7,7 @@ import {alertOverview,mountAlerts} from './advertising-alert-ui.mjs';
 import {mountDiagnosis} from './advertising-diagnosis-ui.mjs';
 import {abaForReview,mountAbaPanel,readAbaEvidence} from './advertising-aba-ui.mjs';
 import {createAdvertisingRefresh} from './advertising-refresh.mjs';
+import {mountAdvertisingOverview} from './advertising-overview.mjs';
 const $=id=>document.getElementById(id);
 const escape=s=>String(s??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 const names={home:'投放大盘',alerts:'预警中心',campaign:'广告活动',group:'广告组',keyword:'关键词',diagnosis:'商品与类目诊断',review:'AI 复盘',write:'接口说明'};
@@ -108,22 +109,7 @@ function filterControls(){
     sel.onchange=()=>{const g=groups(data.rows,level).find(x=>x.key===sel.value);selectLevel(level,sel.value,g?.row);render();};
   }
 }
-const bar=(value,max,blue=false)=>'<div class="track"><div class="fill '+(blue?'blue':'')+'" style="width:'+Math.min(100,Math.max(0,max>0?value/max*100:0))+'%"></div></div>';
-function comparison(t){
-  const max=Math.max(t.sales||0,t.spend||0);
-  return [['归因销售额',t.sales],['广告花费',t.spend]].map(([n,v],i)=>'<div class="chart-label"><span>'+n+'</span><b>'+money(v)+'</b></div>'+bar(v,max,i===1)).join('');
-}
 const empty='<p class="empty">当前范围没有可展示的投放明细。</p>';
-function overview(rows,t){
-  const list=groups(rows,'campaign').slice(0,5);
-  const ranking=list.map((g,i)=>'<button class="chart-row" data-rank="'+i+'"><span class="chart-label"><span>'+escape(g.name)+'</span><b>'+money(g.spend)+'</b></span>'+bar(g.spend,list[0].spend)+'</button>').join('');
-  const tiles=[['广告花费',money(t.spend)],['ACOS',pct(ratio(t.spend,t.sales,100))],['ROAS',number(ratio(t.sales,t.spend),2)],['归因订单',number(t.orders)]];
-  return '<div class="hero"><div><p class="eyebrow">PERFORMANCE OVERVIEW</p><h2>广告归因销售额</h2><strong>'+money(t.sales)+'</strong><small>'+escape(data.currency)+' · '+escape(labels[data.basis])+'</small></div><div>'+comparison(t)+'</div></div>'+
-    '<div class="kpis">'+tiles.map(([n,v])=>'<div class="tile"><small>'+n+'</small><b>'+v+'</b></div>').join('')+'</div>'+
-    '<div class="grid"><article class="card"><h2>活动花费排行</h2>'+ (ranking||empty)+'</article><article class="card"><h2>投放转化表现</h2>'+
-    [['曝光',t.impressions],['点击',t.clicks],['归因订单',t.orders]].map(([n,v])=>'<div class="chart-label"><span>'+n+'</span><b>'+number(v)+'</b></div>'+bar(v,Math.max(t.impressions||0,t.clicks||0,t.orders||0),true)).join('')+
-    '<small>点击率 '+pct(ratio(t.clicks,t.impressions,100))+'　·　转化率 '+pct(ratio(t.orders,t.clicks,100))+'</small></article></div>';
-}
 function detail(rows,t){
   if(tab==='keyword' && scope.basis==='product')return '<article class="card"><h2>关键词表现</h2><p>广告商品报表按商品归因。查看关键词归因时，大盘、明细和复盘将一起切换，并保留当前活动和广告组。</p><button class="primary" id="keyword-basis">切换为关键词报表</button> <button class="link" data-open-writes="keyword">查看关键词写入路径</button></article>';
   const list=groups(rows,tab),title=names[tab];
@@ -307,6 +293,15 @@ function render(){
   if(!data){panel.textContent='';return;}
   const rows=scoped(data.rows,filters), t=totals(rows);
   const reviewScope={scope,filters,shop:shop?.name,currency:data.currency,rows,metrics:t,retrievedAt:data.retrievedAt};
+  if(tab==='home'){
+    mountAdvertisingOverview(panel,{...reviewScope,basisLabel:labels[data.basis],money,alerts:alertOverview(reviewScope),
+      onDrill(level,item,destination){
+        selectLevel(level,item.key,item.row);
+        openTab(destination);
+      }});
+    $('open-alerts').onclick=()=>openTab('alerts');
+    return;
+  }
   if(tab==='diagnosis'){
     mountDiagnosis(panel,{...reviewScope,allRows:data.rows,demo:source.mode==='demo',go:openTab,loading,reportError:error});
     return;
@@ -319,7 +314,7 @@ function render(){
     return;
   }
   const evidence=tab==='review'?{...reviewEvidence(reviewScope),出价诊断:biddingDiagnosis(reviewScope,biddingInput)}:null;
-  panel.innerHTML=tab==='home'?overview(rows,t)+alertOverview(reviewScope):evidence?review(evidence):detail(rows,t);
+  panel.innerHTML=evidence?review(evidence):detail(rows,t);
   const abaContext=source.mode!=='demo'&&scope.basis==='keyword'&&['keyword','review'].includes(tab)?
     {scope,keyword:filters.keyword?rows[0]?.keywordName:''}:null;
   if(abaContext&&(tab==='keyword'||abaContext.keyword)){
@@ -327,8 +322,6 @@ function render(){
     panel.prepend(marketPanel);
     mountAbaPanel(marketPanel,{...abaContext,editable:tab==='keyword',evidence:tab==='review'?reviewAba:null});
   }
-  if($('open-alerts'))$('open-alerts').onclick=()=>openTab('alerts');
-  panel.querySelectorAll('[data-rank]').forEach(b=>b.onclick=()=>{const g=groups(rows,'campaign')[+b.dataset.rank];selectLevel('campaign',g.key,g.row);openTab('group');});
   panel.querySelectorAll('[data-deep]').forEach(b=>b.onclick=()=>{const g=groups(rows,tab)[+b.dataset.deep];selectLevel(tab,g.key,g.row);openTab(({campaign:'group',group:'keyword',keyword:'review'})[tab]);});
   panel.querySelectorAll('[data-diagnose-row]').forEach(button=>button.onclick=()=>{
     const target=groups(rows,tab)[Number(button.dataset.diagnoseRow)];

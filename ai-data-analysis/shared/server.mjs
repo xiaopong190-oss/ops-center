@@ -35,6 +35,7 @@ const systemFiles = new Set(['home.html','home.css','home.js','home-screen.js','
 for (const asset of ['advertising.css','advertising.js','advertising-metrics.mjs','advertising-write-paths.mjs',
   'advertising-management-ui.mjs','advertising-keyword-ui.mjs','advertising-keyword-analysis.mjs','advertising-negative-ui.mjs','advertising-refresh.mjs',
   'advertising-alert-rules.mjs','advertising-alert-ui.mjs','advertising-diagnosis.mjs','advertising-diagnosis-ui.mjs','advertising-aba-ui.mjs']) systemFiles.add(asset);
+systemFiles.add('advertising-overview.mjs');
 systemFiles.add('tracker-trends.mjs');
 systemFiles.add('tracker-intelligence.mjs');
 export function service({directory,providers=connections(),client=providers.source,demo=false,loadModel,trackerClock,orderClock,orderPause,

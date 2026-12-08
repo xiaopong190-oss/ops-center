@@ -79,7 +79,8 @@ export function createWarehouseRuntime({directory,getMaster,loadOrders=getMaster
   async function latest() {
     const [master,annual]=await Promise.all([getMaster(),source.readSnapshot()]);
     const date=businessDate.format(now()), reportingMonths=recentWarehouseMonths(date);
-    const clock=JSON.stringify([master.syncedAt,master.orderSyncedAt,annual.refresh,annual.retrieved,date]);
+    const orderRevision=createHash('sha256').update(JSON.stringify([master.trackedOrders,master.serviceOrderRows,master.fees,master.orderMonitorEnabled,master.orderMonitorError])).digest('hex');
+    const clock=JSON.stringify([master.syncedAt,master.orderSyncedAt,annual.refresh,annual.retrieved,date,orderRevision]);
     if (lastInputs===clock && lastSnapshot) return lastSnapshot;
     if (building?.clock===clock) return building.promise;
     lastInputs=clock;

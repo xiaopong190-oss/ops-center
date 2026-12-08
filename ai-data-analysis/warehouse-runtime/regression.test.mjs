@@ -226,7 +226,7 @@ test('正式服务提供全部仓库路由，打开时共享快照锁定，日�
       orders:[],returnEvents:[],feeEntries:[],inventorySnapshots:[],products:[],asOf:date,sourceMode:'live'
     })};
   const server=service({directory:join(directory,'system'),warehouseDirectory:directory,loadModel:async()=>master,
-    warehouseNow:()=>now,enableWarehouseScheduler:false});
+    client:{orderDetails:async()=>{throw Error('synthetic order unavailable');}},warehouseNow:()=>now,enableWarehouseScheduler:false});
   t.after(async()=>{
     server.closeAllConnections();
     await new Promise(resolve=>server.close(resolve));
@@ -241,9 +241,17 @@ test('正式服务提供全部仓库路由，打开时共享快照锁定，日�
     return reply.json();
   };
   const first=await fetchJson('/api/workspace');
+  const orderId='111-1111111-1111111';
+  const send=async(path,body)=>fetch(base+path,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(body)});
+  assert.equal((await send('/api/service-orders',{sid,orderId,provider:'测试服务商',amount:'5.00',currency:'USD'})).status,502);
+  const enrolled=await fetchJson('/api/workspace');assert.equal(enrolled.trackedOrders.length,1);assert.notEqual(enrolled.warehouseVersion,first.warehouseVersion);
+  assert.equal((await send('/api/order-fee',{sid,orderId,amount:'9.00',currency:'USD',version:1})).status,200);
+  const feeUpdated=await fetchJson('/api/workspace'),narrow=await fetchJson('/api/service-orders/workspace');
+  assert.equal(feeUpdated.syncedAt,first.syncedAt);assert.equal(feeUpdated.fees[sid+':'+orderId].amount,'9.00');assert.deepEqual(feeUpdated.trackedOrders,narrow.trackedOrders);assert.deepEqual(feeUpdated.fees,narrow.fees);
+  assert.notEqual(feeUpdated.warehouseVersion,enrolled.warehouseVersion);assert.deepEqual(feeUpdated.warehouse.inventorySnapshots,first.warehouse.inventorySnapshots);
   const html=await(await fetch(base+'/system/warehouse.html')).text();
   assert.match(html,/月度仓储费/);
-  assert.ok(html.includes(first.warehouseVersion));
+  assert.ok(html.includes(feeUpdated.warehouseVersion));
   assert.match(await(await fetch(base+'/system/annual-details.html')).text(),/逐月实际仓储费用/);
   assert.match(await(await fetch(base+'/system/aged-inventory.html')).text(),/费用/);
   assert.equal((await fetchJson('/system/aged-inventory.json')).rows[0].agedQty,6);

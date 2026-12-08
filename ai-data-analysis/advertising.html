@@ -24,7 +24,21 @@
         </div>
       </nav>
       <div><p class="eyebrow">ADVERTISING INTELLIGENCE</p><h1>广告智控台</h1></div></div><a href="./connections.html">数据与模型接入 ↗</a></header>
-    <form id="scope"><label>店铺<select id="shop"></select></label><label>开始日期<input required type="date" id="start"></label><label>结束日期<input required type="date" id="end"></label><label>归因报表<select id="basis"><option value="product">广告商品表现</option><option value="keyword">关键词投放表现</option></select></label><button>应用范围</button></form>
+    <form id="scope">
+      <label>店铺<select id="shop"></select></label>
+      <label>开始日期<input required type="date" id="start"></label>
+      <label>结束日期<input required type="date" id="end"></label>
+      <div class="ad-range-presets" id="ad-range-presets" hidden>
+        <span id="ad-range-label">快捷日期</span>
+        <div role="group" aria-labelledby="ad-range-label">
+          <button type="button" data-days="7" aria-pressed="false">近 7 天</button>
+          <button type="button" data-days="14" aria-pressed="false">近 14 天</button>
+          <button type="button" data-days="30" aria-pressed="false">近 30 天</button>
+        </div>
+      </div>
+      <label>归因报表<select id="basis"><option value="product">广告商品表现</option><option value="keyword">关键词投放表现</option></select></label>
+      <button type="submit">应用范围</button>
+    </form>
     <div class="tabbar" aria-label="广告视图" id="tabs"></div>
     <section class="filters"><label>广告活动<select id="campaign"></select></label><label>广告组<select id="group"></select></label><label>关键词<select id="keyword"></select></label><button id="reset">清除层级筛选</button></section>
     <div class="ad-source-bar"><div id="status" role="status"></div><button type="button" id="refresh-ad-report">从领星同步</button></div>

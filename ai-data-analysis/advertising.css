@@ -336,6 +336,10 @@
 .ad-source-bar{display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap;margin:12px 0}
 .ad-source-bar #status{margin:0;flex:1 1 380px}
 .ad-source-bar button{color:var(--mint);white-space:nowrap}
+.ad-range-presets{display:grid;gap:4px;color:var(--muted);font-size:12px}
+.ad-range-presets [role=group]{display:flex;align-items:stretch;gap:4px}
+#scope .ad-range-presets button{background:#101e2a;color:var(--muted);border:1px solid #344b5a;min-height:38px;padding:8px 10px;white-space:nowrap}
+#scope .ad-range-presets button:hover,#scope .ad-range-presets button:focus-visible,#scope .ad-range-presets button[aria-pressed=true]{background:#173831;color:var(--mint);border-color:var(--mint)}
 .ad-diagnosis-result{border:1px solid var(--line);background:#0d1b28;border-radius:12px;padding:14px 16px;margin:12px 0}
 .ad-diagnosis-result dl{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,260px),1fr));gap:12px;margin:8px 0 0}
 .ad-diagnosis-result dl div{border-top:1px solid var(--line);padding:10px 0 0}

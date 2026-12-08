@@ -1,6 +1,13 @@
 const scopeFields=['sid','start','end','basis'];
 const sameScope=(report,scope)=>report!=null&&scopeFields.every(field=>report[field]===scope[field]);
 
+export function recentAdvertisingRange(days,today=new Date()){
+  const end=new Date(Date.UTC(today.getFullYear(),today.getMonth(),today.getDate()));
+  const start=new Date(end);
+  start.setUTCDate(start.getUTCDate()-days+1);
+  return {start:start.toISOString().slice(0,10),end:end.toISOString().slice(0,10)};
+}
+
 export function createAdvertisingRefresh(read,publish){
   let revision=0,displayed=null;
   return async function refresh(scope,options){

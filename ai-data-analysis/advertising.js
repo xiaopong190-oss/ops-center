@@ -6,7 +6,7 @@ import {loadNegativeSuggestions,openNegativeEditor} from './advertising-negative
 import {alertOverview,mountAlerts,scopedReportAlerts} from './advertising-alert-ui.mjs';
 import {mountDiagnosis} from './advertising-diagnosis-ui.mjs';
 import {abaForReview,abaShareEvidence,mountAbaPanel,readAbaEvidence} from './advertising-aba-ui.mjs';
-import {createAdvertisingRefresh} from './advertising-refresh.mjs';
+import {createAdvertisingRefresh,recentAdvertisingRange} from './advertising-refresh.mjs';
 import {mountAdvertisingOverview} from './advertising-overview.mjs';
 import {generateModelReview,modelReviewProgress,readModelDiagnosis,reviewSteps} from './advertising-review-model.mjs';
 const $=id=>document.getElementById(id);
@@ -94,6 +94,7 @@ function load(next){
   if(scope && scope.sid!==next.sid)clearFilters();
   if(next.basis==='product'){filters.keyword='';}
   scope=next;resetReview();
+  updateRangePresets();
   const url=new URL(location.href);
   for(const [k,v] of Object.entries(scope))url.searchParams.set(k,v);
   for(const level of levels){if(filters[level])url.searchParams.set(level,filters[level]);else url.searchParams.delete(level);}
@@ -101,6 +102,25 @@ function load(next){
   return refreshReport(next);
 }
 function scopeForm(){return Object.fromEntries([['sid',$('shop').value],...['start','end','basis'].map(k=>[k,$(k).value])]);}
+const rangePresets=$('ad-range-presets');
+const presetButtons=rangePresets?.querySelectorAll('[data-days]')??[];
+function updateRangePresets(){
+  const today=new Date();
+  for(const button of presetButtons){
+    const {start,end}=recentAdvertisingRange(Number(button.dataset.days),today);
+    button.setAttribute('aria-pressed',String($('start').value===start&&$('end').value===end));
+  }
+}
+if(rangePresets&&source.mode!=='demo'&&!window.publishedSnapshotReadonly){
+  rangePresets.hidden=false;
+  for(const button of presetButtons)button.onclick=()=>{
+    const {start,end}=recentAdvertisingRange(Number(button.dataset.days));
+    $('start').value=start;
+    $('end').value=end;
+    load(scopeForm());
+  };
+  for(const id of ['start','end'])$(id).addEventListener('input',updateRangePresets);
+}
 $('scope').onsubmit=e=>{e.preventDefault();load(scopeForm());};
 $('shop').onchange=()=>load(scopeForm());
 $('basis').onchange=()=>load(scopeForm());

@@ -4,7 +4,7 @@ import {mkdtemp,rm} from 'node:fs/promises';
 import {tmpdir} from 'node:os';
 import {join} from 'node:path';
 import test from 'node:test';
-import {createAdvertisingRefresh} from './advertising-refresh.mjs';
+import {createAdvertisingRefresh,recentAdvertisingRange} from './advertising-refresh.mjs';
 import {entityKey,groups,ratio,reviewEvidence,scoped,totals} from './advertising-metrics.mjs';
 import {readAdvertising} from './shared/advertising-report.mjs';
 import {advertisingRefreshInterval,createAdvertisingReports} from './shared/advertising-report-cache.mjs';
@@ -19,6 +19,17 @@ const master={mode:'live',syncedAt:'2026-12-05T06:00:00.000Z',shops:[{sid:'1',na
 const wire=(profile,index=1)=>({profile_id:profile,campaign_id:'17',campaign_name:'活动',ad_group_id:'27',
   ad_group_name:'广告组',keyword_id:String(index),keyword_text:'同名关键词',sponsored_type:'sp',
   spends:'3',sales:'12',impressions:'25',clicks:'5',orders:'1'});
+
+test('最近 7、14、30 天按本地日历包含今天，跨月和跨年时天数准确',()=>{
+  const today=new Date(2026,11,8,23,55);
+  assert.deepEqual([7,14,30].map(days=>recentAdvertisingRange(days,today)),[
+    {start:'2026-12-02',end:'2026-12-08'},
+    {start:'2026-11-25',end:'2026-12-08'},
+    {start:'2026-11-09',end:'2026-12-08'}
+  ]);
+  assert.deepEqual(recentAdvertisingRange(7,new Date(2027,0,2)),{start:'2026-12-27',end:'2027-01-02'});
+  assert.deepEqual(recentAdvertisingRange(7,new Date(2026,2,10)),{start:'2026-03-04',end:'2026-03-10'});
+});
 
 test('报表按店铺、周期和口径落盘，重启可读，失败保留旧时间并在下一次成功后整体替换',async t=>{
   const directory=await mkdtemp(join(tmpdir(),'selling-ads-cache-'));

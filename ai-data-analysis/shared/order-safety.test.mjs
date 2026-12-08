@@ -5,6 +5,7 @@ import {join} from 'node:path';
 import {tmpdir} from 'node:os';
 import {orderBookStore} from './order-book-store.mjs';
 import {reconcileServiceOrders} from '../order-safety.mjs';
+import {projectPublishedOrderHealth} from './published-order-health.mjs';
 
 const entry={sid:'1',orderId:'111-1234567-1234567',provider:'静静',amount:'181.00',currency:'CNY',expiresAt:'2027-03-01',syncStatus:'synced',lines:[{sid:'1',orderId:'111-1234567-1234567',orderCurrency:'USD',profit:9.08}]};
 test('verified backup restores fees and order identity after primary file corruption',async t=>{
@@ -26,4 +27,13 @@ test('reconciliation separates currencies, deducts one fee per order and reports
   assert.equal(result.groups.USD.net,-15.22);assert.equal(result.groups.USD.service,25.3);assert.equal(result.groups.EUR.net,2);assert.equal(result.balanced,true);
   assert.equal(reconcileServiceOrders([a],fees,[{...a.lines[0],profit:100}]).balanced,false);
   fees['1:'+a.orderId].currency='CNY';assert.equal(reconcileServiceOrders([a],fees,a.lines).counted,0);
+});
+
+test('published failed snapshots retain the calculation and health while original identifiers stay private',()=>{
+  const original={...entry,syncStatus:'incomplete',lastSuccessAt:'2026-12-01',consecutiveFailures:3,needsAttention:true,latestAfterSales:{fetchedAt:'2026-12-08',hasReturn:true,secret:'hidden'},feeHistory:[{at:'2026-12-08',version:2,before:{amount:'180.00',orderId:entry.orderId},after:{amount:'181.00'}}]};
+  const line={...entry.lines[0],orderId:'ORDER-private-alias',quantity:1,sales:15.99,purchase:-1.61,firstLeg:-.94,commission:0,fba:-4.36,refundTotal:0,sourceCustomFee:0};
+  const projected={trackedOrders:[{sid:'1',orderId:line.orderId,provider:'静静',syncStatus:'incomplete',lastSuccessAt:original.lastSuccessAt}],serviceOrderRows:[line],fees:{['1:'+line.orderId]:{amount:'25.30',currency:'USD'}}};
+  const result=projectPublishedOrderHealth(projected,{trackedOrders:[original]},()=>line.orderId);
+  assert.equal(result.orderReconciliation.groups.USD.net,-16.22);assert.equal(result.orderReconciliation.stale,1);assert.equal(result.trackedOrders[0].needsAttention,true);assert.equal(result.trackedOrders[0].latestAfterSales.hasReturn,true);
+  assert.ok(!JSON.stringify(result).includes(entry.orderId));assert.ok(!JSON.stringify(result).includes('hidden'));
 });

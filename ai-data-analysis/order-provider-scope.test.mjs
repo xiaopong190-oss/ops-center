@@ -30,6 +30,17 @@ function fixture(mode='live') {
   const C=new Function('DCLogic','window','localStorage','fetch','document','location','setTimeout','clearTimeout',logic+';return Component;')(DCLogic,window,localStorage,fetch,document,location,setTimeout,clearTimeout);
   return {c:new C({}),source,listeners,timers,setFetch:v=>{overrideFetch=v;},setRemote:v=>{remote=v;}};
 }
+
+test('newly observed refunds stay highlighted and filterable while financial amounts await an update',()=>{
+  const {c,source}=fixture(),r=source.trackedOrders[0];r.syncStatus='incomplete';r.lastSuccessAt='2026-12-01';r.lines[0].sourceCustomFee=0;
+  r.latestAfterSales={fetchedAt:'2026-12-08',hasRefund:true,hasReturn:true};const oldNet=c.renderVals().netValue;
+  c.setState({page:'refunds',filter:'refunded'});let v=c.renderVals();assert.equal(v.refundOrders,1);assert.equal(v.rows.length,1);assert.match(v.rows[0].rowStyle,/#F87171/);assert.match(v.rows[0].refundF,/待更新/);assert.equal(v.netValue,oldNet);assert.equal(v.refundRows.length,1);
+  r.lastSuccessAt='2026-12-09';r.syncStatus='synced';assert.equal(c.renderVals().refundOrders,0,'superseded aftersales evidence cannot override newer financial data');
+});
+test('first-sync failures with a confirmed aftersales refund appear without invented money',()=>{
+  const {c,source}=fixture(),r=source.trackedOrders[0];r.syncStatus='incomplete';r.lines=[];source.serviceOrderRows=source.serviceOrderRows.slice(1);r.latestAfterSales={fetchedAt:'2026-12-08',hasRefund:true};
+  c.setState({page:'refunds',filter:'refunded'});const v=c.renderVals();assert.equal(v.refundOrders,1);assert.equal(v.rows.length,1);assert.equal(v.rows[0].finalF,'待同步');assert.match(v.rows[0].rowStyle,/#F87171/);assert.equal(v.refundRows.length,1);
+});
 test('provider is the inclusion rule even when fee is zero; ordinary refunded orders excluded',()=>{
   const {c}=fixture();const v=c.renderVals();
   assert.equal(v.rows.length,2);

@@ -8,8 +8,10 @@ try{
  const id='evil"><img src=x onerror="window.attacked=1">',input=t.root().querySelector('[data-import]');
  Object.defineProperty(input,'files',{configurable:true,value:[new t.window.File([JSON.stringify({['links/'+id]:{sku:'ID-ATTACK',site:'US'}})],'synthetic.json',{type:'application/json'})]});
  input.dispatchEvent(new t.window.Event('change',{bubbles:true}));await new Promise(resolve=>setTimeout(resolve,100));await t.window.saveOpsFollowup();
+ t.window.document.querySelector('nav [data-v="overview"]').click();await settle();
+ const product=[...t.root().querySelectorAll('button[data-act="home-product"]')].find(button=>button.dataset.id===id);
+ assert.ok(product,'Imported identity remains selectable in the product overview');product.click();await settle();
  t.window.document.querySelector('nav [data-v="content"]').click();await settle();
- [...t.root().querySelectorAll('button[data-act="sel"]')].find(button=>button.dataset.id===id).click();await settle();
  assert.equal(t.root().querySelector('img[onerror]'),null,'import ID must not create HTML nodes');assert.equal(t.window.attacked,undefined);
  const note=t.root().querySelector('[data-f="content.note"]');assert.equal(note.id,'f-'+id+'-content-note');
  note.value='ID with special characters remains editable';note.dispatchEvent(new t.window.Event('change',{bubbles:true}));await settle();await t.window.saveOpsFollowup();

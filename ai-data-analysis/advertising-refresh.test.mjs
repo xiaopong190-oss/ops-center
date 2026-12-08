@@ -7,6 +7,8 @@ import test from 'node:test';
 import {createAdvertisingRefresh} from './advertising-refresh.mjs';
 import {entityKey,groups,ratio,reviewEvidence,scoped,totals} from './advertising-metrics.mjs';
 import {readAdvertising} from './shared/advertising-report.mjs';
+import {advertisingRefreshInterval,createAdvertisingReports} from './shared/advertising-report-cache.mjs';
+import {readModelDiagnosis,reviewSteps} from './advertising-review-model.mjs';
 import {service} from './shared/server.mjs';
 
 const scope={sid:'1',start:'2026-11-01',end:'2026-11-30',basis:'keyword'};
@@ -17,6 +19,73 @@ const master={mode:'live',syncedAt:'2026-12-05T06:00:00.000Z',shops:[{sid:'1',na
 const wire=(profile,index=1)=>({profile_id:profile,campaign_id:'17',campaign_name:'活动',ad_group_id:'27',
   ad_group_name:'广告组',keyword_id:String(index),keyword_text:'同名关键词',sponsored_type:'sp',
   spends:'3',sales:'12',impressions:'25',clicks:'5',orders:'1'});
+
+test('报表按店铺、周期和口径落盘，重启可读，失败保留旧时间并在下一次成功后整体替换',async t=>{
+  const directory=await mkdtemp(join(tmpdir(),'selling-ads-cache-'));
+  t.after(()=>rm(directory,{recursive:true,force:true}));
+  let now=Date.parse(earlier),reads=0,limited=false;
+  const client={business:async tool=>{
+    if(tool==='ad_auth_shops')return [{sid:1,profile_id:5}];
+    reads++;
+    if(limited)throw Error('429 fixture rate limit');
+    return {recordsFiltered:1,data:[wire(5,reads)]};
+  }};
+  const open=()=>createAdvertisingReports({directory,client,now:()=>now});
+  const first=open();
+  const initial=await first.get(master,scope);
+  assert.equal(initial.retrievedAt,earlier);
+  const restarted=open();
+  assert.equal((await restarted.get(master,scope)).sync.fromCache,true);
+  assert.equal(reads,1);
+  now+=advertisingRefreshInterval;
+  limited=true;
+  const outage=await restarted.get(master,scope);
+  assert.equal(outage.sync.stale,true);
+  assert.match(outage.sync.error,/限流/);
+  assert.equal(outage.retrievedAt,initial.retrievedAt);
+  await restarted.get(master,scope);
+  assert.equal(reads,2);
+  await assert.rejects(restarted.get(master,{...scope,basis:'product'}),/限流/);
+  limited=false;
+  now+=1000;
+  const [forced,joined]=await Promise.all([restarted.get(master,scope,{force:true}),restarted.get(master,scope,{force:true})]);
+  assert.equal(forced,joined);
+  assert.equal(reads,4);
+  assert.equal(forced.sync.error,'');
+  assert.notEqual(forced.retrievedAt,initial.retrievedAt);
+  assert.equal(forced.rows[0].keyword,'4');
+});
+
+test('AI 复盘只接收当前层级可执行的步骤，模型不能替换验证标准或给出自定目标',()=>{
+  const options=reviewSteps('keyword',true);
+  const reason='需要核对产生花费的搜索词是否与商品相关';
+  const result=readModelDiagnosis({text:'```json\n'+JSON.stringify({step:'terms',reason,verification:'目标 35%'})+'\n```'},options);
+  assert.deepEqual(result,{step:'terms',reason,...options.terms});
+  assert.equal(readModelDiagnosis({text:'{"step":"terms","reason":"目标低于 35%"}'},options).reason,'');
+  assert.throws(()=>readModelDiagnosis({text:'{"step":"history","reason":"调整竞价"}',requestId:'fixture'},options),
+    error=>error.requestId==='fixture'&&/依据/.test(error.message));
+});
+
+test('后台只刷新最近访问且接近今天的报表，即使页面已关闭',async t=>{
+  const directory=await mkdtemp(join(tmpdir(),'ad-recent-cache-'));
+  t.after(()=>rm(directory,{recursive:true,force:true}));
+  let now=Date.parse('2026-12-01T07:00:00Z');
+  const periods=[];
+  const client={business:async(tool,args)=>{
+    if(tool==='ad_auth_shops')return [{sid:1,profile_id:5}];
+    periods.push(args.report_date);
+    return {recordsFiltered:0,data:[]};
+  }};
+  const reports=createAdvertisingReports({directory,client,now:()=>now});
+  await reports.get(master,scope);
+  await reports.get(master,{...scope,start:'2026-10-01',end:'2026-10-31'});
+  now+=advertisingRefreshInterval;
+  await reports.refreshRecent(master);
+  assert.deepEqual(periods,['2026-11-01 - 2026-11-30','2026-10-01 - 2026-10-31','2026-11-01 - 2026-11-30']);
+  now+=86_400_000;
+  await reports.refreshRecent(master);
+  assert.equal(periods.length,3);
+});
 
 test('完整跨页后才记录读取时间，同名活动与关键词在多账户下按层级逐级合计',async()=>{
   const calls=[];

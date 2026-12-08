@@ -4,6 +4,7 @@ import {join} from 'node:path';
 import {sign} from './lingxing.mjs';
 import {readAdvertising} from './advertising-report.mjs';
 import {advertisingNegatives} from './advertising-negatives.mjs';
+import {claimAdvertisingDispatch,createAdvertisingOutbox} from './advertising-outbox.mjs';
 
 const origin='https://openapi.lingxing.com';
 const paths={campaign:'/pb/openapi/newad/spCampaigns',group:'/pb/openapi/newad/spAdGroups'};
@@ -107,7 +108,7 @@ function controls(row,group,withName=false){
   return result;
 }
 
-export function advertisingManagement({directory,providers,client,demo,now=Date.now}){
+export function advertisingManagement({directory,providers,client,demo,now=Date.now,readReport=readAdvertising}){
   const mcp=client?.business?.bind(client)??client?.report?.bind(client);
   const mcpWrite=client?.writeAdvertising?.bind(client);
   const approvalStatus=client?.advertisingApprovalStatus?.bind(client);
@@ -126,7 +127,7 @@ export function advertisingManagement({directory,providers,client,demo,now=Date.
     const dir=folder(record.target);
     await mkdir(dir,{recursive:true,mode:0o700});
     const temp=join(dir,randomUUID()+'.tmp');
-    await writeFile(temp,JSON.stringify(record),{mode:0o600,flag:'wx'});
+    await writeFile(temp,JSON.stringify(record),{mode:0o600,flag:'wx',flush:true});
     await rename(temp,file(record.target,record.id));
     return record;
   }
@@ -136,17 +137,19 @@ export function advertisingManagement({directory,providers,client,demo,now=Date.
     const records=await Promise.all(files.filter(n=>n.endsWith('.json')).map(n=>readFile(join(folder(target),n),'utf8').then(JSON.parse)));
     return records.filter(r=>r.status!=='preview').sort((a,b)=>b.updatedAt.localeCompare(a.updatedAt));
   }
-  async function targetFor(master,value){
+  async function targetFor(master,value,{localOnly=false}={}){
     const {sid,profile,campaign,group=''}=value;
     if(demo)throw fail(403,'演示数据不连接广告写入');
     if(!mcp)throw fail(503,'需要领星广告账户映射和操作日志的只读连接');
     if(![sid,profile,campaign].every(positiveId)||group&&!positiveId(group))throw fail(400,'请从报表行选择活动或广告组');
     const shop=master.shops?.find(row=>String(row.sid)===sid);
     if(!shop)throw fail(404,'店铺不在当前共享数据中');
-    const result=await mcp('ad_auth_shops',{});
-    const accounts=Array.isArray(result)?result:result?.data;
-    if(!Array.isArray(accounts)||!accounts.some(a=>String(a.sid)===sid&&String(a.profile_id)===profile))
-      throw fail(403,'广告账户与所选领星店铺不匹配');
+    if(!localOnly){
+      const result=await mcp('ad_auth_shops',{});
+      const accounts=Array.isArray(result)?result:result?.data;
+      if(!Array.isArray(accounts)||!accounts.some(a=>String(a.sid)===sid&&String(a.profile_id)===profile))
+        throw fail(403,'广告账户与所选领星店铺不匹配');
+    }
     return {sid,profile,campaign,group,currency:shop.currency||'',shop:shop.name||sid};
   }
   async function apiCurrent(api,target){
@@ -267,18 +270,37 @@ export function advertisingManagement({directory,providers,client,demo,now=Date.
   async function confirm(target,record){
     if(record.status!=='preview')return record;
     if(now()-Date.parse(record.updatedAt)>recent)throw fail(409,'预览已过期，请重新核对最新值');
-    if((await historyLocal(target)).some(r=>pendingStatuses.includes(r.status)))throw fail(409,'存在待审批或未核对的提交，请先刷新历史');
-    const live=await current(target,record.channel);
-    if(live.fields[record.field]!==record.before)throw fail(409,'领星当前值已变化，请重新预览');
+    if((await historyLocal(target)).some(r=>r.status==='queued'||pendingStatuses.includes(r.status)))
+      throw fail(409,'存在已排队、待审批或未核对的提交，请先刷新历史');
+    return save({...record,status:'queued',confirmedAt:iso(now()),updatedAt:iso(now())});
+  }
+  async function dispatch(master,record){
+    if(now()-Date.parse(record.confirmedAt)>recent)
+      return save({...record,status:'blocked',reason:'本地待同步已超过 15 分钟，请重新核对并确认',updatedAt:iso(now())});
+    let target,live;
+    try{
+      target=await targetFor(master,record.target);
+      live=await current(target,record.channel);
+    }catch(error){
+      const blocked=error.status>=400&&error.status<500&&error.status!==429;
+      return save({...record,status:blocked?'blocked':'queued',reason:blocked?error.message:'暂时无法回读领星当前值，稍后会重试',
+        nextAttemptAt:iso(now()+30_000),updatedAt:iso(now())});
+    }
+    if(live.fields[record.field]!==record.before)
+      return save({...record,status:'blocked',reason:'领星当前值已变化，请按新值重新预览',updatedAt:iso(now())});
     const body=record.channel==='mcp'?mcpUpdateRequest(target,record.field,record.after,live):
       updateRequest(target,record.field,record.after,live);
-    await save({...record,status:'sending',updatedAt:iso(now())});
+    let directApi;
+    try{if(record.channel==='api')directApi=apiConnection();}
+    catch(error){return save({...record,status:'queued',reason:error.message,nextAttemptAt:iso(now()+30_000),updatedAt:iso(now())});}
+    if(!await claimAdvertisingDispatch(file(target,record.id)))return record;
+    record=await save({...record,status:'sending',reason:'',nextAttemptAt:null,updatedAt:iso(now())});
     let result;
     try{
       result=record.channel==='mcp'?await mcpWrite(body.tool,body.params):
-        await request(apiConnection(),updates[target.group?'group':'campaign'],body);
+        await request(directApi,updates[target.group?'group':'campaign'],body);
     }
-    catch{return save({...record,status:'unknown',updatedAt:iso(now())});}
+    catch{return save({...record,status:'unknown',reason:'提交结果不明确，先回读领星，系统不会重复提交',updatedAt:iso(now())});}
     const approvalRef=result?.approval_ref;
     if(record.channel==='mcp'&&typeof approvalRef==='string'&&approvalRefFormat.test(approvalRef))
       return save({...record,status:'approval',approvalRef,updatedAt:iso(now())});
@@ -309,10 +331,12 @@ export function advertisingManagement({directory,providers,client,demo,now=Date.
       record=await save({...record,status:'submitted',updatedAt:iso(now())});
     }
     const live=await current(target,record.channel).catch(()=>null);
-    return live&&sameValue(record,live)?save({...record,status:'readback',updatedAt:iso(now())}):record;
+    return live&&sameValue(record,live)?save({...record,status:'readback',reason:'',updatedAt:iso(now())}):record;
   }
   async function recommend(master,target,live,p){
-    const [history,report,local]=await Promise.all([readHistory(target),readAdvertising(master,client,p),historyLocal(target)]);
+    const [history,report,local]=await Promise.all([readHistory(target),readReport(master,client,p),historyLocal(target)]);
+    if(report.sync?.stale||report.sync?.error)throw fail(409,'请先同步当前报表再生成操作建议');
+    if(p.reportAt&&p.reportAt!==report.retrievedAt)throw fail(409,'报表已更新，请先刷新智控台再生成建议');
     const rows=report.rows.filter(r=>String(r.type).toLowerCase().replace(/[^a-z]/g,'')==='sp'||
       String(r.type).toLowerCase().replace(/[^a-z]/g,'')==='sponsoredproducts')
       .filter(r=>r.profile===target.profile&&r.campaign===target.campaign&&(!target.group||r.group===target.group));
@@ -331,16 +355,25 @@ export function advertisingManagement({directory,providers,client,demo,now=Date.
     if(typeof answer?.summary!=='string'||typeof answer?.verification!=='string')throw fail(502,'模型建议格式无效');
     let proposal=null;
     if(allowed.includes(answer.field))try{proposal=candidate(live,answer.field,answer.value);}catch{}
-    return {model:result.model,summary:short(answer.summary,1800),verification:short(answer.verification,800),proposal,facts};
+    return {model:result.model,summary:short(answer.summary,1800),verification:short(answer.verification,800),proposal,facts,
+      evidence:{source:report.sync?.source||'领星广告报表',retrievedAt:report.retrievedAt,period:[p.start,p.end],basis:p.basis}};
   }
+  const tick=createAdvertisingOutbox(join(directory,'advertising-changes'),{now,
+    canReconcile:record=>pendingStatuses.includes(record.status),
+    process:(master,record)=>locked(record.target,async()=>{
+      const previous=await readRecord(record.target,record.id);
+      if(previous.status==='queued')return dispatch(master,previous);
+      if(pendingStatuses.includes(previous.status))return reconcile(await targetFor(master,previous.target),previous);
+    })});
   return {
+    async tick(master){if(!demo)await Promise.all([tick(master),negatives.tick(master)]);},
     async handle(req,url,send,master,localOrigin){
       if(await negatives.handle(req,url,send,master,localOrigin))return true;
-      const route=url.pathname.match(/^\/api\/advertising\/manage(?:\/(groups|recommend|preview|confirm|reconcile))?$/);
+      const route=url.pathname.match(/^\/api\/advertising\/manage(?:\/(groups|status|recommend|preview|confirm|reconcile))?$/);
       if(!route)return false;
       const action=route[1],respond=(code,body)=>{send(code,body);return true;};
       if(req.headers['sec-fetch-site']==='cross-site')return respond(403,{error:'需要系统同源访问'});
-      const writes=action&&action!=='groups';
+      const writes=action&&!['groups','status'].includes(action);
       if(req.method!==(writes?'POST':'GET'))return respond(405,{error:'不支持的请求方法'});
       let p=Object.fromEntries(url.searchParams);
       if(writes){
@@ -352,12 +385,13 @@ export function advertisingManagement({directory,providers,client,demo,now=Date.
         catch{return respond(400,{error:'请求格式无效'});}
       }
       try{
-        const target=await targetFor(master,p);
+        const target=await targetFor(master,p,{localOnly:action==='confirm'||action==='status'});
         const channel=p.channel==='mcp'?'mcp':undefined;
         if(action==='groups'){
           if(target.group)return respond(400,{error:'请从广告活动行读取下属广告组'});
           return respond(200,await campaignGroups(target));
         }
+        if(action==='status')return respond(200,{local:(await historyLocal(target)).slice(0,12).map(publicRecord)});
         if(!action){
           const [live,history,local]=await Promise.all([current(target,channel),readHistory(target),historyLocal(target)]);
           return respond(200,{target,current:live,history,local:local.slice(0,12).map(publicRecord)});

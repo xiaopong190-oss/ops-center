@@ -16,8 +16,12 @@ function readSettings(sid){
   catch{return defaults;}
 }
 
+export function scopedReportAlerts(context){
+  return reportAlerts({...context,settings:readSettings(context.scope.sid),cutoff:reportCutoff(context)});
+}
+
 export function alertOverview(context){
-  const items=reportAlerts({...context,settings:readSettings(context.scope.sid),cutoff:reportCutoff(context)});
+  const items=scopedReportAlerts(context);
   return `<div class="card alert-overview"><div><h2>投放预警</h2><p class="sub">按当前报表范围计算 · 预算和搜索词在预警中心核查</p></div>
     <div class="alert-overview-counts">${Object.keys(priorityNames).map(p=>`<span class="alert-badge ${p}">${p} · ${count(items,p)}</span>`).join('')}</div>
     <button type="button" class="link" id="open-alerts">打开预警中心 →</button></div>`;

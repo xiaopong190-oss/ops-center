@@ -3,14 +3,14 @@ const sameScope=(report,scope)=>report!=null&&scopeFields.every(field=>report[fi
 
 export function createAdvertisingRefresh(read,publish){
   let revision=0,displayed=null;
-  return async function refresh(scope){
+  return async function refresh(scope,options){
     const requested=++revision;
     // Leave the last complete report visible only when refreshing its exact scope.
     const previous=sameScope(displayed,scope)&&displayed.retrievedAt?displayed:null;
     displayed=previous;
     publish({data:previous,loading:true,error:''});
     try{
-      const report=await read(scope);
+      const report=await read(scope,options);
       if(requested!==revision)return;
       if(!sameScope(report,scope)||!Array.isArray(report.rows)||
         (!report.notice&&!(typeof report.retrievedAt==='string'&&Number.isFinite(Date.parse(report.retrievedAt)))))

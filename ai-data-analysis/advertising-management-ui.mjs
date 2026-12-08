@@ -2,8 +2,8 @@ const fields={budget:'日预算',state:'状态',bid:'默认竞价',name:'广告�
   rest:'搜索其余位置加价',detail:'商品页加价',business:'企业购加价'};
 const states={enabled:'启用',paused:'暂停'};
 const strategies={LEGACY_FOR_SALES:'动态竞价 · 只降低',AUTO_FOR_SALES:'动态竞价 · 提高和降低',MANUAL:'固定竞价'};
-const statuses={preview:'待确认',sending:'提交中',submitted:'领星已受理，待回读',unknown:'提交结果待核对',
-  approval:'待领星审批',rejected:'领星未执行',readback:'领星回读一致'};
+const statuses={preview:'待确认',queued:'已保存到本机 · 待自动同步',sending:'正在提交领星',submitted:'领星已受理，待回读',unknown:'提交结果待核对',
+  approval:'待领星审批',rejected:'领星未执行',blocked:'需要重新确认',readback:'领星回读一致'};
 const placementFields=['top','rest','detail','business'];
 const esc=value=>String(value??'').replace(/[&<>"']/g,key=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[key]));
 const format=(field,value,currency)=>{
@@ -20,8 +20,9 @@ const platformHistory=(title,value)=>'<details class="manage-history"><summary>'
     '<p>近两周没有该对象的记录。</p>')+'</details>';
 
 async function request(action,target,extra){
-  const endpoint='/api/advertising/manage'+(action?'/'+action:'?'+new URLSearchParams(target));
-  const response=await fetch(endpoint,action?{method:'POST',headers:{'Content-Type':'application/json'},
+  const write=action&&action!=='status';
+  const endpoint='/api/advertising/manage'+(action?'/'+action:'')+(write?'':'?'+new URLSearchParams(target));
+  const response=await fetch(endpoint,write?{method:'POST',headers:{'Content-Type':'application/json'},
     body:JSON.stringify({...target,...extra})}:undefined);
   const content=await response.json();
   if(!response.ok)throw Error(content.error||'广告操作请求失败');
@@ -37,6 +38,7 @@ export function openManagement(target,initialField,{onReadback}={}){
   let data,suggestion,record,message='',busy=false,field=initialField,value='';
   const lockedField=target.channel==='mcp'&&initialField!=='history'?initialField:null;
   const pending=['sending','approval','submitted','unknown'];
+  const processing=status=>status==='queued'||pending.includes(status);
 
   function price(value){
     return esc(format(field,value,data?.target.currency||''));
@@ -66,12 +68,13 @@ export function openManagement(target,initialField,{onReadback}={}){
     const {field:key,before,after,status}=record;
     return '<section class="manage-confirm"><h3>'+esc(statuses[status])+'</h3><p>'+esc(fields[key])+' · '+
       esc(format(key,before,data.target.currency))+' → '+esc(format(key,after,data.target.currency))+'</p>'+
-      (status==='preview'?'<p class="sub">'+(record.channel==='mcp'?
-        '确认后发起领星 MCP 审批。审批通过后，领星将变更提交至 Amazon Ads。':'核对对象及新值后，经领星 API 提交本次变更。')+'</p>'+
-        '<button type="button" class="primary" id="manage-confirm" '+(busy?'disabled':'')+'>'+
-        (lockedField?'确认并提交领星审批':'确认并提交领星')+'</button>':
+      (status==='preview'?'<p class="sub">确认后先保存到本机，由本机自动同步领星。'+(record.channel==='mcp'?
+        '领星审批通过后提交至 Amazon Ads。':'同步使用领星 API。')+'</p>'+
+        '<button type="button" class="primary" id="manage-confirm" '+(busy?'disabled':'')+'>确认保存并自动同步</button>':
       pending.includes(status)?(status==='approval'?'<p class="sub"><a href="https://erp.lingxing.com/" target="_blank" rel="noopener">打开领星 ERP 处理审批 ↗</a></p>':'')+
-        '<button type="button" data-reconcile="'+esc(record.id)+'" '+(busy?'disabled':'')+'>刷新审批与回读</button>':'')+'</section>';
+        '<button type="button" data-reconcile="'+esc(record.id)+'" '+(busy?'disabled':'')+'>刷新审批与回读</button>':'')+
+        (status==='preview'?'':'<p class="sub">本地记录 '+esc(record.id)+' · '+esc(record.updatedAt)+'</p>')+
+        (record.reason?'<p role="status">'+esc(record.reason)+'</p>':'')+'</section>';
   }
   function render(){
     const level=target.group?'广告组':'广告活动';
@@ -87,12 +90,13 @@ export function openManagement(target,initialField,{onReadback}={}){
         '<details class="manage-history"><summary>智控台提交记录</summary>'+
         (local.length?'<ul>'+local.map(row=>'<li><b>'+esc(fields[row.field])+' · '+esc(statuses[row.status])+'</b><small>'+
           esc(format(row.field,row.before,data.target.currency))+' → '+esc(format(row.field,row.after,data.target.currency))+' · '+esc(row.updatedAt)+
-          '</small>'+(pending.includes(row.status)?'<button data-reconcile="'+esc(row.id)+'" '+(busy?'disabled':'')+'>刷新审批与回读</button>':'')+'</li>').join('')+
+          '</small>'+(row.reason?'<small>'+esc(row.reason)+'</small>':'')+(pending.includes(row.status)?'<button data-reconcile="'+esc(row.id)+'" '+(busy?'disabled':'')+'>刷新审批与回读</button>':'')+'</li>').join('')+
           '</ul>':'<p>此对象暂无智控台提交记录。</p>')+'</details></div>'+
         '<div class="manage-ai"><button type="button" id="manage-recommend" '+(busy?'disabled':'')+'>用历史生成 AI 建议</button>'+
         '<small>报表周期 '+esc(target.start)+' 至 '+esc(target.end)+'</small></div>'+
         (suggestion?'<section class="manage-suggestion"><h3>AI 修改建议</h3><p>'+esc(suggestion.summary)+'</p>'+
-          '<p>'+esc(suggestion.verification)+'</p>'+(suggestion.proposal&&(!lockedField||suggestion.proposal.field===lockedField)?
+          '<p>'+esc(suggestion.verification)+'</p><small>'+esc(suggestion.evidence?.source)+' · '+
+          esc(suggestion.evidence?.retrievedAt)+'</small>'+(suggestion.proposal&&(!lockedField||suggestion.proposal.field===lockedField)?
             '<button type="button" id="manage-use" '+(busy?'disabled':'')+'>带入建议值</button>':
             '<small>本次没有可带入当前项目的修改值。</small>')+'</section>':'')+renderForm()+renderRecord():'')+'</div>';
     const find=id=>dialog.querySelector('#'+id);
@@ -118,9 +122,9 @@ export function openManagement(target,initialField,{onReadback}={}){
         });
       };
     }
-    if(find('manage-confirm'))find('manage-confirm').onclick=()=>run('正在提交领星，随后回读…',async()=>{
+    if(find('manage-confirm'))find('manage-confirm').onclick=()=>run('正在保存本地同步记录…',async()=>{
       record=(await request('confirm',target,{id:record.id,confirmed:true})).record;
-      await refreshAfter();
+      data.local=[record,...data.local.filter(row=>row.id!==record.id)];
     });
     dialog.querySelectorAll('[data-reconcile]').forEach(button=>button.onclick=()=>run('正在回读当前值…',async()=>{
       record=(await request('reconcile',target,{id:button.dataset.reconcile})).record;
@@ -140,6 +144,25 @@ export function openManagement(target,initialField,{onReadback}={}){
     try{await operation();message='';}catch(error){message=error.message;}
     busy=false;if(dialog.open)render();
   }
+
+  let polling=false;
+  const timer=setInterval(async()=>{
+    if(polling||busy||!dialog.open||!data?.local.some(row=>processing(row.status)))return;
+    polling=true;
+    try{
+      const {local}=await request('status',target);
+      if(busy||!dialog.open||JSON.stringify(data.local)===JSON.stringify(local))return;
+      const previous=data.local;
+      data.local=local;
+      if(record&&record.status!=='preview')record=local.find(row=>row.id===record.id)||record;
+      for(const row of local)if(row.status==='readback'&&previous.some(old=>old.id===row.id&&old.status!=='readback')){
+        data.current.fields[row.field]=row.after;
+        onReadback?.();
+      }
+      render();
+    }catch{}finally{polling=false;}
+  },5000);
+  dialog.addEventListener('close',()=>clearInterval(timer),{once:true});
 
   dialog.showModal();
   run('正在读取领星当前值和操作历史…',async()=>{data=await request('',target);});

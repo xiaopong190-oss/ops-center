@@ -332,6 +332,15 @@
 .diagnosis-result h4 {margin:12px 0 4px}
 .diagnosis-result ol {margin:6px 0;padding-left:22px}
 .diagnosis-result li+li {margin-top:8px}
+
+.ad-source-bar{display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap;margin:12px 0}
+.ad-source-bar #status{margin:0;flex:1 1 380px}
+.ad-source-bar button{color:var(--mint);white-space:nowrap}
+.ad-diagnosis-result{border:1px solid var(--line);background:#0d1b28;border-radius:12px;padding:14px 16px;margin:12px 0}
+.ad-diagnosis-result dl{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,260px),1fr));gap:12px;margin:8px 0 0}
+.ad-diagnosis-result dl div{border-top:1px solid var(--line);padding:10px 0 0}
+.ad-diagnosis-result dt{color:var(--mint);font-weight:700}
+.ad-diagnosis-result dd{margin:5px 0 0;white-space:pre-wrap;overflow-wrap:anywhere}
 .diagnosis-ref {color:var(--mint);white-space:nowrap}
 .aba-history {display:flex;align-items:end;gap:7px;flex-wrap:wrap}
 .aba-history label {display:grid;gap:3px;color:var(--muted);font-size:12px}

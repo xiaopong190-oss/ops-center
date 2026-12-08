@@ -7,7 +7,8 @@ export function buildTrackerDocument(root) {
   const adapter=inline('src/tracker-input-validation.js')+'\n'+inline('src/tracker-cloud-adapter.js')+'\n'+inline('src/tracker-drafts.js');
   const runtime = fs.readFileSync(new URL('src/tracker-runtime.js',root),'utf8');
   const begin = html.indexOf('function localDb(){');
-  const end = html.indexOf('\nrender(true);',begin);
+  // Replace only the local storage adapter. Bootstrap still calls the helpers that follow it.
+  const end = html.indexOf('\nasync function sharedTrackerDb(){',begin);
   if (begin < 0 || end < 0) throw Error('Tracker storage hooks changed');
   html = html.slice(0,begin) + adapter + '\n' + runtime + '\n' + html.slice(end);
   html = html.replace("db=localDb();state.me={id:'local',isOwner:true};state.names.local='本机';",'db=localDb();state.me=null;');

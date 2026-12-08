@@ -1258,6 +1258,7 @@ function overview(L){
     return {l,s,p,report};
   });
   const n=D.length,allShips=D.reduce((a,x)=>a+x.s.SH.length,0);
+  const transit=D.reduce((a,x)=>a+x.s.transitShips,0);
   const knownFreight=D.filter(x=>x.s.liveShips);
   const shipmentIds=phase=>new Set(knownFreight.flatMap(({l,s})=>s.liveShips.filter(x=>!phase||x.phase===phase).map(x=>JSON.stringify([l.sid,x.id]))));
   const sell=D.filter(x=>x.s.sellable).length;

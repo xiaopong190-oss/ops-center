@@ -50,6 +50,7 @@ const blocked=createTrackerCloudDb({context:()=>ctx,backup:async()=>{throw Error
 const before=structuredClone(cloud);await assert.rejects(blocked.doc('links/x').set({sku:'x'}),/Backup failed/);assert.deepEqual(cloud,before);
 assert.deepEqual(original,fixture);
 const html=buildTrackerDocument(new URL('../',import.meta.url));
+for(const name of ['sharedTrackerDb','publishedTrackerDb','otherTrackerLinks'])assert.ok(html.includes('function '+name+'('),'Bootstrap helper retained: '+name);
 for(const match of html.matchAll(/<script>([\s\S]*?)<\/script>/g))new vm.Script(match[1]);
 assert.ok(!html.includes("KEY='xinpin-tracker-db'"));
 assert.ok(html.includes('db._load(o).catch'));

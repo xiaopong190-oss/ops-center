@@ -486,6 +486,7 @@ class Component extends DCLogic {
     const lossRows = all.filter(r => r.first&&r.orderFin < 0);
     const lossTotal = round(lossRows.reduce((total, r) => total + r.orderFin, 0));
     const refundCount = registry.filter(registryMatches).filter(r=>latestRefund(r)||(r.lines||[]).some(line=>Number.isFinite(number(line.refundTotal))&&Math.abs(number(line.refundTotal))>0)).length;
+    const awaitingRefundCount=registry.filter(registryMatches).filter(r=>latestRefund(r)&&r.syncStatus!=='synced').length;
 
 
     // Keep currencies separate; missing amounts must remain unknown rather than zero.
@@ -507,7 +508,7 @@ class Component extends DCLogic {
       { label: '采购成本', value: groupedAmount(r=>r.cost), sub: '采购成本', color: '#C7D3E3' },
       { label: '头程成本', value: groupedAmount(r=>r.ship), sub: '当前仅包含领星头程字段', color: '#C7D3E3' },
       { label: '服务费', value: groupedAmount(r=>r.extraFee), sub: '同一订单只计一次', color: '#A78BFA' },
-      { label: '退款金额', value: groupedAmount(r=>r.refund), sub: refundCount + ' 单发生退款', color: ORANGE },
+      { label: '退款金额', value: awaitingRefundCount?'财务金额待更新':groupedAmount(r=>r.refund), sub: refundCount + ' 单发生退款'+(awaitingRefundCount?' · '+awaitingRefundCount+' 单金额待更新':''), color: ORANGE },
       { label: '暂计盈亏', value: groupedAmount(r=>r.fin), sub: '领星利润交易累计值 · 非最终结算', color: P >= 0 ? GREEN : RED },
       { label: '退款新增亏损', value: groupedAmount(r=>r.first&&Number.isFinite(r.orderBefore)&&Number.isFinite(r.orderFin)?Math.max(0,-r.orderFin)-Math.max(0,-(r.orderBefore-r.extraFee)):r.first?NaN:0), sub: '按退款交易的利润影响核对；缺失则待核', color: ORANGE },
       { label: '亏损订单合计', value: groupedAmount(r=>Number.isFinite(r.orderFin)?r.orderLoss:NaN), sub: lossRows.length + ' 单亏损 · 当前统计范围', color: lossTotal < 0 ? RED : '#C7D3E3' },

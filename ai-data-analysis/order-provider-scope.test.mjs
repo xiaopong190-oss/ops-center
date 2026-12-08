@@ -35,6 +35,7 @@ test('newly observed refunds stay highlighted and filterable while financial amo
   const {c,source}=fixture(),r=source.trackedOrders[0];r.syncStatus='incomplete';r.lastSuccessAt='2026-12-01';r.lines[0].sourceCustomFee=0;
   r.latestAfterSales={fetchedAt:'2026-12-08',hasRefund:true,hasReturn:true};const oldNet=c.renderVals().netValue;
   c.setState({page:'refunds',filter:'refunded'});let v=c.renderVals();assert.equal(v.refundOrders,1);assert.equal(v.rows.length,1);assert.match(v.rows[0].rowStyle,/#F87171/);assert.match(v.rows[0].refundF,/待更新/);assert.equal(v.netValue,oldNet);assert.equal(v.refundRows.length,1);
+  assert.match(v.kpis.find(k=>k.label==='退款金额').value,/待更新/);
   r.lastSuccessAt='2026-12-09';r.syncStatus='synced';assert.equal(c.renderVals().refundOrders,0,'superseded aftersales evidence cannot override newer financial data');
 });
 test('first-sync failures with a confirmed aftersales refund appear without invented money',()=>{

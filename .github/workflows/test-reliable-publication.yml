@@ -4,6 +4,10 @@ on:
     paths:
       - 'cloud/**'
       - 'deploy/**'
+      - 'modules/new-product-tracker/**'
+      - 'src/tracker*.js'
+      - 'package*.json'
+      - '.github/workflows/deploy-pages.yml'
       - 'tools/logistics-workspace/**'
       - '.github/workflows/test-reliable-publication.yml'
   workflow_dispatch:

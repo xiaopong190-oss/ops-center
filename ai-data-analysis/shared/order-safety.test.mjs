@@ -32,6 +32,7 @@ test('reconciliation separates currencies, deducts one fee per order and reports
 test('published failed snapshots retain the calculation and health while original identifiers stay private',()=>{
   const original={...entry,syncStatus:'incomplete',lastSuccessAt:'2026-12-01',consecutiveFailures:3,needsAttention:true,latestAfterSales:{fetchedAt:'2026-12-08',hasReturn:true,secret:'hidden'},feeHistory:[{at:'2026-12-08',version:2,before:{amount:'180.00',orderId:entry.orderId},after:{amount:'181.00'}}]};
   const line={...entry.lines[0],orderId:'ORDER-private-alias',quantity:1,sales:15.99,purchase:-1.61,firstLeg:-.94,commission:0,fba:-4.36,refundTotal:0,sourceCustomFee:0};
+  original.lines=[{...original.lines[0],sourceCustomFee:0}];delete line.sourceCustomFee;
   const projected={trackedOrders:[{sid:'1',orderId:line.orderId,provider:'静静',syncStatus:'incomplete',lastSuccessAt:original.lastSuccessAt}],serviceOrderRows:[line],fees:{['1:'+line.orderId]:{amount:'25.30',currency:'USD'}}};
   const result=projectPublishedOrderHealth(projected,{trackedOrders:[original]},()=>line.orderId);
   assert.equal(result.orderReconciliation.groups.USD.net,-16.22);assert.equal(result.orderReconciliation.stale,1);assert.equal(result.trackedOrders[0].needsAttention,true);assert.equal(result.trackedOrders[0].latestAfterSales.hasReturn,true);

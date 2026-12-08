@@ -1,4 +1,5 @@
 import {initScreen} from './home-screen.js';
+import {hasOrderSnapshot} from './order-safety.mjs';
 import {designatedTrackerLinks} from './product-scope.mjs';
 import {trackerDailyOverview} from './tracker-trends.mjs';
 
@@ -333,11 +334,11 @@ function summarizeCostReview(data,selectedSid){
   const registrations=(data.trackedOrders??[]).filter(row=>row?.orderId&&row.provider?.trim()&&
     (selectedSid==='all'||String(row.sid)===selectedSid));
   const registered=new Set(registrations.map(key));
-  const synced=new Set(registrations.filter(row=>row.syncStatus==='synced').map(key));
+  const synced=new Set(registrations.filter(hasOrderSnapshot).map(key));
   const rows=(data.serviceOrderRows??[]).filter(row=>row&&synced.has(key(row)));
   const fees=Object.fromEntries([...synced].map(id=>[id,data.fees?.[id]??{amount:null,currency:null}]));
   const summary=summarizeOrders({rows,fees},selectedSid);
-  return {...summary,registeredOrders:registered.size,pendingOrders:registered.size-summary.totalOrders,
+  return {...summary,registeredOrders:registered.size,pendingOrders:registered.size-summary.totalOrders+registrations.filter(row=>row.syncStatus!=='synced'&&hasOrderSnapshot(row)).length,
     costGroups:reviewCostGroups(rows,fees),profitTrend:reviewProfitTrend(rows,fees)};
 }
 

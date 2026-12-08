@@ -56,6 +56,11 @@ jobs:
       - name: Run regression tests
         run: npm run test:regression
 
+      - name: Gate release on order accounting and shared system regression
+        run: |
+          npm ci --prefix ai-data-analysis --ignore-scripts --no-audit --no-fund
+          node --test --test-concurrency=4 --test-timeout=60000 "ai-data-analysis/**/*.test.mjs" "modules/new-product-tracker/**/*.test.mjs"
+
       - name: Build static site
         env:
           GITHUB_GIST_TOKEN: ${{ secrets.OPS_GIST_TOKEN }}

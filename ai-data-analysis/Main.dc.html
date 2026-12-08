@@ -298,7 +298,7 @@ th{white-space:nowrap}
 <sc-for list="{{monitorRows}}" as="m"><div style="padding:14px;border:1px solid #22324D;border-radius:8px;display:flex;flex-direction:column;gap:8px">
 <strong>{{m.id}} · {{m.provider}} · {{m.shop}}</strong><span style="color:#67E8F9">{{m.status}} · {{m.returnLabel}}</span>
 <div style="font-size:12px;color:#8FA3BF">最近尝试（UTC）：{{m.attempt}} · 完成（UTC）：{{m.completed}}<br>核算同步成功（UTC）：{{m.last}} · 下次扫描（UTC）：{{m.next}} · 停止时间（UTC）：{{m.expires}}</div>
-<div style="font-size:12px;color:#8097B0">成功快照：{{m.version}} · 财务读取 {{m.financial}} · 售后读取 {{m.afterSales}}</div><sc-if value="{{m.hasError}}"><div role="alert" style="color:#F87171">{{m.error}}</div></sc-if>
+<div style="font-size:12px;color:#FCD34D">{{m.health}}</div><div style="font-size:12px;color:#8097B0">成功快照：{{m.version}} · 财务读取 {{m.financial}} · 售后读取 {{m.afterSales}}</div><sc-if value="{{m.hasError}}"><div role="alert" style="color:#F87171">{{m.error}}</div></sc-if>
 <sc-if value="{{m.canRetry}}"><button type="button" disabled="{{registering}}" onClick="{{m.retry}}" class="order-field" style="width:130px;cursor:pointer">立即重试同步</button></sc-if>
 </div></sc-for></section>
 </sc-if>
@@ -646,6 +646,7 @@ class Component extends DCLogic {
       id:r.orderId,provider:r.provider,shop:shopOptions.find(s=>s.sid===r.sid)?.label||r.sid,
       status:r.monitorStatus==='completed'?'已满3个月 · 停止监测':r.syncStatus==='error'?'同步失败':r.syncStatus==='incomplete'?'费用不完整':'每周监测中',
       attempt:r.lastAttemptAt||(r.lastSuccessAt?'旧记录未提供尝试时间':'尚未尝试'),completed:r.lastCompletedAt||(r.lastSuccessAt?'旧记录未提供完成时间':'尚未完成'),financial:r.financialFetchedAt||(r.lastSuccessAt?'旧记录未提供财务读取时间':'尚无完整快照'),afterSales:r.afterSalesFetchedAt||(r.lastSuccessAt?'旧记录未提供售后读取时间':'尚无完整快照'),version:r.dataVersion||(r.lastSuccessAt?'旧记录未提供版本号':'无'),last:r.lastSuccessAt||'尚未同步成功',next:r.nextCheckAt||'已停止',expires:r.expiresAt,
+      health:'连续失败 '+(r.consecutiveFailures||0)+' 次'+(r.needsAttention?' · 需要处理':'')+' · 费用修改 '+(r.feeHistory?.length||0)+' 次 · '+(source.orderReconciliation?.issues?.some(i=>i.key===r.sid+':'+r.orderId&&i.code!=='sync_pending')?'对账异常':'核算口径一致'),
       error:r.error||'',hasError:!!r.error,canRetry:r.monitorStatus!=='completed',
       returnLabel:afterSaleLabel(r),
       retry:()=>this.retryRegisteredOrder(r)

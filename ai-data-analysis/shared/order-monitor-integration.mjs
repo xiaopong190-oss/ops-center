@@ -1,19 +1,23 @@
 import {createOrderMonitor} from './service-order-monitor.mjs';
 import {attachOrderNames} from './order-names.mjs';
+import {reconcileServiceOrders} from '../order-safety.mjs';
 
 export function orderFee(order){return {amount:order.convertedFee?.amount??order.amount,currency:order.convertedFee?.currency??order.currency,originalAmount:order.amount,originalCurrency:order.currency,fx:order.convertedFee?.fx,version:order.feeVersion??0,updatedAt:order.updatedAt||order.registeredAt};}
 export function orderIntegration({directory,client,demo,getMaster,getFees,now,pause}){
   const monitor=createOrderMonitor({directory,client,demo,getMaster,legacyFees:getFees,now,pause});
-  let monitorError=null,timer,closed=false;
-  const scan=async()=>{try{await monitor.runDue();monitorError=null;}catch{monitorError='订单监测任务失败，请检查本地存储或领星连接';}};
+  let monitorError=null,timer,closed=false,scanning=false;
+  const scan=async()=>{if(scanning||closed)return;scanning=true;try{await monitor.runDue();monitorError=null;}catch{monitorError='订单监测任务失败，请检查本地存储或领星连接';}finally{scanning=false;}};
   return {
     monitor,
     start(){if(closed)return;scan();timer=setInterval(scan,60000);timer.unref();},
     close(){closed=true;clearInterval(timer);},
     async project(master,fees){
       const trackedOrders=await monitor.list();
-      return {...master,trackedOrders,serviceOrderRows:attachOrderNames(trackedOrders.flatMap(r=>r.lines||[]),master.products),orderMonitorEnabled:true,orderMonitorError:monitorError,
-        fees:{...fees,...Object.fromEntries(trackedOrders.map(r=>[r.sid+':'+r.orderId,orderFee(r)]))}};
+      const canonicalFees={...fees,...Object.fromEntries(trackedOrders.map(r=>[r.sid+':'+r.orderId,orderFee(r)]))};
+      const serviceOrderRows=attachOrderNames(trackedOrders.flatMap(r=>r.lines||[]),master.products);
+      const orderReconciliation=reconcileServiceOrders(trackedOrders,canonicalFees,serviceOrderRows);
+      return {...master,trackedOrders,serviceOrderRows,orderReconciliation,orderMonitorEnabled:true,orderMonitorError:monitorError,
+        fees:canonicalFees};
     },
     async handle(req,path,send){
       if(path==='/api/service-orders/workspace'&&req.method==='GET'){if(req.headers['sec-fetch-site']==='cross-site'){send(403,{error:'需要同源请求'});return true;}const master=await getMaster();const {shops,products,from,to,mode,transport,syncedAt}=master;send(200,await this.project({shops,products,from,to,mode,transport,syncedAt},await getFees()));return true;}

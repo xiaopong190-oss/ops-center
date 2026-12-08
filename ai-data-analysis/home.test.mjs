@@ -2,6 +2,15 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import {summarizeAds,summarizeOrders,summarizeProducts,homeProductSummary,summarizeCostReview,summarizeAdDetail} from './home.js';
 
+test('首页保留完整历史快照，服务费仅扣一次并保留待核状态',()=>{
+  const orderId='111-7735505-8765838';
+  const line={sid:'8074',orderId,quantity:1,orderCurrency:'USD',sales:15.99,purchase:-1.61,firstLeg:-.94,commission:0,fba:-4.36,profit:9.08,refundTotal:0,sourceCustomFee:0};
+  const data={trackedOrders:[{sid:'8074',orderId,provider:'静静',syncStatus:'incomplete',lastSuccessAt:'2026-12-01',lines:[line]}],serviceOrderRows:[line],fees:{['8074:'+orderId]:{amount:'25.30',currency:'USD'}}};
+  let result=summarizeCostReview(data,'all');assert.equal(result.totalOrders,1);assert.equal(result.pendingOrders,1);assert.equal(result.items[0].profitTotal,-16.22);
+  data.trackedOrders[0].syncStatus='error';result=summarizeCostReview(data,'8074');assert.equal(result.items[0].profitTotal,-16.22);
+  delete data.trackedOrders[0].lastSuccessAt;assert.equal(summarizeCostReview(data,'all').totalOrders,0);
+});
+
 test('首页 ACOS 按币种加权，分母为零或指标不全时不计算',()=>{
   const products=[{id:'a',sid:'1',currency:'USD'},{id:'b',sid:'2',currency:'JPY'}];
   const performance=[{linkId:'a',adSpend:4,adSales:40},{linkId:'a',adSpend:6,adSales:10},{linkId:'b',adSpend:2,adSales:0}];

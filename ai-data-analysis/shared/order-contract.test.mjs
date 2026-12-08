@@ -30,6 +30,7 @@ test('order bootstrap, shared workspace and narrow workspace expose identical fe
   const f=await start(t);let res=await f.send('/api/service-orders',registration);assert.equal(res.status,200);
   const narrow=await f.get(),shared=await f.get('/api/workspace');
   assert.deepEqual(narrow.trackedOrders,shared.trackedOrders);assert.deepEqual(narrow.fees,shared.fees);assert.deepEqual(narrow.serviceOrderRows,shared.serviceOrderRows);
+  assert.deepEqual(narrow.orderReconciliation,shared.orderReconciliation);assert.equal(narrow.orderReconciliation.balanced,true);assert.equal(narrow.orderReconciliation.groups.USD.net,15);
   const page=await (await fetch(f.base+'/system/Main.dc.html')).text();const payload=JSON.parse(page.match(/window.systemData=([\s\S]*?);window.trackerSourceMode/)[1]);
   assert.deepEqual(payload.trackedOrders,narrow.trackedOrders);assert.deepEqual(payload.fees,narrow.fees);
   const before=narrow.trackedOrders[0];f.time('2026-12-05T02:00:00Z');await f.get();assert.deepEqual((await f.get()).trackedOrders[0],before);

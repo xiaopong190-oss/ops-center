@@ -1,6 +1,7 @@
-import {readFile,writeFile,mkdir,rename} from 'node:fs/promises';
+import {readFile} from 'node:fs/promises';
 import {join} from 'node:path';
 import {randomUUID} from 'node:crypto';
+import {orderBookStore,validateOrderBook} from './order-book-store.mjs';
 
 const WEEK=7*86400000;
 const AFTER='/erp/sc/routing/amzod/order/afterSaleList';
@@ -16,12 +17,13 @@ export function validateRegistration(p) {
   if(typeof p.amount!=='string'||!/^\d{1,6}(\.\d{1,2})?$/.test(p.amount)||! /^[A-Z]{3}$/.test(p.currency))throw Error('请核对服务费及币种');
   return {sid:String(p.sid),orderId:p.orderId,provider:p.provider.trim(),amount:Number(p.amount).toFixed(2),currency:p.currency};
 }
-export function createOrderMonitor({directory,client,demo=false,getMaster,legacyFees=async()=>({}),now=()=>new Date(),pause=()=>new Promise(r=>setTimeout(r,1100))}) {
-  const file=join(directory,'service-orders.json');let chain=Promise.resolve();
+export function createOrderMonitor({directory,client,demo=false,getMaster,legacyFees=async()=>({}),now=()=>new Date(),timeoutMs=45000,pause=()=>new Promise(r=>setTimeout(r,1100))}) {
+  const file=join(directory,'service-orders.json'),store=orderBookStore(directory);let chain=Promise.resolve();
+  async function bounded(action){let timer;try{return await Promise.race([Promise.resolve().then(action),new Promise((_,reject)=>{timer=setTimeout(()=>reject(Error('领星接口超时，保留原数据')),timeoutMs);})]);}finally{clearTimeout(timer);}}
   const exclusive=fn=>{const result=chain.then(fn);chain=result.catch(()=>{});return result;};
   async function read(){
     let book;try{book=JSON.parse(await readFile(file,'utf8'));}catch(e){if(e.code==='ENOENT')return {version:1,orders:[]};throw e;}
-    if(book.version!==1||!Array.isArray(book.orders))throw Error('监测记录格式异常');
+    validateOrderBook(book);
     if(book.orders.some(r=>r.feeVersion===undefined)){
       const ledger=await legacyFees();
       for(const r of book.orders.filter(r=>r.feeVersion===undefined)){
@@ -34,7 +36,8 @@ export function createOrderMonitor({directory,client,demo=false,getMaster,legacy
     return book;
   }
 
-  async function save(book){await mkdir(directory,{recursive:true,mode:0o700});const temp=join(directory,randomUUID()+'.tmp');await writeFile(temp,JSON.stringify(book),{mode:0o600});await rename(temp,file);}
+  async function save(book){await store.save(book);
+  }
   const key=r=>r.sid+':'+r.orderId;
   function complete(r){if(now().getTime()>=Date.parse(r.expiresAt)){r.monitorStatus='completed';r.nextCheckAt=null;return true;}return false;}
   async function sync(r,master) {
@@ -48,7 +51,7 @@ export function createOrderMonitor({directory,client,demo=false,getMaster,legacy
         if(!lines.length)throw Error('模拟数据中未找到此店铺订单，请核对订单号');
         lines=structuredClone(lines).map(line=>({...line,sourceCustomFee:line.sourceCustomFee??0}));afterSales=[];
       } else {
-        const detailResult=await client.orderDetails([r.orderId],{sid:r.sid,purchaseDate:r.purchaseDate||String(r.lines?.[0]?.date||'').slice(0,10)||undefined});
+        const detailResult=await bounded(()=>client.orderDetails([r.orderId],{sid:r.sid,purchaseDate:r.purchaseDate||String(r.lines?.[0]?.date||'').slice(0,10)||undefined}));
         const details=detailResult.data.filter(d=>String(d.sid)===r.sid&&d.amazon_order_id===r.orderId);
         if(details.length!==1||!details[0].item_list?.length)throw Error('领星未匹配到该店铺订单或缺少商品明细');
         const d=details[0],purchaseDate=d.purchase_date_local || d.purchase_date;
@@ -60,7 +63,7 @@ export function createOrderMonitor({directory,client,demo=false,getMaster,legacy
         for(let offset=0;;offset+=1000){
           if(offset>=100000)throw Error('售后分页不完整，未更新历史快照');
           await pause();
-          const reply=await client.read(AFTER,{sid:r.sid,amazon_order_id_list:[r.orderId],start_date:String(purchaseDate).slice(0,10),end_date:end.toISOString().slice(0,10),date_type:1,after_type:'1,2,3',offset,length:1000});
+          const reply=await bounded(()=>client.read(AFTER,{sid:r.sid,amazon_order_id_list:[r.orderId],start_date:String(purchaseDate).slice(0,10),end_date:end.toISOString().slice(0,10),date_type:1,after_type:'1,2,3',offset,length:1000}));
           if(!Array.isArray(reply.data))throw Error('领星售后数据格式异常');
           if(reply.data.some(a=>String(a.sid)!==r.sid || a.amazon_order_id!==r.orderId))throw Error('领星售后返回跨店铺或跨订单数据');
           afterSales.push(...reply.data);
@@ -80,11 +83,12 @@ export function createOrderMonitor({directory,client,demo=false,getMaster,legacy
       if(orderCurrencies.size!==1 || !lines[0]?.orderCurrency)throw Error('领星订单缺少币种或币种不一致，不能计算盈亏');
       const orderCurrency=lines[0].orderCurrency;
       if(orderCurrency!==r.currency){
-        if(!r.convertedFee){if(!client?.convertServiceFee)throw Error('服务费与订单币种不同，缺少领星汇率，不能直接相减');r.convertedFee=await client.convertServiceFee(r.amount,r.currency,orderCurrency);}
+        if(!r.convertedFee){if(!client?.convertServiceFee)throw Error('服务费与订单币种不同，缺少领星汇率，不能直接相减');r.convertedFee=await bounded(()=>client.convertServiceFee(r.amount,r.currency,orderCurrency));}
         if(r.convertedFee.currency!==orderCurrency)throw Error('服务费换算币种与订单不一致');
+        if(!/^\d+(\.\d{1,2})?$/.test(String(r.convertedFee.amount))||!Number.isFinite(Number(r.convertedFee.amount)))throw Error('服务费折算金额无效，保留原币费用');
       }
       const includedServiceFee=lines.some(line=>line.sourceCustomFee != null && Number(line.sourceCustomFee)!==0);
-      const missing=includedServiceFee || lines.some(line=>!Number.isSafeInteger(Number(line.quantity))||Number(line.quantity)<=0) || lines.some(line=>['sales','purchase','firstLeg','commission','fba','profit','refundTotal','sourceCustomFee','quantity'].some(k=>!['number','string'].includes(typeof line[k])||String(line[k]).trim()===''||!Number.isFinite(Number(line[k]))));
+      const missing=financialRecordCount===0 || includedServiceFee || lines.some(line=>!Number.isSafeInteger(Number(line.quantity))||Number(line.quantity)<=0) || lines.some(line=>['sales','purchase','firstLeg','commission','fba','profit','refundTotal','sourceCustomFee','quantity'].some(k=>!['number','string'].includes(typeof line[k])||String(line[k]).trim()===''||!Number.isFinite(Number(line[k]))));
       r.syncStatus=missing?'incomplete':'synced';r.error=includedServiceFee?'领星利润已含自定义订单费用，需核实服务费是否已包含，暂不重复扣减':missing?(financialRecordCount===0?'领星订单维度利润交易明细返回 0 条，无法确认最新成本和毛利':'领星费用字段不完整，缺失项显示待核，不能视为零费用')+(r.lastSuccessAt?'；保留上次成功快照，金额仅作历史暂计':'；尚无成功快照，暂不纳入金额汇总'):null;
       const costs=afterSales.map(a=>a.total_refund_cost_number);
       const afterSaleCost=demo?null:costs.every(v=>v!==null&&v!==undefined&&v!==''&&Number.isFinite(Number(v)))?costs.reduce((s,v)=>s+Number(v),0):null;
@@ -97,7 +101,10 @@ export function createOrderMonitor({directory,client,demo=false,getMaster,legacy
       r.monitorStatus='active';
     } catch(e){r.convertedFee=previousFee;r.syncStatus='error';r.error=demo?e.message:'领星同步失败：请检查订单号、店铺、接口权限及费用字段。'+(/^(领星|服务费)/.test(e.message)?e.message:'');}
     r.lastCompletedAt=now().toISOString();
-    r.nextCheckAt=new Date(Math.min(Date.parse(r.lastCompletedAt)+WEEK,Date.parse(r.expiresAt))).toISOString();complete(r);
+    r.consecutiveFailures=r.syncStatus==='synced'?0:(r.consecutiveFailures||0)+1;
+    r.needsAttention=r.consecutiveFailures>=3;
+    const delay=r.consecutiveFailures===1?15*60000:r.consecutiveFailures===2?60*60000:WEEK;
+    r.nextCheckAt=new Date(Math.min(Date.parse(r.lastCompletedAt)+delay,Date.parse(r.expiresAt))).toISOString();complete(r);
     r.history=[...(r.history||[]),{at:r.lastCompletedAt,startedAt:time,completedAt:r.lastCompletedAt,status:r.syncStatus,error:r.error,dataVersion:r.dataVersion,hasReturn:r.hasReturn,hasRefund:r.hasRefund}].slice(-20);
   }
   return {
@@ -119,13 +126,17 @@ export function createOrderMonitor({directory,client,demo=false,getMaster,legacy
       const book=await read(),r=book.orders.find(r=>r.sid===String(input.sid)&&r.orderId===input.orderId);
       if(!r)throw Error('监测订单不存在');
       if((r.feeVersion??0)!==input.version)throw Object.assign(Error('费用已更新，请重新读取后保存'),{status:409});
-      if(input.provider!==undefined){if(typeof input.provider!=='string'||!input.provider.trim()||input.provider.trim().length>80)throw Error('必须选择服务商');r.provider=input.provider.trim();}
+      const before={provider:r.provider,amount:r.amount,currency:r.currency};
+      if(input.provider!==undefined&&(typeof input.provider!=='string'||!input.provider.trim()||input.provider.trim().length>80))throw Error('必须选择服务商');
       if(input.amount!==undefined){
         validateRegistration({...r,amount:input.amount,currency:input.currency});
         if(r.convertedFee || input.currency!==r.currency)throw Object.assign(Error('跨币种服务费保留原币与锁定汇率，不能直接修改折算金额'),{status:409});
         r.amount=Number(input.amount).toFixed(2);
       }
-      r.feeVersion=(r.feeVersion??0)+1;r.updatedAt=now().toISOString();await save(book);return r;
+      if(input.provider!==undefined)r.provider=input.provider.trim();
+      r.feeVersion=(r.feeVersion??0)+1;r.updatedAt=now().toISOString();
+      r.feeHistory=[...(r.feeHistory||[]),{at:r.updatedAt,version:r.feeVersion,before,after:{provider:r.provider,amount:r.amount,currency:r.currency}}];
+      await save(book);return r;
     }),
     retry:(sid,orderId)=>exclusive(async()=>{
       const book=await read(),r=book.orders.find(r=>r.sid===sid&&r.orderId===orderId);if(!r)throw Error('监测订单不存在');if(complete(r)){await save(book);throw Error('该订单已满3个月，停止监测');}

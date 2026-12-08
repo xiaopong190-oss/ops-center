@@ -40,6 +40,12 @@ test('business protocol schemas, exact shop+order matching, no repeated costs fo
 test('cross-shop financial records fail closed',async()=>{
   const {c,transactions}=fixture();transactions[0].sid='99';await assert.rejects(()=>c.orderDetails([orderId],{sid:'7'}),/跨店铺/);
 });
+
+test('empty finance detail is explicitly identified and cannot fabricate zero cost or profit',async()=>{
+  const {c,client}=fixture(),original=client.callTool;
+  client.callTool=async args=>args.name==='action'&&args.arguments.toolId==='finance_order_transcation_list'?wrap({code:1,data:{total:0,records:[]}}):original(args);
+  const reply=await c.orderDetails([orderId],{sid:'7'}),order=reply.data[0];assert.equal(order.financial_record_count,0);assert.equal(order.item_list[0].profit,null);assert.equal(order.item_list[0].cg_price,null);assert.equal(order.item_list[0].sales_price_amount,null);
+});
 test('cross-currency service fee preserves original and snapshots verified Lingxing custom rates',()=>{
   const rates=[{code:'CNY',target_code:'CNY',date:'2026-12',my_rate:'1'},{code:'USD',target_code:'CNY',date:'2026-12',my_rate:'7.1534'}];
   const fee=convertedServiceFee('181','CNY','USD',rates,'2026-12-01T00:00:00Z');

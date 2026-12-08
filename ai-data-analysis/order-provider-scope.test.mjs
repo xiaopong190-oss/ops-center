@@ -156,6 +156,34 @@ test('refund detail and summaries use successful snapshot timestamps and actual 
   const v=f.c.renderVals();assert.equal(v.refundRows[0].lastSuccessLabel,'2026-12-04T00:01:00Z');assert.equal(v.summaryRows[0].afterCost,'USD 0.00');assert.equal(v.summaryRows[0].pending,0);
 });
 
+for(const syncStatus of ['incomplete','error'])test('a later '+syncStatus+' scan keeps Jingjing historical calculation in every view without duplicating the fee',()=>{
+  const f=fixture(),line=f.source.serviceOrderRows[0],record=f.source.trackedOrders[0];
+  Object.assign(line,{sales:15.99,purchase:-1.61,firstLeg:-.94,commission:0,fba:-4.36,profit:9.08,sourceCustomFee:0});
+  Object.assign(record,{syncStatus,lastSuccessAt:'2026-12-01T15:11:12.538Z',lastCompletedAt:'2026-12-08T15:11:29.594Z',error:'领星订单维度利润交易明细返回 0 条',afterSaleCost:0,settlementStatus:'closed'});
+  f.source.fees['1:'+line.orderId]={amount:'25.30',currency:'USD',originalAmount:'181.00',originalCurrency:'CNY',fx:{originalAmount:'181.00',originalCurrency:'CNY',period:'2026-12',rate:.13979366455}};
+  f.c.setState({providerFilter:'服务商A'});const before=JSON.stringify(f.source);let v=f.c.renderVals();
+  assert.equal(v.orderValue,1);assert.equal(v.rows.length,1);assert.equal(v.netValue,'USD -16.22');assert.equal(v.rows[0].extraFeeInput,'25.30');assert.equal(v.rows[0].feeReadOnly,true);
+  assert.equal(v.staleCount,1);assert.equal(v.unavailableCount,0);assert.match(v.snapshotNotice,/上次成功快照/);assert.match(v.netHeading,/历史快照/);assert.match(v.rows[0].snapshotStatus,/沿用上次/);
+  assert.equal(v.summaryRows[0].net,v.netValue);assert.equal(v.summaryRows[0].service,'USD 25.30');assert.equal(v.summaryRows[0].pending,1);
+  assert.equal(v.trendCharts[0].bars[0].value,v.netValue);assert.equal(v.providerCharts[0].value,v.netValue);
+  f.c.setState({summaryPeriod:'month'});v=f.c.renderVals();assert.equal(v.summaryRows[0].net,'USD -16.22');
+  f.c.setState({dateFrom:'2026-12-01'});assert.equal(f.c.renderVals().orderValue,0);f.c.setState({dateFrom:'',filter:'loss'});assert.equal(f.c.renderVals().rows.length,1);
+  assert.equal(JSON.stringify(f.source),before);
+});
+
+test('failed first sync and corrupt retained values remain excluded from financial totals',()=>{
+  const f=fixture(),r=f.source.trackedOrders[0];r.syncStatus='incomplete';r.lastSuccessAt='2026-12-01T00:00:00Z';r.lines[0].sourceCustomFee=0;r.lines[0].profit=null;
+  f.c.setState({providerFilter:'服务商A'});const v=f.c.renderVals();assert.equal(v.orderValue,0);assert.equal(v.staleCount,0);assert.equal(v.unavailableCount,1);assert.equal(v.rows[0].finalF,'待同步');
+});
+
+test('a stale multi-SKU order deducts the locked order fee once in dashboard and summaries',()=>{
+  const f=fixture(),line=f.source.serviceOrderRows[0],record=f.source.trackedOrders[0];
+  Object.assign(line,{sales:8,purchase:-1.61,firstLeg:-.94,commission:0,fba:-4.36,profit:1.09,sourceCustomFee:0});
+  const second={...line,sku:'SECOND',asin:'B000000009',sales:7.99,purchase:0,firstLeg:0,commission:0,fba:0,profit:7.99};f.source.serviceOrderRows.push(second);record.lines.push(second);
+  Object.assign(record,{syncStatus:'incomplete',lastSuccessAt:'2026-12-01T00:00:00Z'});f.source.fees['1:'+line.orderId]={amount:'25.30',currency:'USD'};
+  f.c.setState({providerFilter:'服务商A'});const v=f.c.renderVals();assert.equal(v.rows.length,2);assert.equal(v.orderValue,1);assert.equal(v.netValue,'USD -16.22');assert.equal(v.summaryRows[0].count,1);assert.equal(v.summaryRows[0].service,'USD 25.30');assert.equal(v.summaryRows[0].loss,'USD -16.22');
+});
+
 
 test('refund tab defaults to refunded orders and lookup navigation keeps active tab aligned',()=>{
   const f=fixture();f.source.serviceOrderRows[0].refundTotal=20;let v=f.c.renderVals();v.workspaceTabs.find(t=>t.label==='退款追踪').pick();v=f.c.renderVals();assert.equal(v.showLedger,true);assert.equal(v.isRefunds,true);assert.equal(v.refundRowCount,1);assert.equal(v.refundRows[0].id,f.source.serviceOrderRows[0].orderId);

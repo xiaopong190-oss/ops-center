@@ -56,6 +56,18 @@ test('partially missing refund amounts and conflicting duplicate records cannot 
   await f.monitor.retry('1',orderId);r=(await f.monitor.list())[0];assert.equal(r.syncStatus,'error');assert.equal(r.dataVersion,first.dataVersion);
 });
 
+test('an empty latest financial response retains locked FX and exposes the independent aftersales check',async t=>{
+  const f=await fixture(t),original=f.options.client.orderDetails;
+  f.options.client.convertServiceFee=async()=>({amount:'25.30',currency:'USD',fx:{originalAmount:'181.00',originalCurrency:'CNY',period:'2026-12',rate:.13979366455}});
+  const first=await f.monitor.register({...registration,amount:'181.00',currency:'CNY'});
+  f.options.client.orderDetails=async(...args)=>{const result=await original(...args);result.data[0].financial_record_count=0;result.data[0].item_list[0].profit=null;return result;};
+  f.change({time:'2026-12-06T12:00:00Z',refund:-30,returned:true});
+  const failed=await f.monitor.retry('1',orderId);assert.equal(failed.syncStatus,'incomplete');assert.match(failed.error,/返回 0 条/);
+  assert.equal(failed.lastSuccessAt,first.lastSuccessAt);assert.equal(failed.dataVersion,first.dataVersion);assert.equal(JSON.stringify(failed.lines),JSON.stringify(first.lines));assert.deepEqual(failed.convertedFee,first.convertedFee);
+  assert.equal(failed.latestAfterSales.hasReturn,true);assert.equal(failed.latestAfterSales.hasRefund,true);assert.equal(failed.latestAfterSales.fetchedAt,'2026-12-06T12:00:00.000Z');
+  assert.equal(failed.hasRefund,false);assert.equal(failed.amount,'181.00');assert.equal((await createOrderMonitor(f.options).list())[0].convertedFee.amount,'25.30');
+});
+
 test('unverified API fields and cross-shop aftersales fail closed instead of changing financial basis',async t=>{
   const f=await fixture(t),read=f.options.client.orderDetails;
   f.options.client.orderDetails=async(...args)=>{const r=await read(...args);delete r.data[0].financial_source;return r;};
@@ -90,4 +102,30 @@ test('month-end, leap-year, year-end and exact expiry boundaries use UTC calenda
 test('unknown aftersales type stays unknown rather than claiming no return',async t=>{
   const f=await fixture(t);f.options.client.read=async()=>({data:[{id:'a',sid:1,amazon_order_id:orderId,total_refund_amount_number:0,total_refund_cost_number:0}]});
   const r=await f.monitor.register(registration);assert.equal(r.syncStatus,'synced');assert.equal(r.hasReturn,null);
+});
+
+test('failed scans retry at 15 minutes then 1 hour, escalate, and recover to weekly cadence',async t=>{
+  const f=await fixture(t);const first=await f.monitor.register(registration);f.change({fail:true,time:'2026-12-06T12:00:00Z'});
+  await f.monitor.runDue();let r=(await f.monitor.list())[0];assert.equal(r.consecutiveFailures,1);assert.equal(r.nextCheckAt,'2026-12-06T12:15:00.000Z');
+  f.change({time:r.nextCheckAt});await f.monitor.runDue();r=(await f.monitor.list())[0];assert.equal(r.nextCheckAt,'2026-12-06T13:15:00.000Z');
+  f.change({time:r.nextCheckAt});await f.monitor.runDue();r=(await f.monitor.list())[0];assert.equal(r.needsAttention,true);assert.equal(r.lastSuccessAt,first.lastSuccessAt);assert.equal(r.lines[0].profit,20);
+  f.change({fail:false,time:r.nextCheckAt});await f.monitor.runDue();r=(await f.monitor.list())[0];assert.equal(r.consecutiveFailures,0);assert.equal(r.needsAttention,false);assert.equal(Date.parse(r.nextCheckAt)-Date.parse(r.lastSuccessAt),7*86400000);
+});
+test('a hanging source times out, releases the write queue and preserves successful data',async t=>{
+  const f=await fixture(t),first=await f.monitor.register(registration);
+  f.options.client.orderDetails=()=>new Promise(()=>{});
+  const monitor=createOrderMonitor({...f.options,timeoutMs:10}),r=await monitor.retry('1',orderId);
+  assert.equal(r.syncStatus,'error');assert.match(r.error,/超时/);assert.equal(r.lastSuccessAt,first.lastSuccessAt);assert.equal((await monitor.list())[0].lines[0].profit,20);
+});
+test('fee history is durable and rejected combined updates cannot partially change provider',async t=>{
+  const f=await fixture(t);await f.monitor.register(registration);
+  await assert.rejects(()=>f.monitor.update({sid:'1',orderId,version:1,provider:'不应保存',amount:'bad',currency:'USD'}));
+  assert.equal((await f.monitor.list())[0].provider,registration.provider);
+  await f.monitor.update({sid:'1',orderId,version:1,provider:'服务商乙',amount:'8.00',currency:'USD'});
+  const r=(await createOrderMonitor(f.options).list())[0];assert.equal(r.feeHistory[0].before.amount,'5.00');assert.equal(r.feeHistory[0].after.amount,'8.00');assert.equal(r.feeHistory[0].before.provider,registration.provider);
+});
+
+test('invalid converted amounts cannot become a successful financial snapshot',async t=>{
+  const f=await fixture(t);f.options.client.convertServiceFee=async()=>({amount:'NaN',currency:'USD'});
+  const r=await f.monitor.register({...registration,amount:'181.00',currency:'CNY'});assert.equal(r.syncStatus,'error');assert.match(r.error,/折算金额/);assert.equal(r.lines.length,0);assert.equal(r.amount,'181.00');assert.equal(r.convertedFee,undefined);
 });

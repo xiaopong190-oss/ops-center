@@ -1,4 +1,5 @@
 import {initScreen} from './home-screen.js';
+import {hasOrderSnapshot} from './order-safety.mjs';
 import {designatedTrackerLinks} from './product-scope.mjs';
 import {trackerDailyOverview} from './tracker-trends.mjs';
 
@@ -333,11 +334,11 @@ function summarizeCostReview(data,selectedSid){
   const registrations=(data.trackedOrders??[]).filter(row=>row?.orderId&&row.provider?.trim()&&
     (selectedSid==='all'||String(row.sid)===selectedSid));
   const registered=new Set(registrations.map(key));
-  const synced=new Set(registrations.filter(row=>row.syncStatus==='synced').map(key));
+  const synced=new Set(registrations.filter(hasOrderSnapshot).map(key));
   const rows=(data.serviceOrderRows??[]).filter(row=>row&&synced.has(key(row)));
   const fees=Object.fromEntries([...synced].map(id=>[id,data.fees?.[id]??{amount:null,currency:null}]));
   const summary=summarizeOrders({rows,fees},selectedSid);
-  return {...summary,registeredOrders:registered.size,pendingOrders:registered.size-summary.totalOrders,
+  return {...summary,registeredOrders:registered.size,pendingOrders:registered.size-summary.totalOrders+registrations.filter(row=>row.syncStatus!=='synced'&&hasOrderSnapshot(row)).length,
     costGroups:reviewCostGroups(rows,fees),profitTrend:reviewProfitTrend(rows,fees)};
 }
 
@@ -812,7 +813,7 @@ function renderOrdersCard(summary, bodyEl, hintEl) {
 
     const countBox = el('div', 'sub-item');
     countBox.append(
-      el('span', 'sub-label', '已同步登记订单 / 已扣服务费'),
+      el('span', 'sub-label', '登记订单快照 / 已扣服务费'),
       el(
         'span',
         'sub-value',
@@ -1126,7 +1127,7 @@ function init() {
     });
     const otherCosts=o.costGroups.filter(({currency})=>!ledgerCurrencies.has(currency)&&costCharts.get(currency)!==firstCostChart)
       .map(({currency,amounts})=>['订单费用',amounts.some(value=>value===null)?'待核':formatAmount(amounts.reduce((sum,value)=>sum+value,0),currency),scope+' · '+currency,costCharts.get(currency)]);
-    panels.orders?.setItems([['运营已登记订单',o.registeredOrders.toLocaleString('zh-CN')+' 单',scope+' · 已同步 '+o.totalOrders+' 单',firstCostChart],
+    panels.orders?.setItems([['运营已登记订单',o.registeredOrders.toLocaleString('zh-CN')+' 单',scope+' · 有核算快照 '+o.totalOrders+' 单 · 待核 '+o.pendingOrders+' 单',firstCostChart],
       ...(o.pendingOrders?[['待核算登记订单',o.pendingOrders+' 单',scope,firstCostChart]]:[]),...ledger,...otherCosts],reset);
     const catalog=p.productScope==='共享商品目录';
     const productChart={label:p.productScope+' · 动销分布',ring:true,center:String(p.totalCount),parts:[

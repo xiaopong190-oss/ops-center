@@ -89,11 +89,12 @@ th{white-space:nowrap}
 </div>
 <div class="od-tabs" data-ui-tabs="" role="tablist" aria-label="订单工作区"><sc-for list="{{workspaceTabs}}" as="t"><button role="tab" id="{{t.id}}" aria-controls="workspace-panel" aria-selected="{{t.selected}}" class="{{t.className}}" onClick="{{t.pick}}">{{t.label}}<span>{{t.count}}</span></button></sc-for></div>
 <div id="workspace-panel" role="tabpanel" aria-labelledby="{{activeTabId}}" class="od-workspace-panel"><div class="od-panel-heading"><span>{{pageTitle}}</span><small>{{currencyNotice}}</small></div>
+<sc-if value="{{snapshotNotice}}"><div role="alert" style="margin:0 20px 16px;padding:12px;border:1px solid #A16207;border-radius:8px;color:#FCD34D;font-size:13px">{{snapshotNotice}}</div></sc-if>
 <sc-if value="{{showDashboard}}">
 <div class="od-dashboard">
 <section class="od-hero">
 <div class="od-hero-copy"><div class="od-eyebrow">OFFSITE ORDER INTELLIGENCE <span>领星 MCP · 共享订单账本</span></div><h1>看清每一单，<br>掌握真实盈亏。</h1><p>从服务商费用到退款退货，把每笔站外订单的经营结果持续追踪到底。</p><div class="od-hero-actions"><button class="od-primary" onClick="{{openNewOrder}}">＋ 登记订单</button><button class="od-quiet" onClick="{{goMonitor}}">查看监测计划</button></div><div class="od-feed"><i></i>{{latestSyncLabel}}</div><div class="od-refresh" role="status">{{refreshNotice}}</div></div>
-<button class="od-net" onClick="{{drillLoss}}" aria-label="查看亏损订单"><span>当前实际盈亏 <small>领星毛利 − 服务费</small></span><strong style="color:{{netColor}}">{{netValue}}</strong><div class="od-net-line"></div><div class="od-net-meta"><span>利润率<b>{{marginValue}}</b></span><span>已纳入核算<b>{{orderValue}} 单</b></span></div><small>暂计结果随领星结算、退款与成本调整更新 · 点击查看亏损明细</small></button>
+<button class="od-net" onClick="{{drillLoss}}" aria-label="查看亏损订单"><span>{{netHeading}} <small>领星毛利 − 服务费</small></span><strong style="color:{{netColor}}">{{netValue}}</strong><div class="od-net-line"></div><div class="od-net-meta"><span>利润率<b>{{marginValue}}</b></span><span>已纳入核算<b>{{orderValue}} 单</b></span></div><small>暂计结果随领星结算、退款与成本调整更新 · 点击查看亏损明细</small></button>
 </section>
 <section class="od-stat-grid"><sc-for list="{{heroKpis}}" as="k"><button class="od-stat" onClick="{{k.pick}}"><span>{{k.label}}<i style="background:{{k.color}}"></i></span><strong style="color:{{k.color}}">{{k.value}}</strong><small>{{k.sub}}</small></button></sc-for></section>
 <div class="od-chart-grid">
@@ -158,7 +159,7 @@ th{white-space:nowrap}
 <div style="display:flex;gap:10px"><button type="submit" disabled="{{registering}}" class="order-field" style="width:auto;color:#67E8F9;cursor:pointer">登记并同步领星</button><button type="button" class="order-field" style="width:auto;cursor:pointer" onClick="{{closeNewOrder}}">取消</button></div>
 </form>
 </sc-if>
-<div role="status" style="padding:12px 20px;color:#8FA3BF;font-size:12px">同步失败或待核实 {{pendingCount}} 单（不计入金额汇总） · {{entryNotice}}</div>
+<div role="status" style="padding:12px 20px;color:#8FA3BF;font-size:12px">本次同步待核 {{pendingCount}} 单；其中 {{staleCount}} 单沿用上次成功快照，{{unavailableCount}} 单尚无可用快照、不计金额 · {{entryNotice}}</div>
 
 <sc-if value="{{isOrders}}" hint-placeholder-val="{{ true }}">
 <div style="overflow-x: auto">
@@ -203,6 +204,7 @@ th{white-space:nowrap}
 <sc-raw-td style="padding: 12px 10px; border-bottom: 1px solid #131F33; color: {{r.finalColor}}">{{r.marginF}}</sc-raw-td>
 <sc-raw-td style="text-align: center; padding: 8px 20px; border-bottom: 1px solid #131F33">
 <span style="font-size:12px;color:#FCD34D;white-space:nowrap">{{r.trackingLabel}}</span>
+<div style="font-size:11px;color:#FCD34D">{{r.snapshotStatus}}</div><div style="font-size:11px;color:#8FA3BF">成功快照 {{r.lastSuccessLabel}}</div>
 </sc-raw-td>
 </sc-raw-tr>
 </sc-for>
@@ -448,7 +450,8 @@ class Component extends DCLogic {
     const demoProviders = source.mode === 'demo' ? ['星桥服务（模拟）','远帆服务（模拟）','云杉服务（模拟）','海辰服务（模拟）'] : [];
     const seen=new Set();
     const registry=source.trackedOrders||[];
-    const registeredRows=(source.serviceOrderRows||[]).filter(row=>registry.some(r=>r.sid===String(row.sid)&&r.orderId===row.orderId&&r.syncStatus==='synced'));
+    const hasSnapshot=r=>r.syncStatus==='synced'||Number.isFinite(Date.parse(r.lastSuccessAt))&&Array.isArray(r.lines)&&r.lines.length>0&&r.lines.every(line=>/^[A-Z]{3}$/.test(line.orderCurrency||'')&&Number(line.quantity)>0&&['sales','purchase','firstLeg','commission','fba','profit','refundTotal','sourceCustomFee'].every(k=>line[k]!==null&&line[k]!==undefined&&String(line[k]).trim()!==''&&Number.isFinite(Number(line[k]))));
+    const registeredRows=(source.serviceOrderRows||[]).filter(row=>registry.some(r=>r.sid===String(row.sid)&&r.orderId===row.orderId&&hasSnapshot(r)));
     const allOrders=registeredRows.map(row=>{
       const id=row.orderId,sid=row.sid,key=sid+':'+id,first=!seen.has(key);
       seen.add(key);
@@ -463,7 +466,7 @@ class Component extends DCLogic {
       return {i:key,id,sid,key,first,product,currency,tracking:row.tracking,channel:row.channel,feeFx:entry?.fx,serviceCurrency:entry?.currency||currency,shop,productName:row.productName || "产品名待同步",operatorName:row.operatorName || "负责运营待同步",sku:row.sku,asin:row.asin,date:String(row.date||'').slice(0,10),
         qty,price:sales/qty,sales,cost,ship,fee,baseFee:cost+ship+fee,gross,extraFee,extraFeeInput:first?(extra.extraFee??entry?.amount??''):'0.00',
         beforeRefundProfit:row.beforeRefundProfit==null?NaN:number(row.beforeRefundProfit),refundProfitImpact:row.refundProfitImpact==null?NaN:number(row.refundProfitImpact),fin:gross-extraFee,refund,orderRefund:Math.abs(number(row.refundTotal)),status:Math.abs(number(row.refundTotal))>0?'partial':Number.isFinite(refund)?'none':'pending',reason:'',provider:registry.find(r=>r.sid===String(sid)&&r.orderId===id)?.provider || '',
-        providerReview:extra.providerReview||'pending',tracked:true};
+        providerReview:extra.providerReview||'pending',tracked:true,stale:registry.find(r=>r.sid===String(sid)&&r.orderId===id)?.syncStatus!=='synced'};
     });
     const providerOptions = [...new Set([...demoProviders,...this.state.providers,...registry.map(r=>r.provider),...allOrders.map(r=>r.provider),...this.state.pendingOrders.map(r=>r.provider)].map(p=>(p||'').trim()).filter(Boolean))].sort((a,b)=>a.localeCompare(b,'zh-CN'));
     const providerMatches = r => !!r.provider?.trim() && (this.state.providerFilter === 'all' || r.provider === this.state.providerFilter);
@@ -525,16 +528,17 @@ class Component extends DCLogic {
     const matched = all.filter(r => r.id.includes(query));
     const visible = matched.filter(r => [r.sku,r.asin,r.productName,r.operatorName].join(' ').toLowerCase().includes(productQuery)).filter(r => this.state.filter === 'all' ? true : this.state.filter === 'tracked' ? r.tracked : this.state.filter === 'loss' ? r.orderFin < 0 : r.orderRefund > 0);
 
+    const afterSaleLabel=r=>r?.latestAfterSales?('最近成功售后检查：'+(r.latestAfterSales.hasReturn===true?'发现退货':r.latestAfterSales.hasReturn===false?'未发现退货':'退货状态待核')+' · '+r.latestAfterSales.fetchedAt+(r.latestAfterSales.hasRefund&&r.syncStatus!=='synced'?'；发现退款，财务金额待更新':'')):r?.syncStatus!=='synced'?'上次快照'+(r?.hasReturn===true?'发现退货':r?.hasReturn===false?'未发现退货':'退货状态未核实')+'；本次售后待核':r?.hasReturn===true?'已退货':r?.hasReturn===false?'未发现退货':'退货待核实';
     const extraFields = r => ({
-      lastSuccessLabel:registry.find(t=>t.sid===String(r.sid)&&t.orderId===r.id)?.lastSuccessAt||'尚未核算同步成功',snapshotStatus:registry.find(t=>t.sid===String(r.sid)&&t.orderId===r.id)?.syncStatus==='synced'?'核算字段已同步 · 结算仍需核对':'同步待处理',
-      returnStatusLabel:(registry.find(t=>t.sid===String(r.sid)&&t.orderId===r.id)?.hasReturn===true?'已退货':registry.find(t=>t.sid===String(r.sid)&&t.orderId===r.id)?.hasReturn===false?'未发现退货':'退货待核实'),
+      lastSuccessLabel:registry.find(t=>t.sid===String(r.sid)&&t.orderId===r.id)?.lastSuccessAt||'尚未核算同步成功',snapshotStatus:r.stale?'沿用上次成功快照 · 本次同步待核':'核算字段已同步 · 结算仍需核对',
+      returnStatusLabel:afterSaleLabel(registry.find(t=>t.sid===String(r.sid)&&t.orderId===r.id)),
       afterSaleCostF:money(registry.find(t=>t.sid===String(r.sid)&&t.orderId===r.id)?.afterSaleCost,r.currency),
       trackingLabel:r.tracking||r.channel||'待发货',serviceCurrency:r.serviceCurrency,shop: r.shop,
-      rowStyle: "text-align:right;font-family:'JetBrains Mono',monospace;" + (r.orderRefund > 0 ? 'background:rgba(248,113,113,0.10);box-shadow:inset 3px 0 0 #F87171;' : ''),
+      rowStyle: "text-align:right;font-family:'JetBrains Mono',monospace;" + (r.orderRefund > 0 ? 'background:rgba(248,113,113,0.10);box-shadow:inset 3px 0 0 #F87171;' : r.stale?'background:rgba(252,211,77,0.06);box-shadow:inset 3px 0 0 #FCD34D;':''),
       refundBadge: r.orderRefund > 0 ? '已退款' : r.status === 'pending' ? '退款待入账' : '',
       beforeRefundF: money(r.beforeRefundProfit-r.extraFee,r.currency),
       refundImpact: r.orderRefund > 0 ? Number.isFinite(r.refundProfitImpact)?'退款交易利润影响 '+money(-r.refundProfitImpact,r.currency):'退款利润影响待核（不由退款金额反推）' : '无已入账退款',
-      orderFinalF:money(r.orderFin,r.currency),resultLabel: r.fin < 0 ? '本商品行暂计亏损' : r.fin > 0 ? '本商品行暂计盈利' : '待核实',
+      orderFinalF:money(r.orderFin,r.currency),resultLabel: (r.stale?'历史快照 · ':'')+(r.fin < 0 ? '本商品行暂计亏损' : r.fin > 0 ? '本商品行暂计盈利' : '待核实'),
       feeReadOnly:!!r.feeFx||!r.first,feeOriginLabel:!r.first?'整单服务费见首行，本行不重复计费':r.feeFx?'原币 '+r.feeFx.originalCurrency+' '+r.feeFx.originalAmount+' · 领星 '+r.feeFx.period+' 汇率 '+r.feeFx.rate.toPrecision(8):r.serviceCurrency,
       extraFeeInput: r.extraFeeInput, provider: r.provider, providerReview: r.providerReview,
       changeExtraFee: e => {
@@ -560,7 +564,7 @@ class Component extends DCLogic {
       toggle: () => this.setState({ tracked: { ...this.state.tracked, [r.i]: !r.tracked } })
     }));
 
-    const pendingVisible = registry.filter(r=>r.syncStatus!=='synced').map(r=>({id:r.orderId,sid:r.sid,shop:shopOptions.find(s=>s.sid===r.sid)?.label||r.sid,provider:r.provider,fee:r.amount,currency:r.currency,date:r.purchaseDate||String(r.lines?.[0]?.date||'').slice(0,10)||'下单日期待同步',error:r.error})).filter(r =>
+    const pendingVisible = registry.filter(r=>r.syncStatus!=='synced'&&!hasSnapshot(r)).map(r=>({id:r.orderId,sid:r.sid,shop:shopOptions.find(s=>s.sid===r.sid)?.label||r.sid,provider:r.provider,fee:r.amount,currency:r.currency,date:r.purchaseDate||String(r.lines?.[0]?.date||'').slice(0,10)||'下单日期待同步',error:r.error})).filter(r =>
       (this.state.shopFilter === '全部店铺' || r.sid === this.state.shopFilter) &&
       registryMatches(registry.find(t=>String(t.sid)===String(r.sid)&&t.orderId===r.id)) && r.id.includes(query) && !productQuery &&
       ['all','tracked'].includes(this.state.filter)
@@ -587,7 +591,7 @@ class Component extends DCLogic {
       const names = this.state.summaryGroup === 'shop' ? [r.shop] : this.state.summaryGroup === 'provider' ? [provider] : [r.shop, provider];
       const key = JSON.stringify([period,r.currency, ...names]);
       if (!buckets.has(key)) buckets.set(key, {period,currency:r.currency, group:names.join(' / '), count:0, sales:0, base:0, refund:0, service:0, net:0, loss:0,afterCost:0,pending:0});
-      const g = buckets.get(key); if(r.first)g.count++; g.sales += r.sales; g.base += r.baseFee; g.refund += r.refund; g.service += r.extraFee; g.net += r.fin; g.loss += r.orderLoss;if(r.first){const monitor=registry.find(t=>t.sid===String(r.sid)&&t.orderId===r.id);g.afterCost+=monitor?.afterSaleCost==null?NaN:Number(monitor.afterSaleCost);if(monitor?.settlementStatus!=='closed'||monitor?.afterSaleCost==null)g.pending++;}
+      const g = buckets.get(key); if(r.first)g.count++; g.sales += r.sales; g.base += r.baseFee; g.refund += r.refund; g.service += r.extraFee; g.net += r.fin; g.loss += r.orderLoss;if(r.first){const monitor=registry.find(t=>t.sid===String(r.sid)&&t.orderId===r.id);g.afterCost+=monitor?.afterSaleCost==null?NaN:Number(monitor.afterSaleCost);if(r.stale||monitor?.settlementStatus!=='closed'||monitor?.afterSaleCost==null)g.pending++;}
     }
     const summaryRows = [...buckets.values()].sort((a,b)=>a.period.localeCompare(b.period) || a.group.localeCompare(b.group)).map(g=>({...g,afterCost:money(g.afterCost,g.currency),sales:money(g.sales,g.currency), base:money(g.base,g.currency), refund:money(g.refund,g.currency), service:money(g.service,g.currency), net:money(g.net,g.currency), loss:money(g.loss,g.currency), color:g.net < 0 ? RED : GREEN}));
 
@@ -643,7 +647,7 @@ class Component extends DCLogic {
       status:r.monitorStatus==='completed'?'已满3个月 · 停止监测':r.syncStatus==='error'?'同步失败':r.syncStatus==='incomplete'?'费用不完整':'每周监测中',
       attempt:r.lastAttemptAt||(r.lastSuccessAt?'旧记录未提供尝试时间':'尚未尝试'),completed:r.lastCompletedAt||(r.lastSuccessAt?'旧记录未提供完成时间':'尚未完成'),financial:r.financialFetchedAt||(r.lastSuccessAt?'旧记录未提供财务读取时间':'尚无完整快照'),afterSales:r.afterSalesFetchedAt||(r.lastSuccessAt?'旧记录未提供售后读取时间':'尚无完整快照'),version:r.dataVersion||(r.lastSuccessAt?'旧记录未提供版本号':'无'),last:r.lastSuccessAt||'尚未同步成功',next:r.nextCheckAt||'已停止',expires:r.expiresAt,
       error:r.error||'',hasError:!!r.error,canRetry:r.monitorStatus!=='completed',
-      returnLabel:r.hasReturn===true?'发现退货':r.hasReturn===false?'本次扫描未发现退货':'退货状态未核实',
+      returnLabel:afterSaleLabel(r),
       retry:()=>this.retryRegisteredOrder(r)
     }));
     const setPage=(page,extra={})=>this.setState({page,tab:page==='refunds'?'refunds':'orders',filter:page==='refunds'?'refunded':'all',...extra});
@@ -665,12 +669,13 @@ class Component extends DCLogic {
     const active=monitorScope.filter(r=>r.monitorStatus!=='completed');
     const next=active.map(r=>r.nextCheckAt).filter(Boolean).sort()[0];
     const latest=monitorScope.map(r=>r.lastSuccessAt).filter(Boolean).sort().at(-1);
+    const staleScope=monitorScope.filter(r=>r.syncStatus!=='synced'&&hasSnapshot(r)),unavailableScope=monitorScope.filter(r=>!hasSnapshot(r));
     const page=this.state.page||'dashboard';
     const defs=[['dashboard','经营大盘','总览'],['orders','订单核对',String(new Set(all.map(r=>r.key)).size)],['refunds','退款追踪',String(new Set(all.filter(r=>r.refund>0).map(r=>r.key)).size)],['monitor','监测任务',String(monitorScope.length)],['summary','周月汇总',''],['providers','服务商管理',String(providerOptions.length)]];
     const dashboard={
       workspaceTabs:defs.map(([key,label,count])=>({label,count,id:'workspace-tab-'+key,selected:page===key,className:page===key?'od-tab active':'od-tab',pick:()=>setPage(key)})),
       activeTabId:'workspace-tab-'+page,pageTitle:defs.find(d=>d[0]===page)?.[1],showDashboard:page==='dashboard',showLedger:['orders','refunds'].includes(page),showSummary:page==='summary',showMonitor:page==='monitor',showProviders:page==='providers',
-      netValue:groupedAmount(r=>r.fin),netColor:currencyGroups.length===1?(P<0?RED:GREEN):'#E6EDF7',marginValue:groupedMargin(),orderValue:new Set(all.map(r=>r.key)).size,
+      netValue:groupedAmount(r=>r.fin),netHeading:staleScope.length?'含历史快照的暂计盈亏':'当前实际盈亏',snapshotNotice:staleScope.length?staleScope.length+' 单本次同步未完成，继续展示上次成功快照并参与暂计汇总，不能视为最新结算。'+staleScope.map(r=>r.provider+' / '+r.orderId+'：成功时间 '+r.lastSuccessAt+'；'+(r.error||'同步待核')).join('；'):'',staleCount:staleScope.length,unavailableCount:unavailableScope.length,netColor:currencyGroups.length===1?(P<0?RED:GREEN):'#E6EDF7',marginValue:groupedMargin(),orderValue:new Set(all.map(r=>r.key)).size,
       heroKpis:[kpis[1],kpis[5],kpis[6],kpis[9]].map((k,i)=>({...k,pick:()=>i===2?setPage('refunds',{filter:'refunded',orderQuery:'',productQuery:''}):drill(i===3?'loss':'all')})),
       costCharts,trendCharts,providerCharts,emptyDashboard:!all.length,refundOrders:new Set(all.filter(r=>r.refund>0).map(r=>r.key)).size,
       monitorActive:active.length,monitorDone:monitorScope.length-active.length,monitorErrors:monitorScope.filter(r=>r.syncStatus!=='synced').length,
@@ -678,7 +683,7 @@ class Component extends DCLogic {
       goMonitor:()=>setPage('monitor'),goSummary:()=>setPage('summary'),goProviders:()=>setPage('providers'),drillLoss:()=>drill('loss'),drillRefund:()=>setPage('refunds',{filter:'refunded',orderQuery:'',productQuery:''}),
       dateFrom:this.state.dateFrom,dateTo:this.state.dateTo,currencyFilter:this.state.currencyFilter,currencyOptions:[...new Set([...allOrders.map(r=>r.currency),...registry.map(r=>r.lines?.[0]?.orderCurrency||source.shops.find(s=>String(s.sid)===String(r.sid))?.currency||r.convertedFee?.currency||r.currency)].filter(Boolean))].sort(),
       changeDateFrom:e=>this.setState({dateFrom:e.target.value,dateTo:this.state.dateTo&&e.target.value>this.state.dateTo?e.target.value:this.state.dateTo}),changeDateTo:e=>this.setState({dateTo:e.target.value,dateFrom:this.state.dateFrom&&e.target.value<this.state.dateFrom?e.target.value:this.state.dateFrom}),changeCurrency:e=>this.setState({currencyFilter:e.target.value}),
-      scopeLabel:new Set(all.map(r=>r.key)).size+' 单已同步 · '+(this.state.dateFrom||'不限开始')+' / '+(this.state.dateTo||'不限结束'),
+      scopeLabel:new Set(all.map(r=>r.key)).size+' 单有核算快照'+(staleScope.length?' · '+staleScope.length+' 单本次同步待核':'')+' · '+(this.state.dateFrom||'不限开始')+' / '+(this.state.dateTo||'不限结束'),
       resetScope:()=>this.setState({shopFilter:'全部店铺',providerFilter:'all',dateFrom:'',dateTo:'',currencyFilter:'all',orderQuery:'',productQuery:'',filter:'all'})
     };
 

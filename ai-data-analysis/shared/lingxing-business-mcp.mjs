@@ -161,7 +161,7 @@ export class BusinessLingxingMcp {
     const currencies=new Set(transactions.map(t=>t.currencyCode));
     if(currencies.size>1 || (currencies.size===1&& !currencies.has(shop.currency)))throw Error('领星利润交易币种不一致');
     return {code:0,data:[{sid:String(sid),amazon_order_id:row.amazonOrderId,currency:shop.currency,purchase_date_local:row.purchaseDateLocal,fulfillment_channel:row.fulfillmentChannel,order_status:row.orderStatus,
-      item_list:items.map(item=>financialItem(item,transactions)),financial_source:'领星订单维度利润交易明细'}]};
+      item_list:items.map(item=>financialItem(item,transactions)),financial_record_count:transactions.length,financial_source:'领星订单维度利润交易明细'}]};
   }
   async read(path,args){
     if(path==='/erp/sc/data/fba_report/shipmentList'){

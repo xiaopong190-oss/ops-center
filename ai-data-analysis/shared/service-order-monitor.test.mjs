@@ -56,6 +56,18 @@ test('partially missing refund amounts and conflicting duplicate records cannot 
   await f.monitor.retry('1',orderId);r=(await f.monitor.list())[0];assert.equal(r.syncStatus,'error');assert.equal(r.dataVersion,first.dataVersion);
 });
 
+test('an empty latest financial response retains locked FX and exposes the independent aftersales check',async t=>{
+  const f=await fixture(t),original=f.options.client.orderDetails;
+  f.options.client.convertServiceFee=async()=>({amount:'25.30',currency:'USD',fx:{originalAmount:'181.00',originalCurrency:'CNY',period:'2026-12',rate:.13979366455}});
+  const first=await f.monitor.register({...registration,amount:'181.00',currency:'CNY'});
+  f.options.client.orderDetails=async(...args)=>{const result=await original(...args);result.data[0].financial_record_count=0;result.data[0].item_list[0].profit=null;return result;};
+  f.change({time:'2026-12-06T12:00:00Z',refund:-30,returned:true});
+  const failed=await f.monitor.retry('1',orderId);assert.equal(failed.syncStatus,'incomplete');assert.match(failed.error,/返回 0 条/);
+  assert.equal(failed.lastSuccessAt,first.lastSuccessAt);assert.equal(failed.dataVersion,first.dataVersion);assert.equal(JSON.stringify(failed.lines),JSON.stringify(first.lines));assert.deepEqual(failed.convertedFee,first.convertedFee);
+  assert.equal(failed.latestAfterSales.hasReturn,true);assert.equal(failed.latestAfterSales.hasRefund,true);assert.equal(failed.latestAfterSales.fetchedAt,'2026-12-06T12:00:00.000Z');
+  assert.equal(failed.hasRefund,false);assert.equal(failed.amount,'181.00');assert.equal((await createOrderMonitor(f.options).list())[0].convertedFee.amount,'25.30');
+});
+
 test('unverified API fields and cross-shop aftersales fail closed instead of changing financial basis',async t=>{
   const f=await fixture(t),read=f.options.client.orderDetails;
   f.options.client.orderDetails=async(...args)=>{const r=await read(...args);delete r.data[0].financial_source;return r;};

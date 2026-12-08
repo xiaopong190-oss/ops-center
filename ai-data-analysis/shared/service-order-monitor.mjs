@@ -42,16 +42,17 @@ export function createOrderMonitor({directory,client,demo=false,getMaster,legacy
     const time=now().toISOString();r.lastAttemptAt=time;
     const previousFee=r.convertedFee;
     try {
-      let lines,afterSales,financialFetchedAt,afterSalesFetchedAt;
+      let lines,afterSales,financialFetchedAt,afterSalesFetchedAt,financialRecordCount;
       if(demo){
         lines=master.rows.filter(line=>String(line.sid)===r.sid&&line.orderId===r.orderId);
         if(!lines.length)throw Error('模拟数据中未找到此店铺订单，请核对订单号');
         lines=structuredClone(lines).map(line=>({...line,sourceCustomFee:line.sourceCustomFee??0}));afterSales=[];
       } else {
-        const detailResult=await client.orderDetails([r.orderId],{sid:r.sid,purchaseDate:r.purchaseDate});
+        const detailResult=await client.orderDetails([r.orderId],{sid:r.sid,purchaseDate:r.purchaseDate||String(r.lines?.[0]?.date||'').slice(0,10)||undefined});
         const details=detailResult.data.filter(d=>String(d.sid)===r.sid&&d.amazon_order_id===r.orderId);
         if(details.length!==1||!details[0].item_list?.length)throw Error('领星未匹配到该店铺订单或缺少商品明细');
         const d=details[0],purchaseDate=d.purchase_date_local || d.purchase_date;
+        financialRecordCount=d.financial_record_count;
         if(d.financial_source!=='领星订单维度利润交易明细')throw Error('领星财务口径未经核实，需使用订单维度利润交易累计金额');
         financialFetchedAt=now().toISOString();
         if(!purchaseDate || !/^\d{4}-\d{2}-\d{2}/.test(purchaseDate)||!Number.isFinite(Date.parse(String(purchaseDate).slice(0,10)))||new Date(String(purchaseDate).slice(0,10)).toISOString().slice(0,10)!==String(purchaseDate).slice(0,10))throw Error('领星缺少下单日期，不能确定售后核对范围');
@@ -84,12 +85,13 @@ export function createOrderMonitor({directory,client,demo=false,getMaster,legacy
       }
       const includedServiceFee=lines.some(line=>line.sourceCustomFee != null && Number(line.sourceCustomFee)!==0);
       const missing=includedServiceFee || lines.some(line=>!Number.isSafeInteger(Number(line.quantity))||Number(line.quantity)<=0) || lines.some(line=>['sales','purchase','firstLeg','commission','fba','profit','refundTotal','sourceCustomFee','quantity'].some(k=>!['number','string'].includes(typeof line[k])||String(line[k]).trim()===''||!Number.isFinite(Number(line[k]))));
-      r.syncStatus=missing?'incomplete':'synced';r.error=includedServiceFee?'领星利润已含自定义订单费用，需核实服务费是否已包含，暂不重复扣减':missing?'领星费用字段不完整，缺失项显示待核，不能视为零费用':null;
+      r.syncStatus=missing?'incomplete':'synced';r.error=includedServiceFee?'领星利润已含自定义订单费用，需核实服务费是否已包含，暂不重复扣减':missing?(financialRecordCount===0?'领星订单维度利润交易明细返回 0 条，无法确认最新成本和毛利':'领星费用字段不完整，缺失项显示待核，不能视为零费用')+(r.lastSuccessAt?'；保留上次成功快照，金额仅作历史暂计':'；尚无成功快照，暂不纳入金额汇总'):null;
       const costs=afterSales.map(a=>a.total_refund_cost_number);
       const afterSaleCost=demo?null:costs.every(v=>v!==null&&v!==undefined&&v!==''&&Number.isFinite(Number(v)))?costs.reduce((s,v)=>s+Number(v),0):null;
       const returned=afterSales.some(a=>(a.item_list||[]).some(item=>String(item.after_type).includes('退货')||String(item.after_type)==='2'));
       const returnKnown=afterSales.every(a=>Array.isArray(a.item_list)&&a.item_list.length&&a.item_list.every(item=>['1','2','3'].includes(String(item.after_type))||/退款|退货|换货/.test(String(item.after_type))));
       const hasReturn=demo?null:returned?true:returnKnown?false:null;
+      r.latestAfterSales={fetchedAt:afterSalesFetchedAt||now().toISOString(),hasReturn,hasRefund:lines.every(line=>line.refundTotal!==null&&line.refundTotal!==undefined&&String(line.refundTotal).trim()!==''&&Number.isFinite(Number(line.refundTotal)))?lines.some(line=>Number(line.refundTotal)!==0):null,afterSaleCost};
       if(!missing){r.financialFetchedAt=financialFetchedAt||now().toISOString();r.afterSalesFetchedAt=afterSalesFetchedAt||now().toISOString();r.lines=lines;r.afterSales=afterSales;r.purchaseDate=String(lines[0].date).slice(0,10);r.lastSuccessAt=now().toISOString();r.dataVersion=randomUUID();r.afterSaleCost=afterSaleCost;r.hasReturn=hasReturn;r.hasRefund=lines.some(line=>Number(line.refundTotal)!==0);r.settlementStatus=lines.every(line=>line.isSettled===1)?'closed':'pending';}
       else r.convertedFee=previousFee;
       r.monitorStatus='active';

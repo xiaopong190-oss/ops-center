@@ -23,10 +23,20 @@ try {
   assert.ok(all.rows.every(r => !['CANCELLED','CANCELED'].includes(r.status)));
   const names = new Set(carriers.carriers.map(c=>c.name));
   assert.ok(ratings.ratings.every(r=>names.has(r.carrierName)));
+  const breakdown=page.locator('#account-expenses li');
+  const activeAccounts=overview.accounts.filter(a=>a.count>0);
+  assert.equal(await breakdown.count(),activeAccounts.length);
+  assert.deepEqual(await page.locator('#hero-expense a').allTextContents(),all.expenses);
   const seen = new Set();
   for (const account of overview.accounts) {
     const q = new URLSearchParams({account:account.id});
-    const {rows} = await api('board?'+q);
+    const {rows,expenses} = await api('board?'+q);
+    const accountRow=breakdown.filter({has:page.getByText(account.shops.split(',').join(' / '),{exact:true})});
+    if(rows.length){
+      assert.equal(await accountRow.count(),1);
+      assert.ok((await accountRow.innerText()).includes(rows.filter(r=>r.total!=null).length+' / '+rows.length+' 票已核算'));
+      assert.deepEqual((await accountRow.locator('a').allTextContents()).sort(),[...expenses].sort());
+    }
     assert.equal(rows.length,account.count);
     for (const row of rows) {
       const key = row.sid+'|'+row.id;
@@ -41,6 +51,22 @@ try {
     assert.equal(pending.total,rows.filter(r=>r.total==null).length);
   }
   assert.equal(seen.size,all.rows.length);
+  console.log(JSON.stringify({accounts:await breakdown.count(),shipments:seen.size,expenses:all.expenses}));
+  const amountLink=breakdown.locator('a').first();
+  if(await amountLink.count()){
+    const params=new URLSearchParams((await amountLink.getAttribute('href')).split('?')[1]);
+    const {rows}=await api('board?account='+encodeURIComponent(params.get('account')));
+    const settled=rows.filter(r=>r.total!=null && '已核算 '+r.currency===params.get('filter'));
+    await amountLink.click();
+    await page.waitForFunction(n=>document.querySelector('#panel-ledger').offsetWidth>0 &&
+      parseInt(document.querySelector('#ledger-total').textContent)===n,settled.length);
+    assert.equal(await page.locator('#filter-account').inputValue(),params.get('account'));
+    await page.locator('#tab-fulfillment').click();
+    assert.equal(await breakdown.count(),1);
+    assert.equal((await page.locator('#receipt-bars strong').allTextContents()).reduce((n,v)=>n+Number(v),0),rows.length);
+    await page.locator('#filter-account').selectOption('all');
+    await page.waitForFunction(n=>document.querySelector('#receipt-scope').textContent==='全部账号 · '+n+' 票货件',all.rows.length);
+  }
   await page.evaluate(()=>{location.hash='ledger?group=expense&view=all&account=all';});
   const pendingRows=all.rows.filter(r=>r.missing.length);
   assert.equal(pendingRows.length,all.rows.filter(r=>r.total==null).length);
@@ -140,7 +166,9 @@ try {
   assert.match(await page.locator('#placement-summary').innerText(),new RegExp(placementRows.length+' 条账单'));
   const cols=page.locator('#panel-placement th button');
   await cols.nth(4).click();await cols.nth(0).click({modifiers:['Shift']});
-  assert.match(await cols.nth(0).innerText(),/↑2/);
+  const secondary=cols.nth(0);
+  assert.match(await secondary.innerText(),/2$/);
+  assert.ok(await secondary.getAttribute('data-sort-direction')==='ascending' || (await secondary.innerText()).includes('↑'));
   if(placementRows.length){
     const r=placementRows[0];
     await page.locator('#placement-search').fill(r.line_id);

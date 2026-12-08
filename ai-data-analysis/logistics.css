@@ -356,6 +356,12 @@ button,input,select,textarea {font-family:var(--sans);font-variant-numeric:tabul
 #hero-expense {font:650 clamp(20px,2.3vw,35px)/1.35 var(--sans);margin:18px 0 5px}
 #hero-expense a {color:var(--cyan)}
 .command-panel p,.command-defects {color:#aabdc6;font-size:13px}
+#account-expenses-title {margin:18px 0 6px;font-size:14px}
+#account-expenses {list-style:none;margin:0;padding:0}
+#account-expenses li {display:flex;flex-wrap:wrap;justify-content:space-between;gap:4px 12px;padding:7px 0;border-top:1px solid var(--border);font-size:13px}
+#account-expenses li strong {overflow-wrap:anywhere}
+#account-expenses li span {font-variant-numeric:tabular-nums}
+#account-expenses a {color:var(--cyan);text-underline-offset:3px}
 .command-defects {border-top:1px solid #354953;margin-top:19px;padding-top:14px}
 .command-actions #orbit-journey {margin:0 0 10px}
 .command-actions .hero-scene-wrap {max-width:680px;margin:10px auto}

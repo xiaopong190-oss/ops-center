@@ -549,8 +549,8 @@ function startIsoAnimation() {
 
 const drill={focused:false,group:'receipt',filter:'',page:0};
 const detailHeads={freight:['货件号','店铺名称','分摊状态','实际分摊运费（CNY）','领星发货单','领星货件状态','收货结果'],receipt:['货件号','店铺名称','收货结果','申报','实发','已收','少收 / 超收'],transport:['货件号','店铺名称','领星运输状态','FBA 收货','已收件数','最近确认地点','目的仓','指定物流商'],expense:['货件号','店铺名称','费用状态','实际支出','待补项目','头程单价','计费重量 / 体积','实际物流费','代报关费','其他附加费','操作'],defect:['原始货件号','店铺','入账日期','账单金额','结算编号','交易行 ID'],partner:['货件号','店铺名称','物流商','配合情况','跟进记录']};
-function drillHref(group,filter=''){
-  return '#ledger?'+new URLSearchParams({group,filter,account:document.getElementById('filter-account').value||'all'});
+function drillHref(group,filter='',account=document.getElementById('filter-account').value||'all'){
+  return '#ledger?'+new URLSearchParams({group,filter,account});
 }
 function resultLink(label,group,filter=''){
   return '<a class="result-link" href="'+escHtml(drillHref(group,filter))+'">'+escHtml(label)+'</a>';
@@ -882,11 +882,46 @@ function renderTransportDistribution(rows) {
   }
   chart.innerHTML='<svg viewBox="0 0 240 240" aria-label="各运输状态占比"><circle class="orbit-guide" cx="120" cy="120" r="111"/><circle class="orbit-base" cx="120" cy="120" r="88"/>'+arcs.join('')+'<text x="120" y="125">'+rows.length+'</text><text class="orbit-unit" x="120" y="148">货件总数 / 票</text></svg><div class="orbit-legend">'+(legend.join('')||'暂无货件')+'</div>';
 }
+function renderAccountExpenses(rows) {
+  const selected=document.getElementById('filter-account').value;
+  const accounts=state.overview.accounts || [];
+  const byId=new Map(accounts.map(a=>[a.id,a]));
+  // Older published boards have a shop name and SID but no accountId.
+  const shopAccounts=new Map();
+  for(const account of accounts){
+    for(const shop of account.shops.split(',')){
+      shopAccounts.set(shop,shopAccounts.has(shop)?null:account.id);
+    }
+  }
+  const groups=new Map();
+  for(const row of rows){
+    const id=row.accountId || (selected!=='all' ? selected : shopAccounts.get(row.shop || row.sid)) || 'sid-'+row.sid;
+    if(!groups.has(id))groups.set(id,[]);
+    groups.get(id).push(row);
+  }
+  const label=id=>byId.get(id)?.shops.split(',').join(' / ') || id;
+  const shopFilter=document.getElementById('filter-logistics-shop');
+  const scope=(shopFilter && shopFilter.selectedIndex>0 ? shopFilter.selectedOptions[0].textContent+' · ' : '')+(selected==='all'?'全部账号':label(selected));
+  document.getElementById('receipt-scope').textContent=scope+' · '+rows.length+' 票货件';
+  document.getElementById('expense-scope').textContent=scope+' · 按货件汇总，各币种分别合计。';
+  const list=document.getElementById('account-expenses');
+  list.innerHTML=[...groups].sort(([a],[b])=>ledgerOrder.compare(label(a),label(b))).map(([id,items])=>{
+    const settled=items.filter(r=>r.total!=null);
+    const amounts=currencyTotals(settled,r=>r.total,1n);
+    const links=amounts.map(([currency,amount])=>{
+      const text=escHtml(currency+' '+amount);
+      if(!byId.has(id))return text;
+      return '<a href="'+escHtml(drillHref('expense','已核算 '+currency,id))+'">'+text+'</a>';
+    });
+    return '<li><strong>'+escHtml(label(id))+'</strong><span>'+settled.length+' / '+items.length+' 票已核算 · '+(links.join(' / ')||'暂无已核算金额')+'</span></li>';
+  }).join('')||'<li>暂无货件</li>';
+}
 function renderAccountResults() {
   const board = state.board;
   if (!board) return;
   const rows=board.rows;
   renderTransportDistribution(rows);
+  renderAccountExpenses(rows);
   const cards=[
     ['FREIGHT','头程待核','freight','待核头程'],
     ['TRANSIT','运输地点待确认','transport','地点待确认'],
@@ -1580,17 +1615,21 @@ async function openCarrierBindModal(legId) {
 /* =========================================================================
    Tab 2/3/4: 缺陷费与冲销、自动月结对账、物流商评级（保持既有 API 口径）
    ========================================================================= */
-function inboundFeeNet(rows) {
+function currencyTotals(rows,amountOf,sign) {
   const totals = new Map();
   for (const r of rows) {
-    const decimals = r.amount.split('.')[1]?.length || 0;
-    const sum = (totals.get(r.currency)?.sum || 0n) - BigInt(r.amount.replace('.',''));
+    const amount=amountOf(r);
+    const decimals = amount.split('.')[1]?.length || 0;
+    const sum = (totals.get(r.currency)?.sum || 0n) + sign*BigInt(amount.replace('.',''));
     totals.set(r.currency,{sum,decimals});
   }
   return [...totals].map(([currency,{sum,decimals}]) => {
     const digits = (sum < 0n ? -sum : sum).toString().padStart(decimals+1,'0');
-    return currency+' '+(sum<0n?'-':'')+(decimals?digits.slice(0,-decimals)+'.'+digits.slice(-decimals):digits);
-  }).join(' / ');
+    return [currency,(sum<0n?'-':'')+(decimals?digits.slice(0,-decimals)+'.'+digits.slice(-decimals):digits)];
+  });
+}
+function inboundFeeNet(rows) {
+  return currencyTotals(rows,r=>r.amount,-1n).map(parts=>parts.join(' ')).join(' / ');
 }
 function placementRows(){
   const account=document.getElementById('filter-account').value;

@@ -1,10 +1,11 @@
 import {randomUUID} from 'node:crypto';
 import {mkdir,readFile,readdir,rename,writeFile} from 'node:fs/promises';
 import {join} from 'node:path';
+import {claimAdvertisingDispatch,createAdvertisingOutbox} from './advertising-outbox.mjs';
 
 const tool='advertising_add_negative_keywords';
 const matchLimits={negativeExact:10,negativePhrase:4};
-const pending=new Set(['sending','approval','unknown','executed']);
+const pending=new Set(['queued','sending','approval','unknown','executed']);
 const rejected=new Set(['rejected','denied','failed','canceled','cancelled','expired']);
 const completed=new Set(['executed','success','succeeded','completed']);
 const uuid=/^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/i;
@@ -79,7 +80,7 @@ export function advertisingNegatives({directory,now,mcpWrite,approvalStatus,reso
   async function save(record){
     const dir=folder(record.target),temp=join(dir,randomUUID()+'.tmp');
     await mkdir(dir,{recursive:true,mode:0o700});
-    await writeFile(temp,JSON.stringify(record),{mode:0o600,flag:'wx'});
+    await writeFile(temp,JSON.stringify(record),{mode:0o600,flag:'wx',flush:true});
     await rename(temp,file(record.target,record.id));
     return record;
   }
@@ -122,11 +123,25 @@ export function advertisingNegatives({directory,now,mcpWrite,approvalStatus,reso
     if((await records(target)).some(item=>pending.has(item.status)&&overlaps(item)&&item.match===record.match&&
       item.terms.some(term=>selected.has(termKey(term)))))
       throw fail(409,'相同范围有相关词条正在审批或待核对，请先刷新提交记录');
-    await verifyGroup(target);
-    await change(record,'sending');
+    return change(record,'queued',{confirmedAt:new Date(now()).toISOString()});
+  }
+  async function dispatch(master,record){
+    if(now()-Date.parse(record.confirmedAt)>15*60_000)
+      return change(record,'blocked',{reason:'本地待同步已超过 15 分钟，请重新确认否词'});
+    try{
+      const target=await resolve(master,record.target);
+      await verifyGroup(target);
+    }catch(error){
+      const blocked=error.status>=400&&error.status<500&&error.status!==429;
+      return change(record,blocked?'blocked':'queued',{reason:blocked?error.message:'暂时无法核对领星广告组，稍后会重试',
+        nextAttemptAt:new Date(now()+30_000).toISOString()});
+    }
+    if(!mcpWrite)return change(record,'blocked',{reason:'本机未接入领星 MCP 否词写入'});
+    if(!await claimAdvertisingDispatch(file(record.target,record.id)))return record;
+    record=await change(record,'sending',{reason:'',nextAttemptAt:null});
     let reply;
     try{reply=await mcpWrite(tool,request(record));}
-    catch{return change(record,'unknown');}
+    catch{return change(record,'unknown',{reason:'提交结果不明确，系统不会重复提交，请核对领星记录'});}
     if(uuid.test(reply?.approval_ref??''))return change(record,'approval',{approvalRef:reply.approval_ref});
     return settle(record,reply)??change(record,'unknown');
   }
@@ -139,7 +154,15 @@ export function advertisingNegatives({directory,now,mcpWrite,approvalStatus,reso
     if(completed.has(execution))return settle(record,reply)??change(record,'executed');
     return record;
   }
+  const tick=createAdvertisingOutbox(join(directory,'advertising-negative-keywords'),{now,
+    canReconcile:record=>Boolean(record.approvalRef)&&['approval','executed','unknown'].includes(record.status),
+    process:(master,record)=>locked(record.target,async()=>{
+      const previous=await load(record.target,record.id);
+      if(previous.status==='queued')return dispatch(master,previous);
+      return refresh(previous);
+    })});
   return {
+    tick,
     async handle(req,url,send,master,origin){
       const match=url.pathname.match(/^\/api\/advertising\/negatives(?:\/(preview|confirm|status))?$/);
       if(!match)return false;
@@ -159,7 +182,7 @@ export function advertisingNegatives({directory,now,mcpWrite,approvalStatus,reso
         if(!p||typeof p!=='object'||typeof p.group!=='string'||!p.group)
           throw fail(400,'请从关键词报表行选择所属广告组');
         if(!mcpWrite)throw fail(503,'当前系统未接入领星 MCP 否词写入');
-        const target=await resolve(master,p);
+        const target=await resolve(master,p,{localOnly:action==='confirm'||!action});
         if(!action)return respond(200,{records:(await records(target)).filter(r=>r.target.group===target.group).slice(0,8).map(publicRecord)});
         if(action==='preview'){
           const terms=keywordItems(p),names=await verifyGroup(target);

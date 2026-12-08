@@ -1,4 +1,5 @@
-import {readAdvertising,readAdvertisingSummary} from './advertising-report.mjs';
+import {readAdvertisingSummary} from './advertising-report.mjs';
+import {createAdvertisingReports} from './advertising-report-cache.mjs';
 import {advertisingManagement} from './advertising-management.mjs';
 import {keywordEvidence} from './advertising-keyword-evidence.mjs';
 import {alertEvidence} from './advertising-alert-evidence.mjs';
@@ -41,9 +42,11 @@ systemFiles.add('advertising-review-model.mjs');
 systemFiles.add('tracker-trends.mjs');
 systemFiles.add('tracker-intelligence.mjs');
 export function service({directory,providers=connections(),client=providers.source,demo=false,loadModel,trackerClock,orderClock,orderPause,
-  warehouseDirectory=process.env.WAREHOUSE_DATA_DIR,warehouseSource,warehouseOrders,warehouseNow,enableWarehouseScheduler=true}) {
+  warehouseDirectory=process.env.WAREHOUSE_DATA_DIR,warehouseSource,warehouseOrders,warehouseNow,enableWarehouseScheduler=true,
+  enableAdvertisingOutbox=true}) {
   const logistics=createLogisticsRouter({directory,client:providers?.source?.report ? providers.source : client,providers,demo});
-  const advertising=advertisingManagement({directory,providers,client,demo});
+  const adReports=createAdvertisingReports({directory,client});
+  const advertising=advertisingManagement({directory,providers,client,demo,readReport:(master,_client,scope)=>adReports.get(master,scope)});
   const keywords=keywordEvidence({client,demo});
   const alerts=alertEvidence({client,demo});
   const readTrackerOnce=trackerReads();
@@ -282,7 +285,7 @@ export function service({directory,providers=connections(),client=providers.sour
       }
       if(path==='/api/advertising/report' && req.method==='GET'){
         if(req.headers['sec-fetch-site']==='cross-site') return send(403,{error:'需要同源请求'});
-        try {return send(200,await readAdvertising(published,client,Object.fromEntries(url.searchParams)));}
+        try {return send(200,await adReports.get(published,Object.fromEntries(url.searchParams),{force:url.searchParams.get('refresh')==='1'}));}
         catch(e){return send(e.status===422?422:502,{error:e.message});}
       }
       if(await orders.handle(req,path,send))return;
@@ -431,6 +434,16 @@ export function service({directory,providers=connections(),client=providers.sour
   });
   server.once('listening',()=>initialize().then(()=>orders.start()).catch(error=>console.error('共享数据初始化失败',error.message)));
   server.once('close',()=>{orders.close();logistics.close();});
+  if(!demo)server.once('listening',()=>{
+    const timer=setInterval(()=>adReports.refreshRecent(published),60_000);
+    timer.unref();
+    server.once('close',()=>clearInterval(timer));
+  });
+  if(!demo&&enableAdvertisingOutbox)server.once('listening',()=>{
+    const timer=setInterval(()=>advertising.tick(published).catch(()=>console.error('广告本地同步队列暂不可用')),5_000);
+    timer.unref();
+    server.once('close',()=>clearInterval(timer));
+  });
   if(abaSchedule)server.once('listening',()=>{
     const tick=()=>abaSchedule.tick().catch(()=>console.error('西柚 ABA 周报同步状态读取或保存失败'));
     const timer=setInterval(tick,15*60_000),startup=setTimeout(tick,2500);

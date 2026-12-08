@@ -1,14 +1,64 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {mkdtemp,rm} from 'node:fs/promises';
+import {mkdtemp,readFile,rm} from 'node:fs/promises';
+import {once} from 'node:events';
 import {tmpdir} from 'node:os';
 import {join} from 'node:path';
 import {Readable} from 'node:stream';
+import {setTimeout as pause} from 'node:timers/promises';
 import {advertisingManagement,mcpUpdateRequest,updateRequest} from './shared/advertising-management.mjs';
+import {service as createService} from './shared/server.mjs';
 
 const site='http://127.0.0.1:4194';
 const target={sid:'1',profile:'8',campaign:'19',group:'',start:'2026-11-01',end:'2026-11-30',basis:'keyword'};
 const master={mode:'live',shops:[{sid:'1',name:'测试店铺',currency:'USD'}]};
+
+test('4194 服务的定时任务处理已确认的本地记录，HTTP 状态从待同步变成回读一致',async t=>{
+  const directory=await mkdtemp(join(tmpdir(),'ad-outbox-http-'));
+  const body={...target,channel:'mcp'};
+  let id,budget=10,sends=0;
+  const client={
+    async business(tool){
+      if(tool==='ad_auth_shops')return [{sid:1,profile_id:8}];
+      assert.equal(tool,'ad_campaign_report');
+      return {recordsFiltered:1,data:[{profile_id:8,campaign_id:19,name:'测试活动',daily_budget:budget,state:'enabled'}]};
+    },
+    async writeAdvertising(tool,params){
+      assert.equal(tool,'put_campaigns_sp');
+      const record=JSON.parse(await readFile(join(directory,'advertising-changes','1-8-19-0',id+'.json'),'utf8'));
+      assert.equal(record.status,'sending');
+      assert.ok(record.confirmedAt);
+      budget=Number(params.api_params.campaigns[0].budget.budget);
+      sends++;
+      return {success:true,apiResult:[{campaignId:19,code:'SUCCESS'}]};
+    }
+  };
+  const server=createService({directory,client,providers:{source:client},loadModel:async()=>({...master,from:target.start,to:target.end,rows:[]})});
+  server.listen(0,'127.0.0.1');
+  await once(server,'listening');
+  t.after(async()=>{const closed=once(server,'close');server.close();await closed;await rm(directory,{recursive:true,force:true});});
+  const origin='http://127.0.0.1:'+server.address().port;
+  const endpoint=origin+'/api/advertising/manage/';
+  const post=async (path,payload)=>{
+    const response=await fetch(endpoint+path,{method:'POST',headers:{origin,'Content-Type':'application/json'},body:JSON.stringify({...body,...payload})});
+    assert.equal(response.status,200);
+    return (await response.json()).record;
+  };
+  id=(await post('preview',{field:'budget',value:12})).id;
+  assert.equal((await post('confirm',{id,confirmed:true})).status,'queued');
+  assert.equal(sends,0);
+  const deadline=Date.now()+9000;
+  let record;
+  while(Date.now()<deadline&&record?.status!=='readback'){
+    await pause(250);
+    const status=await fetch(endpoint+'status?'+new URLSearchParams(body));
+    assert.equal(status.status,200);
+    [record]=(await status.json()).local;
+  }
+  assert.equal(record.status,'readback');
+  assert.equal(sends,1);
+  assert.equal((await post('confirm',{id,confirmed:true})).status,'readback');
+});
 
 test('SP 广告操作串联双源历史、AI 复盘、预览、人工确认和回读，确认重试不重复写入',async t=>{
   const dir=await mkdtemp(join(tmpdir(),'ad-management-'));
@@ -45,7 +95,8 @@ test('SP 广告操作串联双源历史、AI 复盘、预览、人工确认和�
     assert.doesNotMatch(input,/unrelated/);
     return {model:'fixture',text:'{"summary":"测试理由","verification":"记录复核","field":"budget","value":12}'};
   }};
-  const service=advertisingManagement({directory:dir,providers,client,now:()=>Date.parse('2026-12-04T15:00:00Z')});
+  const setup=()=>advertisingManagement({directory:dir,providers,client,now:()=>Date.parse('2026-12-04T15:00:00Z')});
+  let service=setup();
   async function run(action,params=target,origin=site){
     const req=Readable.from([Buffer.from(JSON.stringify(params))]);
     req.method=action?'POST':'GET';
@@ -68,16 +119,24 @@ test('SP 广告操作串联双源历史、AI 复盘、预览、人工确认和�
   assert.equal((await run('confirm',{...input,confirmed:false})).status,400);
   assert.equal((await run('confirm',input,'https://elsewhere.example')).status,403);
   value=11;
-  assert.equal((await run('confirm',input)).status,409);
+  assert.equal((await run('confirm',input)).body.record.status,'queued');
+  assert.equal(writeCount,0);
+  service=setup();
+  await service.tick(master);
+  assert.equal((await run('confirm',input)).body.record.status,'blocked');
   assert.equal(writeCount,0);
   value=10;uncertain=true;
-  const result=await run('confirm',input);
-  assert.equal(result.body.record.status,'unknown');
-  assert.equal((await run('confirm',input)).body.record.status,'unknown');
+  const next=(await run('preview',{...target,field:'budget',value:12})).body.record;
+  const confirmed={...input,id:next.id};
+  assert.equal((await run('confirm',confirmed)).body.record.status,'queued');
+  assert.equal(writeCount,0);
+  await Promise.all([service.tick(master),service.tick(master)]);
+  assert.equal((await run('confirm',confirmed)).body.record.status,'unknown');
+  await service.tick(master);
   assert.equal(writeCount,1);
   value=12;
-  assert.equal((await run('reconcile',input)).body.record.status,'readback');
-  assert.equal((await run('')).body.local[0].status,'readback');
+  assert.equal((await run('reconcile',confirmed)).body.record.status,'readback');
+  assert.equal((await run('')).body.local.find(row=>row.id===next.id).status,'readback');
 });
 
 test('广告组与广告位的更新字段保持各自层级，保留其它已知广告位',()=>{
@@ -145,6 +204,9 @@ test('活动 MCP 广告位调整只提交所选位置，审批和回读可重复
   assert.deepEqual([staged.body.record.before,staged.body.record.after],[10,20]);
   assert.equal(writes,0);
   const input={id:staged.body.record.id,confirmed:true};
+  assert.equal((await call('confirm',input)).body.record.status,'queued');
+  assert.equal(writes,0);
+  await service.tick(master);
   const submitted=await call('confirm',input);
   assert.equal(submitted.body.record.status,'approval');
   assert.doesNotMatch(JSON.stringify(submitted),new RegExp(ref));
@@ -223,6 +285,8 @@ test('活动内广告组目录隔离账号和父活动，AI 建议与 MCP 写入
   const preview=(await call('preview',{group:'29',field:'name',value:'新版测试组'})).body.record;
   assert.equal(writes,0);
   assert.equal((await call('confirm',{group:'30',id:preview.id,confirmed:true})).status,404);
+  assert.equal((await call('confirm',{group:'29',id:preview.id,confirmed:true})).body.record.status,'queued');
+  await service.tick(master);
   assert.equal((await call('confirm',{group:'29',id:preview.id,confirmed:true})).body.record.status,'readback');
   assert.equal(writes,1);
   assert.equal((await call('groups')).body.groups[0].name,'新版测试组');

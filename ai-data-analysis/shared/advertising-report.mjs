@@ -37,10 +37,15 @@ async function report(call, profile, start, end, keyword, firstPage) {
   }
   throw Error('广告报表分页不完整，请缩短日期范围');
 }
-export async function readAdvertising(master,client,{sid,start,end,basis},now=Date.now) {
+export function advertisingShop(master,{sid,start,end,basis}) {
   const shop=master.shops?.find(s=>String(s.sid)===sid);
   if (!shop || !date(start) || !date(end) || start>end || Date.parse(end)-Date.parse(start)>90*86400000 || !['product','keyword'].includes(basis))
     throw Object.assign(Error('请核对店铺、日期（最多 91 天）与报表口径'),{status:422});
+  return shop;
+}
+
+export async function readAdvertising(master,client,{sid,start,end,basis},now=Date.now) {
+  const shop=advertisingShop(master,{sid,start,end,basis});
   const keyword=basis==='keyword';
   const result={sid,start,end,basis,currency:shop.currency,rows:[]};
   if (master.mode==='demo') {

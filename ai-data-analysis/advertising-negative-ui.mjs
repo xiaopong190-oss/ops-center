@@ -3,8 +3,8 @@ import {termCandidates,thresholds} from './advertising-keyword-analysis.mjs';
 const escape=value=>String(value??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 const matchNames={negativeExact:'精准否定',negativePhrase:'词组否定'};
 const levelNames={group:'广告组',campaign:'广告活动'};
-const statuses={preview:'等待确认',sending:'提交状态待核对',approval:'等待领星审批或执行',unknown:'结果待核对',
-  executed:'领星执行完成 · 逐词回执待核对',created:'领星返回创建成功',partial:'部分创建成功',rejected:'领星未创建'};
+const statuses={preview:'等待确认',queued:'已保存到本机 · 待自动同步',sending:'正在提交领星',approval:'等待领星审批或执行',unknown:'结果待核对',
+  executed:'领星执行完成 · 逐词回执待核对',created:'领星返回创建成功',partial:'部分创建成功',rejected:'领星未创建',blocked:'需要重新确认'};
 const canRefresh=new Set(['sending','approval','unknown','executed']);
 const number=(value,digits=0)=>Number.isFinite(value)?value.toLocaleString('zh-CN',{maximumFractionDigits:digits}):'—';
 const endpoint='/api/advertising/negatives';
@@ -114,27 +114,33 @@ export function openNegativeEditor(target,seed=''){
           `<small>${result.status==='created'?'已创建 · '+escape(result.targetId):
             result.status==='rejected'?'未创建 '+escape(result.code):'待核对'}</small>`:''}</li>`;
       }).join('')}</ul>
-      ${draft?`<label class="negative-ack"><input type="checkbox" data-ack> 我确认在${verb}添加上述已启用的否定关键词。</label>
-        <button class="primary" type="button" data-confirm disabled>确认写入领星</button>`:
+      ${draft?`<label class="negative-ack"><input type="checkbox" data-ack> 我确认在${verb}添加上述已启用的否定关键词。记录先保存到本机，再自动同步领星。</label>
+        <button class="primary" type="button" data-confirm disabled>确认保存并自动同步</button>`:
         canRefresh.has(record.status)?`<p class="sub">可刷新查询；结果待核对时请先检查领星记录。</p>
         <button type="button" data-refresh>刷新提交状态</button>
-        ${record.status==='approval'?'<a href="https://erp.lingxing.com/" target="_blank" rel="noopener">打开领星 ERP ↗</a>':''}`:''}</section>`;
+        ${record.status==='approval'?'<a href="https://erp.lingxing.com/" target="_blank" rel="noopener">打开领星 ERP ↗</a>':''}`:''}
+      ${draft?'':`<p class="sub">本地记录 ${escape(record.id)} · ${escape(record.updatedAt)}</p>`}
+      ${record.reason?`<p role="status">${escape(record.reason)}</p>`:''}</section>`;
     const confirm=find('[data-confirm]');
     if(confirm){
       find('[data-ack]').onchange=event=>{confirm.disabled=!event.target.checked;};
       confirm.onclick=()=>run(async()=>{
         const result=await post('confirm',{id:record.id,confirmed:true});
         record=result.record;renderRecord();loadRecent();
-      },'正在提交到领星…');
+      },'正在保存本地同步记录…');
     }
     if(find('[data-refresh]'))find('[data-refresh]').onclick=()=>run(async()=>{
       record=(await post('status',{id:record.id})).record;renderRecord();loadRecent();
     },'正在查询领星审批和执行结果…');
   }
+  let recentRecords=[],polling=false;
   async function loadRecent(){
     try{
       const result=await getJSON(endpoint+'?'+new URLSearchParams(scope));
-      if(!dialog.isConnected)return;
+      if(!dialog.isConnected||JSON.stringify(recentRecords)===JSON.stringify(result.records))return;
+      recentRecords=result.records;
+      const updated=record&&result.records.find(item=>item.id===record.id);
+      if(updated&&JSON.stringify(updated)!==JSON.stringify(record)){record=updated;renderRecord();}
       recent.hidden=!result.records.length;
       recent.innerHTML=`<details><summary>最近的否词提交</summary><ul class="negative-recent">${result.records.map((item,index)=>
         `<li><button type="button" class="link" data-record="${index}">${escape(statuses[item.status])} · ${item.terms.length} 条 · ${levelNames[item.level]}级</button></li>`).join('')}</ul></details>`;
@@ -159,4 +165,10 @@ export function openNegativeEditor(target,seed=''){
     },'正在核对领星活动与广告组…').then(()=>find('[data-ack]')?.focus());
   };
   loadRecent();
+  const timer=setInterval(async()=>{
+    if(polling||working||!recentRecords.some(item=>item.status==='queued'||canRefresh.has(item.status)))return;
+    polling=true;
+    try{await loadRecent();}finally{polling=false;}
+  },5000);
+  dialog.addEventListener('close',()=>clearInterval(timer),{once:true});
 }

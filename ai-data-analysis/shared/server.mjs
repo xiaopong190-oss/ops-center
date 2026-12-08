@@ -193,9 +193,9 @@ export function service({directory,providers=connections(),client=providers.sour
   }
 
   function trackerMeta(master){
-    const {shops,mode,dataset,transport,from,to,syncedAt,error,syncError}=master;
+    const {shops,mode,dataset,transport,from,to,syncedAt,orderSyncedAt,error,syncError}=master;
     const operatorNames=[...new Set([...(master.products||[]),...(master.rows||[])].map(row=>row.operatorName).filter(Boolean))];
-    return {shops,mode,dataset,transport,from,to,syncedAt,error,syncError,operatorNames,trackerScoped:true,
+    return {shops,mode,dataset,transport,from,to,syncedAt,orderSyncedAt,error,syncError,operatorNames,trackerScoped:true,
       trackerShared:!demo,trackerReports:master.trackerReports,trackerImports:demo?master.trackerImports:undefined};
   }
   function productMetadata(row) {

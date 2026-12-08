@@ -832,7 +832,7 @@ function save(id,patch){
   const stamp=new Date().toISOString();
   if(db&&patch.lingxingUpdate)return db.doc('links/'+id).update({...patch,updatedAt:stamp});
   state.links[i]=norm(id,merge(state.links[i],Object.assign({},patch,{updatedAt:stamp})));
-  render(true);
+  render();
   if(db)db.doc('links/'+id).update(Object.assign({},patch,{updatedAt:stamp})).catch(writeErr);
 }
 function saveShip(id,patch){
@@ -985,6 +985,7 @@ async function syncAllTracked(){
   }finally{batchRunning=false;render(true);}
 }
 function syncLink(selection,background=false,l=current(filtered()),refresh=false){
+  if(window.trackerCloudOperations)return Promise.resolve();
   if(!l?.sid||window.productFocus?.asinUnique===false)return;
   selection??=reportSelection(l);
   const active=linkRuns.get(l.id),scope=syncScope(l),request=reportKey(l,selection);
@@ -1120,7 +1121,7 @@ function header(){
   const scopeLabel=canSummarize?'大盘范围':'焦点商品';
   const product=`<label class="fld track-sku">${scopeLabel}<select class="in" aria-label="${scopeLabel}" data-orbit-product ${list.length?'':'disabled'}>${canSummarize?'<option value="">当前筛选汇总</option>':''}${list.length?list.map(x=>`<option value="${esc(x.id)}" ${selected===x.id?'selected':''}>${esc(x.sku+' · '+(x.site||x.store))}</option>`).join(''):'<option>没有符合条件的商品</option>'}</select></label>`;
   const add=window.publishedSnapshotReadonly?'':'<button class="btn" data-act="add-open">新增链接</button>';
-  return `<header class="track-shell"><div class="track-shell-top"><h1>新品跟踪</h1><div class="controls">${storage}${add}</div></div>
+  return `${window.trackerCloudOperations?'<p role="status" class="tracker-save-status">领星数据只读 · 运营信息保存到本系统 · '+esc(window.trackerSaveStatus||'正在读取本机保存状态')+'</p>':''}<header class="track-shell"><div class="track-shell-top"><h1>新品跟踪</h1><div class="controls">${storage}${add}</div></div>
     <div class="track-filter"><div class="controls" data-ui-fields>${filters}${product}</div>${syncControl(canSummarize&&selected?list.find(link=>link.id===selected):l,!canSummarize||Boolean(selected))}</div>${nav}</header>`;
 }
 
@@ -1364,10 +1365,22 @@ const trackerSections={
 function reportListingUrl(l,report){
   return Array.isArray(report?.asins)?report.asins.find(row=>String(row.sid)===String(l.sid)&&row.asin===l.asin&&linkAsin(row.amazon_url)===l.asin)?.amazon_url:'';
 }
+function cachedProductPanel(l){
+  const rows=(window.trackerProductRows?.(l)||[]).filter(r=>String(r.sid)===String(l.sid)&&r.asin===l.asin);
+  const products=(window.systemData?.products||[]).filter(r=>String(r.sid)===String(l.sid)&&r.asin===l.asin);
+  const status=window.trackerProductStatus?.(l);
+  const stamp=window.systemData?.orderSyncedAt||window.systemData?.syncedAt;
+  const value=v=>v==null||v===''||!Number.isFinite(Number(v))?'待核':Number(v).toFixed(2);
+  const skus=[...new Set([...products,...rows].map(r=>r.sku).filter(Boolean))];
+  return '<section class="panel cached-product" aria-label="本机历史领星缓存"><h2>'+esc(l.asin)+' · 历史领星缓存</h2><p>'+esc(products[0]?.name||products[0]?.productName||l.name||'')+'</p><p>'+esc(l.store||l.sid)+' · SKU '+esc(skus.join(' / ')||'待匹配')+'</p>'+reportTime(stamp)+
+    '<p class="hint">已有商品与订单缓存，可继续填写运营信息。这里只展示已缓存字段；广告、库存、完整经营报表未取数的项目保持待核，缓存读取不会更新领星成功时间。</p>'+
+    (status?'<p role="status">'+esc(status)+'</p>':'')+
+    '<div style="overflow-x:auto"><table><thead><tr><th>订单 / 日期</th><th>SKU</th><th>数量</th><th>币种</th><th>销售额</th><th>领星毛利</th></tr></thead><tbody>'+rows.map(r=>'<tr><td>'+esc(r.orderId||'')+' / '+esc(r.date||'')+'</td><td>'+esc(r.sku||'')+'</td><td>'+esc(r.quantity??'待核')+'</td><td>'+esc(r.orderCurrency||'待核')+'</td><td>'+esc(value(r.sales))+'</td><td>'+esc(value(r.profit))+'</td></tr>').join('')+'</tbody></table></div><p>缓存商品 '+products.length+' 条 · 订单商品行 '+rows.length+' 条'+(!rows.length?' · 当前缓存范围无匹配订单，不能据此判定全周期零订单':'')+'</p><button class="btn" data-act="view" data-v="perf">查看完整经营数据</button></section>';
+}
 function sourcePanel(l,view){
   if(!window.trackerSourceMode)return '';
   const snap=syncedReport(l),all=view==='360';
-  if(!snap?.metrics?.report)return '<section class="panel"><p class="hint">在经营数据 Tab 同步后，这里会显示同一份领星报表。</p><button class="btn" data-act="view" data-v="perf">打开经营数据</button></section>';
+  if(!snap?.metrics?.report)return cachedProductPanel(l);
   const report=snap.metrics.report,modules=snap.modules||{};
   const parents=Array.isArray(report.parent_asins)?report.parent_asins.filter(row=>String(row.sid)===String(l.sid)&&specifiedAsin({asin:row.parent_asin})).map(row=>row.parent_asin):[];
   const fieldValue=key=>{
@@ -2563,7 +2576,7 @@ app.addEventListener('submit',e=>{
    To move to a real backend, replace localDb() with an adapter that keeps this surface. */
 const sharedBootstrap=window.systemData?.trackerShared??
   (window.systemData?.trackerScoped===true&&Array.isArray(window.systemData.trackerReports));
-const SHARED=window.trackerSourceMode==='live'&&sharedBootstrap&&!window.publishedSnapshotReadonly&&!window.systemActor?.restricted;
+const SHARED=window.trackerCloudOperations||window.trackerSourceMode==='live'&&sharedBootstrap&&!window.publishedSnapshotReadonly&&!window.systemActor?.restricted;
 const LOCAL=!SHARED&&!window.publishedSnapshotReadonly&&!(window.claude&&window.claude.use);
 function localDb(){
   const dataset=window.systemData?.dataset||window.trackerSourceMode;
@@ -2604,14 +2617,17 @@ function localDb(){
 }
 async function sharedTrackerDb(){
   const endpoint='/api/tracker/documents';
-  let docs={},serial=Promise.resolve();
+  let docs={},serial=Promise.resolve(),revision=0;
   const listeners=new Map(),changes=typeof BroadcastChannel==='function'?new BroadcastChannel('shared-new-product-tracker'):null;
   const update=async mutation=>{
-    const response=await fetch(endpoint,mutation?{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(mutation)}:{cache:'no-store'});
-    if(!response.ok)throw Error('共享登记读取或保存失败');
+    const outgoing=mutation&&window.trackerCloudOperations?{...mutation,id:crypto.randomUUID(),revision}:mutation;
+    const response=await fetch(endpoint,mutation?{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(outgoing)}:{cache:'no-store'});
+    if(!response.ok){window.trackerSaveStatus='保存失败，请重新读取后再保存';throw Error('共享登记读取或保存失败');}
     const result=await response.json();
     if(!result.docs||!Array.isArray(result.status))throw Error('共享登记响应不完整');
     docs=result.docs;
+    revision=result.revision??revision;
+    if(window.trackerCloudOperations)window.trackerSaveStatus=result.sync?.error|| (result.sync?.pending?'云端已暂存 '+result.sync.pending+' 项，等待本机保存':'本机已保存 · '+(result.sync?.localSavedAt||''));
     if(Array.isArray(result.trackerReports))window.systemData.trackerReports=result.trackerReports;
     scheduleStatus.clear();
     for(const status of result.status)scheduleStatus.set(status.id,status);
@@ -2627,7 +2643,7 @@ async function sharedTrackerDb(){
   await queue();
   let legacy;
   try{if(!localStorage.getItem(key+'-migrated'))legacy=localStorage.getItem(key);}catch{}
-  if(legacy){
+  if(legacy&&!window.trackerCloudOperations){
     try{
       await queue({op:'migrate',docs:JSON.parse(legacy)});
       try{localStorage.setItem(key+'-migrated','1');}catch{}
@@ -2636,7 +2652,7 @@ async function sharedTrackerDb(){
   const refresh=()=>queue().catch(()=>toast('共享登记刷新失败，保留上次数据'));
   if(changes)changes.onmessage=refresh;
   document.addEventListener('visibilitychange',()=>{if(!document.hidden)refresh();});
-  setInterval(()=>{if(!document.hidden)refresh();},60000);
+  setInterval(()=>{if(!document.hidden)refresh();},window.trackerCloudOperations?5000:60000);
   return {collection:name=>({onSnapshot:cb=>{
     const fire=()=>cb({docs:Object.entries(docs).filter(([path])=>path.startsWith(name+'/')).map(([path,value])=>({id:path.slice(name.length+1),exists:true,data:()=>value}))});
     listeners.set(name,fire);queueMicrotask(fire);return()=>listeners.delete(name);

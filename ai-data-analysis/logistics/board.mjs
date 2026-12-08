@@ -14,10 +14,10 @@ export function fulfillmentBoard(store, account) {
   const {items}=store.listShipments({account,limit:-1});
   const notes=new Map(store.db.prepare('SELECT * FROM shipment_followups').all().map(n=>[n.sid+':'+n.fba_shipment_id,n]));
   const fees=listInboundFees(store).filter(f=>!account || account==='all' || f.account_id===account);
-  const shops=new Map(store.db.prepare('SELECT sid,shop_name,account_id FROM logistics_accounts').all().map(s=>[s.sid,s]));
+  const shops=new Map(store.db.prepare('SELECT sid,shop_name FROM logistics_accounts').all().map(s=>[s.sid,s.shop_name]));
   const rows=items.map(s=>{
     const note=notes.get(s.sid+':'+s.fbaShipmentId);
-    return {sid:s.sid,shop:shops.get(s.sid)?.shop_name,accountId:shops.get(s.sid)?.account_id??'sid-'+s.sid,id:s.fbaShipmentId,status:s.sourceStatus,fc:s.destFc,updated:s.sourceUpdatedAt,anomaly:['delayed','overdue'].includes(s.arrival?.status),blocked:s.settlementBlocked,receipt:s.receipt?.status||'数量待核',
+    return {sid:s.sid,shop:shops.get(s.sid),id:s.fbaShipmentId,status:s.sourceStatus,fc:s.destFc,updated:s.sourceUpdatedAt,anomaly:['delayed','overdue'].includes(s.arrival?.status),blocked:s.settlementBlocked,receipt:s.receipt?.status||'数量待核',
       declared:s.receipt?.declared,received:s.receipt?.received,shipped:s.receipt?.shipped,short:s.receipt?.short,excess:s.receipt?.excess,
       expense:s.expense,currency:s.expense.currency,total:s.expense.total,missing:s.expense.missing,
       legs:s.legs.map(l=>({id:l.id,shipmentSn:l.shipmentSn,source:l.sourceCarrierName||l.sourceCarrierId,

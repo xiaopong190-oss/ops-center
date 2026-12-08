@@ -70,15 +70,15 @@
     <!-- Tab 1: 立体履约工作台 -->
     <section class="tab-panel" id="panel-fulfillment" role="tabpanel" aria-labelledby="tab-fulfillment">
       <section class="hero-stage" id="hero-stage" aria-label="物流指挥中心">
-        <div class="command-heading"><div><small>OPERATIONS OVERVIEW</small><h2 id="hero-shipment-id">物流指挥中心</h2></div><label>账号 <select id="filter-account" aria-label="按账号筛选"><option value="all">全部账号</option></select></label></div>
+        <div class="command-heading"><div><small>OPERATIONS OVERVIEW</small><h2 id="hero-shipment-id">物流指挥中心</h2></div><label>账号 <select id="filter-account" aria-label="按账号筛选"><option value="all">全部账号</option></select></label><label id="site-scope-control" hidden>站点 <select id="filter-account-site" aria-label="按账号内站点筛选"><option value="">全部站点</option></select></label></div>
         <section class="module-summary" aria-label="工作台各页概况"><h3>各页概况</h3><div id="module-summary-grid"></div></section>
         <section class="orbit-overview">
           <small>TRANSPORT DISTRIBUTION</small><h3>运输状态分布</h3>
           <div id="orbit-distribution" class="orbit-distribution" aria-label="运输状态分布">正在读取台账…</div>
         </section>
         <div class="command-cards" id="command-cards"></div>
-        <section class="command-panel"><small>RECEIVING PROFILE</small><h3>收货结果分布</h3><div id="receipt-bars"></div></section>
-        <section class="command-panel"><small>EXPENSE RECONCILIATION</small><h3>已核算实际支出</h3><div id="hero-expense"></div><p>按货件汇总，各币种分别合计。</p><div class="command-defects">亚马逊净缺陷费 <span id="hero-defect-summary"></span></div></section>
+        <section class="command-panel"><small>RECEIVING PROFILE</small><h3>收货结果分布</h3><p id="receipt-scope"></p><div id="receipt-bars"></div></section>
+        <section class="command-panel"><small>EXPENSE RECONCILIATION</small><h3>已核算实际支出</h3><div id="hero-expense"></div><p id="expense-scope"></p><div class="command-defects">亚马逊净缺陷费 <span id="hero-defect-summary"></span></div></section>
         <div class="command-actions">
           <details id="orbit-journey"><summary>查看当前货件的履约节点</summary>
         <div class="hero-scene-wrap" id="hero-tilt-target">

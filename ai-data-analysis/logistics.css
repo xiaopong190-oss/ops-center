@@ -329,7 +329,7 @@ a:hover {
 .orbit-legend i {width:9px;height:9px;border-radius:2px}
 .orbit-legend b {margin-left:auto;font-family:var(--sans)}
 .command-heading,.command-actions {grid-column:1/-1}
-.command-heading {display:flex;align-items:center;justify-content:space-between;gap:14px}
+.command-heading {display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:14px}
 .command-heading h2 {font-size:clamp(24px,3vw,42px);margin:3px 0 0;color:#eef8f6}
 .command-heading label {color:var(--muted)}
 .command-heading select {max-width:220px;background:var(--surface);border:1px solid #35505a;border-radius:5px;color:#e1eeeb;padding:7px}
@@ -356,6 +356,7 @@ button,input,select,textarea {font-family:var(--sans);font-variant-numeric:tabul
 #hero-expense {font:650 clamp(20px,2.3vw,35px)/1.35 var(--sans);margin:18px 0 5px}
 #hero-expense a {color:var(--cyan)}
 .command-panel p,.command-defects {color:#aabdc6;font-size:13px}
+.command-heading [hidden] {display:none}
 .command-defects {border-top:1px solid #354953;margin-top:19px;padding-top:14px}
 .command-actions #orbit-journey {margin:0 0 10px}
 .command-actions .hero-scene-wrap {max-width:680px;margin:10px auto}

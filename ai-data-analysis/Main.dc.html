@@ -646,7 +646,7 @@ class Component extends DCLogic {
       id:r.orderId,provider:r.provider,shop:shopOptions.find(s=>s.sid===r.sid)?.label||r.sid,
       status:r.monitorStatus==='completed'?'已满3个月 · 停止监测':r.syncStatus==='error'?'同步失败':r.syncStatus==='incomplete'?'费用不完整':'每周监测中',
       attempt:r.lastAttemptAt||(r.lastSuccessAt?'旧记录未提供尝试时间':'尚未尝试'),completed:r.lastCompletedAt||(r.lastSuccessAt?'旧记录未提供完成时间':'尚未完成'),financial:r.financialFetchedAt||(r.lastSuccessAt?'旧记录未提供财务读取时间':'尚无完整快照'),afterSales:r.afterSalesFetchedAt||(r.lastSuccessAt?'旧记录未提供售后读取时间':'尚无完整快照'),version:r.dataVersion||(r.lastSuccessAt?'旧记录未提供版本号':'无'),last:r.lastSuccessAt||'尚未同步成功',next:r.nextCheckAt||'已停止',expires:r.expiresAt,
-      health:'连续失败 '+(r.consecutiveFailures||0)+' 次'+(r.needsAttention?' · 需要处理':'')+' · 费用修改 '+(r.feeHistory?.length||0)+' 次 · '+(source.orderReconciliation?.issues?.some(i=>i.key===r.sid+':'+r.orderId&&i.code!=='sync_pending')?'对账异常':'核算口径一致'),
+      health:'连续失败 '+(r.consecutiveFailures||0)+' 次'+(r.needsAttention?' · 需要处理':'')+' · 费用修改 '+(r.feeHistory?.length||0)+' 次 · '+(!hasSnapshot(r)?'无可用快照，金额待核':!source.orderReconciliation?'按成功快照核算，服务端对账待确认':source.orderReconciliation.issues?.some(i=>i.key===r.sid+':'+r.orderId&&i.code!=='sync_pending')?'对账异常':'核算口径一致'),
       error:r.error||'',hasError:!!r.error,canRetry:r.monitorStatus!=='completed',
       returnLabel:afterSaleLabel(r),
       retry:()=>this.retryRegisteredOrder(r)

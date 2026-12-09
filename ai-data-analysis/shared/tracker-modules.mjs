@@ -30,6 +30,44 @@ export async function loadTrackerShipments(call,{sid,field,value,end}){
       r.actual_delivered_at||r.signed_at||timeFor('DELIVERED'),r.first_received_at||timeFor('RECEIVING'),r.putaway_at]);
   });
 }
+async function loadTrialCosts(call,{sid,asin,msku,byAsin,start,end,currency}){
+  const fields={cogs:'purchaseCostsTotal',head:'logisticsCostsTotal',fba:'fbaFees'};
+  const fees=Object.fromEntries(Object.keys(fields).map(key=>[key,{amount:0,units:0}]));
+  const seen=new Set();
+  let orderUnits=0;
+  for(let offset=0;;){
+    const reply=await call('finance_order_transcation_list',{sids:[Number(sid)],searchField:byAsin?'asin':'seller_sku',searchValue:[byAsin?asin:msku],
+      startDate:start,endDate:end,searchDateField:'order_datetime_locale',orderStatus:'All',eventSource:['Order'],fulfillment:['FBA'],currencyCode:currency,offset,length:200});
+    const result=reply.data??reply,page=result.data??result;
+    if(!Array.isArray(page.records))throw Error('领星未返回试算订单费用');
+    for(const row of page.records){
+      const date=String(row.orderDatetimeLocale??'').slice(0,10);
+      if(String(row.sid)!==sid||(byAsin?row.asin:row.sellerSku??row.msku)!==(byAsin?asin:msku)||
+        row.eventSource!=='Order'||row.fulfillment!=='FBA'||!/^\d{4}-\d{2}-\d{2}$/.test(date)||date<start||date>end)continue;
+      if(row.currencyCode!==currency)throw Error('试算订单费用币种不一致');
+      const id=row.id??row.fid;
+      if(id==null||String(id).trim()==='')throw Error('领星未返回交易明细标识');
+      if(seen.has(String(id)))continue;
+      seen.add(String(id));
+      const quantity=Number(row.quantity);
+      if(!Number.isSafeInteger(quantity)||quantity<=0)continue;
+      orderUnits+=quantity;
+      for(const [key,field] of Object.entries(fields)){
+        const units=key==='fba'?quantity:Math.abs(Number(row.costQuantity));
+        const amount=Number(row[field]);
+        if(!Number.isFinite(amount)||amount>=0||!Number.isSafeInteger(units)||units<=0||units>quantity)continue;
+        fees[key].amount-=amount;
+        fees[key].units+=units;
+      }
+    }
+    offset+=page.records.length;
+    const total=page.total==null?NaN:Number(page.total);
+    if(Number.isFinite(total)?offset>=total:page.records.length<200)break;
+    if(!page.records.length||offset>=10000)throw Error('领星试算订单费用分页未完成');
+  }
+  return Object.entries(fees).filter(([,fee])=>fee.units>0).map(([key,{amount,units}])=>[key,amount/units,currency,units,orderUnits]);
+}
+
 export async function loadTrackerModules(call,{sid,asin,msku,byAsin,start,end,currency}){
   const field=byAsin?'asin':'msku',value=byAsin?asin:msku;
   let accountsRequest;
@@ -202,5 +240,14 @@ export async function loadTrackerModules(call,{sid,asin,msku,byAsin,start,end,cu
     while(jobs.length)await jobs.shift()();
   }
   await Promise.all([worker(),worker(),worker()]);
+  // The posted-date fees and order-date costs use the same provider tool.
+  const rows=[],errors=[];
+  for(const costCurrency of new Set([currency,'CNY'].filter(code=>/^[A-Z]{3}$/.test(code||'')))){
+    try{
+      if(!call)throw Error('当前连接未提供订单费用');
+      rows.push(...await loadTrialCosts(call,{sid,asin,msku,byAsin,start,end,currency:costCurrency}));
+    }catch(error){errors.push(costCurrency+' '+error.message);}
+  }
+  subjects.trialCosts={rows,...(errors.length?{error:errors.join(' · ')}:{})};
   return subjects;
 }

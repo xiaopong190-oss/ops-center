@@ -19,8 +19,14 @@ test('empty and all-invalid distinguished',()=>{assert.equal(scope.select([]).st
 test('leap day and year edge accepted',()=>{assert.equal(scope.select([{from:'2024-02-29',to:'2024-02-29'}]).status,'ready');assert.equal(scope.select([{from:'9999-12-31',to:'9999-12-31'}]).status,'ready');});
 test('selection immutable',()=>{const rows=[latest,old],original=JSON.stringify(rows);scope.select(rows);assert.equal(JSON.stringify(rows),original);});
 test('100000 unordered periods bounded selection',()=>{const rows=Array.from({length:100000},(_,i)=>{const d=new Date(Date.UTC(1800,0,1)+i*864e5).toISOString().slice(0,10);return {id:String(i),from:d,to:d};}).reverse();const start=performance.now();assert.equal(scope.select(rows).row.id,'99999');assert.ok(performance.now()-start<15000);console.log('MEASURE latest selection 100000 periods: '+(performance.now()-start).toFixed(1)+'ms (Node)');});
-const econ={commission:15},unit={price:200,unit:27.4,r:.1},analysis={perAd:10,target:.1};
+const econ={commission:15},unit={price:200,netPrice:200,unit:27.4,r:.1},analysis={perAd:10,target:.1};
 test('required price independent equation',()=>{const slope=.9*.85-.1*.2*.15;const p=scope.price(econ,unit,analysis);assert.ok(Math.abs(p-(slope*200-27.4+10)/(slope-.1))<1e-8);const actualNet=slope*p-(slope*200-27.4)-10;assert.ok(Math.abs(actualNet-p*.1)<1e-8);});
+test('required VAT-inclusive price achieves the target on net revenue',()=>{
+  const price=scope.price(econ,{...unit,price:120,netPrice:100},analysis);
+  const change=price-120;
+  const profit=27.4+.9*change/1.2-(.9+.1*.2)*.15*change-10;
+  assert.ok(Math.abs(profit-price/1.2*.1)<1e-8);
+});
 test('impossible slope and cap do not invent price',()=>{assert.equal(scope.price(econ,unit,{...analysis,target:1}),null);assert.equal(scope.price(econ,unit,{...analysis,perAd:1e15}),null);assert.equal(scope.price(econ,unit,{...analysis,target:null}),null);});
 async function ui(name,options,fn){let t;try{t=await mount(options);await fn(t);assert.equal(t.errors.length,0,t.errors.join('\n'));assert.equal(t.writes(),0,'preview must not write cloud');passed++;}catch(e){failures.push(name+': '+e.stack);}finally{t?.window.close();}}
 const root=t=>t.root().querySelector('[data-perf-latest]'),text=t=>root(t).textContent;

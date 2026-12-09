@@ -7,10 +7,12 @@ test('线上新品仅发布允许的同一 ASIN 快照，保留数值与缺值�
   const other={...entry,sid:'2'};
   const withReport=link=>({...link,lingxingUpdate:{scope:JSON.stringify([link.sid,link.asin,link.sku]),
     syncedAt:'2026-12-06T03:20:00Z',from:'2026-11-09',to:'2026-12-06',range:'4w',
-    metrics:{asin:link.asin,orders:3,adSpend:0,profit:null,report:{item_name:'Fixture',rawAddress:'private-address'}},
+    metrics:{asin:link.asin,orders:3,adSpend:0,profit:null,report:{item_name:'Fixture',currency_code:'GBP',rawAddress:'private-address'}},
+    trialMetrics:{currency:'¥',adSpend:12.5,units:3,report:{currency_code:'CNY',rawAddress:'private-address'}},
     hours:[{hour:12,orders:1}],modules:{daily:{rows:[{date:'2026-12-06',order_items:3,spend:0}]},
       afterSales:{rows:[['private-order-id','TRACKED','return',1,'reason','2026-12-06']]},
-      logs:{rows:[['2026-12-06','private-log']]},stockAge:{error:'private-upstream-error'}}}});
+      logs:{rows:[['2026-12-06','private-log']]},stockAge:{error:'private-upstream-error'},
+      trialCosts:{rows:[['cogs',2.56,'GBP',3,4],['fba',0,'GBP',4,4],['private-order-id',2,'GBP',1,1],['head',2,'GBP',1,1,'private-order-id']],error:'private-upstream-error'}}}});
   const docs={'links/allowed':{...withReport(entry),
     content:{copy:['done','wait'],frontUrl:'https://www.amazon.com/dp/B000000001?private-ref',note:'联系 buyer@example.com'},
     promo:{status:'执行中',start:'2026-12-01',ordersTarget:10,actions:[{text:'调整广告预算',status:'doing'}],history:[{name:'首周'}]},
@@ -22,6 +24,9 @@ test('线上新品仅发布允许的同一 ASIN 快照，保留数值与缺值�
   assert.equal(report.syncedAt,docs['links/allowed'].lingxingUpdate.syncedAt);
   assert.equal(report.metrics.adSpend,0);
   assert.equal(report.metrics.profit,null);
+  assert.equal(report.metrics.report.currency_code,'GBP');
+  assert.deepEqual(report.trialMetrics,{currency:'¥',adSpend:12.5,units:3,report:{currency_code:'CNY'}});
+  assert.deepEqual(report.modules.trialCosts,{rows:[['cogs',2.56,'GBP',3,4],['fba',0,'GBP',4,4]],error:'本次领星试算成本未完整更新'});
   assert.equal(report.modules.daily.rows[0].order_items,3);
   assert.match(report.modules.afterSales.rows[0][0],/^SN-/);
   assert.equal(report.modules.logs.rows[0][1],null);

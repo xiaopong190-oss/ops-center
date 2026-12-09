@@ -342,3 +342,62 @@ test('共享新品名单、首页和 ASIN 360 复用已同步快照，定时失�
   const restored=await post('set','links/wsc01',{sid:'2',sku:'WSC01',asin:links[1].asin,lingxingUpdate:snapshots[1]});
   assert.equal(restored.status.find(row=>row.id==='wsc01').next,'2026-12-03T08:40:00.000Z');
 });
+
+test('手动和每日更新都采集单件成本和广告花费，成本接口失败后重试',async t=>{
+  const directory=await mkdtemp(join(tmpdir(),'tracker-trial-refresh-'));
+  const due=Date.parse('2026-12-03T21:30:00Z'),from='2026-11-06',to='2026-12-03';
+  const sid='1',sku='S',asin='B012345678',path='links/link';
+  let now=due-1,spend=12,unitFee=3,failCosts=false;
+  const costCalls=[];
+  const client={trackerRead:async(path,args)=>{
+    if(path.includes('ByHour'))return {data:{list:[],currency_icon:'¥'}};
+    return {data:{list:[{asins:[{sid,asin}],asin,rdate:to,currency_icon:'¥',order_items:1,volume:1,amount:30,spend}]}};
+  },trackerTool:async(tool,args)=>{
+    if(tool==='finance_order_transcation_list'){
+      if(args.searchDateField==='posted_date_locale')return {data:{total:0,records:[]}};
+      costCalls.push(args);
+      if(failCosts)throw Error('领星订单费用读取超时');
+      return {data:{total:1,records:[{id:'o1',sid,asin,eventSource:'Order',fulfillment:'FBA',orderDatetimeLocale:to,
+        currencyCode:'CNY',quantity:1,costQuantity:-1,purchaseCostsTotal:-10,fbaFees:-unitFee}]}};
+    }
+    if(tool==='business_dashboard_stock_distribution')return {data:{totalNum:0}};
+    if(tool==='business_dashboard_stock_age')return {data:{fbaStockInfo:{total:0}}};
+    if(tool==='ad_auth_shops')return {data:[]};
+    if(tool==='amazon_after_sales_order_list')return {data:{data:[],isLast:true}};
+    return {data:{list:[],total:0}};
+  }};
+  const server=service({directory,client,providers:{source:client},trackerClock:()=>now,
+    loadModel:async()=>({shops:[{sid,currency:'CNY'}],products:[],rows:[],from,to})});
+  server.listen(0,'127.0.0.1');await once(server,'listening');
+  t.after(async()=>{await new Promise(r=>server.close(r));await rm(directory,{recursive:true,force:true});});
+  const base='http://127.0.0.1:'+server.address().port,documents=base+'/api/tracker/documents';
+  const mutate=(op,value)=>fetch(documents,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({op,path,value})});
+  const params=new URLSearchParams({sid,sku,asin,range:'4w',latest:'1',refresh:'1',from,to});
+  const snapshot=await (await fetch(base+'/api/tracker/hourly?'+params)).json();
+  assert.equal(snapshot.trialMetrics.adSpend,12);
+  assert.deepEqual(snapshot.modules.trialCosts.rows,[['cogs',10,'CNY',1,1],['fba',3,'CNY',1,1]]);
+  assert.equal((await mutate('set',{sid,sku,asin,lingxingUpdate:{...snapshot,scope:JSON.stringify([sid,asin,sku]),range:'4w'}})).status,200);
+
+  const waitFor=async ready=>{
+    for(let i=0;i<60;i++){
+      const data=await (await fetch(documents)).json();
+      if(ready(data))return data;
+      await new Promise(resolve=>setTimeout(resolve,10));
+    }
+    assert.fail('未收到预期的同步状态');
+  };
+  now=due;failCosts=true;
+  assert.equal((await mutate('update',{sku})).status,200);
+  const failed=await waitFor(data=>data.status[0]?.error);
+  assert.match(failed.status[0].error,/试算成本/);
+  assert.equal(failed.status[0].next,new Date(due+600000).toISOString());
+  assert.equal(failed.docs[path].lingxingUpdate.trialMetrics.adSpend,12);
+
+  now=due+600000;failCosts=false;spend=18;unitFee=4;
+  assert.equal((await mutate('update',{sku})).status,200);
+  const updated=await waitFor(data=>data.docs[path].lingxingUpdate.trialMetrics.adSpend===18);
+  assert.equal(updated.status[0].error,'');
+  assert.deepEqual(updated.docs[path].lingxingUpdate.modules.trialCosts.rows,[['cogs',10,'CNY',1,1],['fba',4,'CNY',1,1]]);
+  assert.equal(costCalls.length,3);
+  assert.ok(costCalls.every(call=>call.currencyCode==='CNY'&&call.searchValue[0]===asin));
+});

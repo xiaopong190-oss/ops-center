@@ -38,7 +38,7 @@ import {createLogisticsRouter} from '../logistics/router.mjs';
 import {createWarehouseRuntime} from '../warehouse-runtime/runtime.mjs';
 import {openWarehouseBusiness} from '../warehouse-runtime/business-mcp.mjs';
 
-const trackerModuleNames={daily:'日报',weekly:'周报',listingOwners:'负责人',campaignBudgets:'活动预算',campaigns:'广告活动',keywords:'搜索词',reviews:'评论',shipments:'货件',dispatch:'发货单',stockAge:'库龄',warehouses:'分仓库存',afterSales:'售后',fees:'费用',settlement:'结算',logs:'日志'};
+const trackerModuleNames={daily:'日报',weekly:'周报',listingOwners:'负责人',campaignBudgets:'活动预算',campaigns:'广告活动',keywords:'搜索词',reviews:'评论',shipments:'货件',dispatch:'发货单',stockAge:'库龄',warehouses:'分仓库存',afterSales:'售后',fees:'费用',trialCosts:'试算成本',settlement:'结算',logs:'日志'};
 const trackerPage = new URL('../../modules/new-product-tracker/index.html',import.meta.url);
 const systemFiles = new Set(['home.html','home.css','home.js','home-screen.js','finance.html','finance.css','finance.js','finance-home.js','finance-ai.mjs','finance-scenario.mjs','Main.dc.html','advertising.html','tracker.html','logistics.html','logistics.css','logistics.js','logistics-home.js','connections.html','connections.js','global-navigation.css','global-navigation.js','support.js','vendor/react.js','vendor/react-dom.js','warehouse.html','warehouse-home.js','warehouse-metrics.js','warehouse-table.mjs','warehouse-shared-tabs.mjs','warehouse.css','warehouse.js','warehouse-model.mjs','warehouse-ai.mjs','warehouse-native-review.js','finance-ledger.mjs']);
 for (const asset of ['advertising.css','advertising.js','advertising-metrics.mjs','advertising-write-paths.mjs',
@@ -347,7 +347,7 @@ export function service({directory,providers=connections(),client=providers.sour
       const days=range==='4w'?28:84,cutoff=new Date(Date.parse(end)-(days-1)*86400000).toISOString().slice(0,10);
       const from=query.from||(range==='all'?published.from:null);
       if(from&&(Date.parse(end)-Date.parse(from)>91*86400000||from>end))throw Error('领星查询范围超过 92 天，请改用近 4 周或近 12 周');
-      const {status,body}=await trackerReport({...query,range,from,end,cutoff,fresh:true,refresh:true,scheduled:true});
+      const {status,body}=await sharedData.refresh(()=>trackerReport({...query,range,from,end,cutoff,fresh:true,refresh:true,scheduled:true}));
       if(status!==200)throw Object.assign(Error(body.error),{candidates:body.candidates});
       const failures=Object.keys(body.modules||{}).filter(key=>body.modules[key]?.error);
       if(body.warning||failures.length)throw Error([body.warning,failures.length?'模块未更新：'+failures.map(key=>trackerModuleNames[key]||key).join('、'):''].filter(Boolean).join(' · '));

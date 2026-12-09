@@ -23,12 +23,59 @@ test('当前入口的全部内联脚本可解析',()=>{
   assert.ok(scripts.length);for(const [,js] of scripts)new vm.Script(js);
 });
 
+test('英国和欧洲按站点标准税率估算 VAT，未税售价只计一次',()=>{
+  const vatCode=block('const TRACKER_STANDARD_VAT=','function perfHealth(')+
+    block('function perfLinkedAnalysis(','function perfAnalysisState(')+block('function perfLatestPriceSuggestion(','function perfLatestView(');
+  const math=vm.runInNewContext(vatCode+'\n({standardVatRate,unitEcon,perfCalc,perfLinkedAnalysis,perfLatestPriceSuggestion})',{
+    shopFor:link=>link.shop,num:Number.isFinite,shipAvgHead:()=>null,PERF_UNIT_AMOUNT_MAX:1000000,
+    window:{trackerSourceMode:'live'},PF:['sales','units','sessions','adSpend','adSales','adOrders','returns']
+  });
+  const equal=(actual,expected)=>assert.ok(Math.abs(actual-expected)<1e-10,`${actual} != ${expected}`);
+  const uk={site:'GB',econ:{commission:0,cogs:20,head:0,fba:0,targetMargin:10}};
+  const unit=math.unitEcon(uk,120,0);
+  equal(unit.vat,20);equal(unit.netPrice,100);equal(unit.unit,80);
+  equal(math.unitEcon(uk,120,.25).unit,60);
+  const net=math.unitEcon({...uk,econ:{...uk.econ,vatPriceBasis:'net'}},100,0);
+  equal(net.vat,20);equal(net.unit,80);
+  assert.equal(math.unitEcon({...uk,econ:{...uk.econ,vatRate:0}},120,0).vat,0);
+  assert.equal(math.unitEcon({...uk,site:'US',econ:{...uk.econ,vatRate:20}},120,0).vat,0);
+  assert.equal(math.standardVatRate({site:'DE'}),19);
+  assert.equal(math.standardVatRate({site:'IT'}),22);
+  assert.equal(math.standardVatRate({site:'FI'}),25.5);
+  assert.equal(math.standardVatRate({shop:{site:'FR'},site:'US'}),20);
+  const row={sales:120,units:1,adSpend:12,adOrders:1,returns:0};
+  const report=math.perfCalc({...uk,econ:{...uk.econ,vatPriceBasis:'net'}},[row]);
+  equal(report.net,68);equal(report.margin,.68);equal(report.tacos,.10);
+  const target=math.perfLinkedAnalysis(uk.econ,report,unit,[row]);
+  equal(target.targetProfit,10);equal(target.margin,.68);
+  equal(math.perfLatestPriceSuggestion(uk.econ,unit,target),128/3);
+});
+
+test('英镑试算使用同一快照的英镑费用与广告花费，保留手填和真实零额',()=>{
+  const context=vm.runInNewContext(block('function perfTrialContext(','function perfLinkedAnalysis(')+'\nperfTrialContext',{
+    window:{trackerSourceMode:'live'},productFor:link=>link.product,syncedReport:link=>link.report,shipAvgHead:()=>null,
+    num:Number.isFinite,perfFieldIssue:()=>'',perfCalc:link=>({applied:link.econ})
+  });
+  const report={metrics:{report:{currency_code:'GBP'},sales:30,units:1,adSpend:0},trialMetrics:{currency:'￥',sales:300,units:1,adSpend:99},
+    modules:{trialCosts:{rows:[['cogs',70,'CNY',2,3],['cogs',7,'GBP',2,3],['fba',3,'GBP',3,3]]}}};
+  const week={sales:300,units:3,adSpend:99};
+  const trial=context({product:{currency:'GBP'},econ:{fba:4},report},{S:week,retRate:0},[week]);
+  assert.equal(trial.values.price,30);
+  assert.equal(trial.values.cogs,7);
+  assert.equal(trial.auto.cogs,'领星订单 2/3 件');
+  assert.equal(trial.values.trialAdSpend,0);
+  assert.equal(trial.c.applied.cogs,7);
+  assert.equal(trial.values.fba,4);
+  assert.equal(trial.auto.fba,undefined);
+});
+
 test('线上与本机显示所选商品领星取数时间，汇总时不显示单品时间',()=>{
   const {ctx,link}=harness();
   link.lingxingUpdate={...snap(),scope:JSON.stringify([link.sid,link.asin,link.sku])};
   const stampOf=markup=>markup.match(/<time class="report-source-time" datetime="([^"]+)">([^<]+)<\/time>/)?.slice(1);
   const local=stampOf(ctx.syncControl());
   assert.equal(local[0],stamp);
+  assert.match(ctx.syncControl(),/data-tracker-sync-scope.*采购成本、FBA 配送费、同币种广告花费/);
   assert.match(local[1],/20:00 更新（北京时间）/);
   ctx.window.publishedSnapshotReadonly=true;
   ctx.window.systemData={syncedAt:'2026-12-03T13:00:00Z'};

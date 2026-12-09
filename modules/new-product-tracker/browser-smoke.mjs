@@ -12,7 +12,7 @@ try{
   const errors=[],reads=[],modelReads=[];
   let scheduledReport,diagnosis;
   page.on('pageerror',error=>errors.push(error.message));
-  const master={mode:'live',trackerScoped:true,dataset:'qa',shops:[{sid:'1',name:'QA',site:'US'}],operatorNames:['运营甲']};
+  const master={mode:'live',trackerScoped:true,dataset:'qa',shops:[{sid:'1',name:'QA',site:'UK'}],operatorNames:['运营甲']};
   const key='ai-tracker-designated-v1-qa';
   await context.addInitScript(({key,master})=>{
     window.systemData=master;window.trackerSourceMode='live';
@@ -23,8 +23,11 @@ try{
     date:new Date(Date.parse(from)+i*86400000).toISOString().slice(0,10),order_items:2,sessions_total:10,spend:2+i,
     amount:20,nature_order_items:1,ad_order_quantity:1,ad_sales_amount:10,clicks:5,impressions:100,
     bsr:[{level:'major',category:'Home',rank:1000-i},{level:'minor',category:'Kettles',rank:50-i}]}));
-  const report=(from='2026-11-06',to='2026-12-03')=>({from,to,syncedAt:new Date().toISOString(),hours:[{hour:'08',orders:2,units:3,sales:20}],
-    metrics:{report:{},asin:'B012345678',orders:2,units:3,sessions:10,sales:20,currency:'$',resolvedSku:'QA'},modules:{
+  const report=(from='2026-11-06',to='2026-12-03')=>({from,to,syncedAt:new Date().toISOString(),hours:[
+    {hour:'08',orders:2,units:3,sales:20},{hour:'01',orders:0,units:0,sales:0},{hour:'17:00',orders:2,units:2,sales:11.5}
+  ],
+    metrics:{report:{},asin:'B012345678',orders:2,units:3,sessions:10,sales:20,currency:'$',resolvedSku:'QA'},
+    trialMetrics:{currency:'CNY',sales:300,units:3,adSpend:123.4567,adOrders:5,returns:1},modules:{
       listingOwners:{rows:['运营甲']},campaignBudgets:{rows:[{key:'1/2',name:'QA 广告',base:10}]},daily:{rows:dailyRows(from,to)},weekly:{rows:[]},
       shipments:{rows:[['FBA-QA','SHIPPED','LAX','QA',3,0],['FBA-CANCELLED','CANCELLED','LAX','QA',1,0]]}}});
   await context.route('**/*',async route=>{
@@ -41,7 +44,7 @@ try{
     if(url.pathname.endsWith('/schedule')){
       assert.equal(route.request().method(),'POST');
       const {links}=route.request().postDataJSON();
-      assert.ok(links.every(x=>x.id==='link'&&x.sid==='1'));
+      assert.ok(links.every(x=>x.sid==='1'&&(x.id==='link'||x.asin==='B098765432')));
       return route.fulfill({json:{links:links.map(({id,range,since})=>({id,next:range==='custom'?null:'2026-12-03T08:40:00Z',
         error:range==='4w'&&!scheduledReport?'日报未更新':'',
         report:range==='4w'&&scheduledReport?.syncedAt!==since?scheduledReport:null,
@@ -85,6 +88,142 @@ try{
   assert.equal(await board.locator('article.trend-p0').evaluate(e=>getComputedStyle(e).getPropertyValue('--priority').trim()),'#ff636f');
   assert.equal(modelReads.length,0);
   await page.getByRole('heading',{name:'分时表现'}).waitFor();
+  const hourTable=page.getByRole('table',{name:'分时表现',exact:true});
+  await hourTable.waitFor();
+  assert.deepEqual(await hourTable.getByRole('columnheader').allTextContents(),['时段','订单量','销量','销售额（$）']);
+  assert.equal(await hourTable.locator('tbody tr').count(),24);
+  assert.deepEqual(await hourTable.locator('tbody tr').nth(0).getByRole('cell').allTextContents(),['—','—','—']);
+  assert.deepEqual(await hourTable.locator('tbody tr').nth(1).getByRole('cell').allTextContents(),['0','0','0.00']);
+  assert.deepEqual(await hourTable.locator('tbody tr.hourly-peak th').allTextContents(),['08:00–09:00高峰','17:00–18:00高峰']);
+  assert.equal(await hourTable.getByRole('rowheader',{name:'23:00–24:00'}).count(),1);
+  const stickyHeader=await hourTable.evaluate(table=>{
+    const box=table.parentElement;
+    box.scrollTop=200;
+    return {offset:table.tHead.getBoundingClientRect().top,head:table.tHead.rows[0].cells[0].getBoundingClientRect().top,box:box.getBoundingClientRect().top};
+  });
+  assert.ok(stickyHeader.offset<stickyHeader.box&&Math.abs(stickyHeader.head-stickyHeader.box)<2);
+  const econ=key=>page.locator('[data-f="econ.'+key+'"]');
+  assert.equal(await econ('price').inputValue(),'100');
+  assert.equal(await econ('vatRate').inputValue(),'20');
+  assert.match(await page.locator('[data-trial-vat]').innerText(),/销项 VAT ¥16\.67 · 未税收入 ¥83\.33/);
+  await econ('vatPriceBasis').selectOption('net');
+  assert.equal((await doc()).econ.vatPriceBasis,'net');
+  assert.match(await page.locator('[data-trial-vat]').innerText(),/销项 VAT ¥20\.00 · 未税收入 ¥100\.00/);
+  await econ('vatPriceBasis').selectOption('gross');
+  await econ('vatRate').fill('5');
+  await econ('vatRate').press('Tab');
+  assert.equal((await doc()).econ.vatRate,5);
+  assert.match(await page.locator('[data-trial-vat]').innerText(),/销项 VAT ¥4\.76/);
+  await econ('vatRate').fill('');
+  await econ('vatRate').press('Tab');
+  await page.waitForFunction(()=>document.querySelector('[data-f="econ.vatRate"]')?.value==='20');
+  assert.equal(await econ('vatRate').inputValue(),'20');
+  assert.equal(await econ('trialAdSpend').inputValue(),'123.46');
+  assert.equal(await econ('trialReturnRate').inputValue(),'33.33');
+  assert.equal(await econ('cogs').inputValue(),'');
+  assert.equal(await econ('fba').inputValue(),'');
+  await econ('cogs').fill('80');
+  await econ('cogs').press('Tab');
+  assert.equal((await doc()).econ.cogs,80);
+  assert.equal((await doc()).econ.price,null);
+  assert.equal(Object.hasOwn((await doc()).econ,'trialAdSpend'),false);
+  await econ('trialAdSpend').fill('101');
+  await econ('trialAdSpend').press('Tab');
+  assert.equal((await doc()).econ.trialAdSpend,101);
+  await econ('vatPriceBasis').selectOption('net');
+  for(const [field,value] of Object.entries({commission:0,head:0,fba:0,trialReturnRate:0,trialUnits:100,trialAdOrders:10})){
+    await econ(field).fill(String(value));
+    await econ(field).press('Tab');
+  }
+  const switchAdMode=mode=>page.evaluate(mode=>{
+    const list=document.querySelector('[data-f="econ.trialAdSpendMode"]');
+    list.dispatchEvent(new PointerEvent('pointerdown',{bubbles:true}));
+    list.value=mode;
+    list.dispatchEvent(new Event('change',{bubbles:true}));
+    const shown=selector=>Boolean(document.querySelector(selector)?.getClientRects().length);
+    const controls={total:shown('[data-f="econ.trialAdSpend"]'),cpa:shown('[data-f="econ.trialCPA"]'),calculated:shown('#perf-trial-ad-spend-output')};
+    list.dispatchEvent(new PointerEvent('pointerup',{bubbles:true}));
+    return controls;
+  },mode);
+  assert.deepEqual(await switchAdMode('cpa'),{total:false,cpa:true,calculated:true});
+  const calculatedSpend=page.locator('#perf-trial-ad-spend-output');
+  assert.equal(await calculatedSpend.innerText(),'—');
+  await econ('trialCPA').fill('50');
+  assert.equal(await calculatedSpend.innerText(),'¥500.00');
+  assert.equal(await econ('trialCPA').evaluate(input=>input===document.activeElement),true);
+  await econ('trialCPA').press('Tab');
+  assert.equal(await econ('trialAdOrders').evaluate(input=>input===document.activeElement),true);
+  const batchRegion=page.getByRole('region',{name:'整批利润试算'});
+  const batch=await batchRegion.innerText();
+  assert.match(batch,/¥50\.00 × 10 单 = ¥500\.00/);
+  assert.match(batch,/经营成本合计\s*¥8000\.00/);
+  assert.match(batch,/总成本（含广告）\s*¥8500\.00/);
+  assert.match(batch,/试算净利润\s*¥1500\.00/);
+  assert.equal((await doc()).econ.trialAdSpend,101);
+  await econ('trialAdOrders').fill('11');
+  assert.equal(await calculatedSpend.innerText(),'¥550.00');
+  await econ('trialAdOrders').fill('10');
+  await econ('trialAdOrders').press('Tab');
+  const unchangedSnapshot=(await doc()).lingxingUpdate;
+
+  // Exercise an input in the next field before the preceding commit's repaint runs.
+  const rapidState=await page.evaluate(()=>{
+    const form=document.getElementById('perf-econ-inputs');
+    const input=form.querySelector('[data-f="econ.trialAdOrders"]');
+    form.querySelector('[data-f="econ.trialCPA"]').dispatchEvent(new Event('change',{bubbles:true}));
+    input.focus();
+    input.value='101';
+    input.dispatchEvent(new Event('input',{bubbles:true}));
+    return {attached:input.isConnected,active:document.activeElement?.dataset.f,
+      orders:document.querySelector('[data-f="econ.trialAdOrders"]')?.value,
+      units:document.querySelector('[data-f="econ.trialUnits"]')?.value,
+      warning:document.querySelector('[data-perf-warning]')?.textContent};
+  });
+  assert.match(rapidState.warning||'',/试算广告订单数不能超过销售件数/,JSON.stringify(rapidState));
+  await page.getByRole('alert').filter({hasText:'试算广告订单数不能超过销售件数'}).waitFor();
+  assert.equal(await econ('trialAdOrders').inputValue(),'101');
+  assert.equal(await econ('trialAdOrders').getAttribute('aria-invalid'),'true');
+  assert.match(await batchRegion.innerText(),/¥50\.00 × 10 单 = ¥500\.00/);
+  await econ('trialAdOrders').press('Tab');
+  assert.equal((await doc()).econ.trialAdOrders,10);
+  await econ('trialAdOrders').fill('10.5');
+  assert.equal(await econ('trialAdOrders').getAttribute('aria-invalid'),'true');
+  await econ('trialAdOrders').press('Tab');
+  assert.equal((await doc()).econ.trialAdOrders,10);
+  await econ('trialAdOrders').fill('10');
+  await econ('trialAdOrders').press('Tab');
+
+  await econ('trialCPA').fill('-1');
+  assert.equal(await econ('trialCPA').getAttribute('aria-invalid'),'true');
+  await econ('trialCPA').press('Tab');
+  assert.equal((await doc()).econ.trialCPA,50);
+  await econ('trialCPA').fill('');
+  await econ('trialCPA').press('Tab');
+  assert.match(await batchRegion.innerText(),/试算净利润\s*—/);
+  assert.match(await batchRegion.innerText(),/填写单个广告订单成本和广告订单数/);
+  await econ('trialCPA').fill('250');
+  await econ('trialCPA').press('Tab');
+  assert.equal(await batchRegion.locator('strong.neg').innerText(),'¥-500.00');
+  await econ('trialCPA').fill('0');
+  await econ('trialCPA').press('Tab');
+  assert.match(await batchRegion.innerText(),/¥0\.00 × 10 单 = ¥0\.00/);
+  assert.match(await batchRegion.innerText(),/试算净利润\s*¥2000\.00/);
+  await econ('trialCPA').fill('50');
+  await econ('trialCPA').press('Tab');
+  await econ('vatPriceBasis').selectOption('gross');
+  await econ('trialReturnRate').fill('10');
+  await econ('trialReturnRate').press('Tab');
+  const taxedBatch=await batchRegion.innerText();
+  assert.match(taxedBatch,/未税销售额（退货前）\s*¥8333\.33/);
+  assert.match(taxedBatch,/预计退货损耗\s*¥833\.33/);
+  assert.match(taxedBatch,/试算净利润\s*¥-1000\.00/);
+  assert.match(await page.locator('[data-perf-break-even] .profit-loss-chart').innerText(),/广告后\s*¥-10\.00/);
+  assert.deepEqual((await doc()).lingxingUpdate,unchangedSnapshot);
+  assert.equal(reads.length,0);
+
+  assert.deepEqual(await switchAdMode('total'),{total:true,cpa:false,calculated:false});
+  assert.equal(await econ('trialAdSpend').inputValue(),'101');
+  await econ('vatPriceBasis').selectOption('gross');
   await view('logistics');
   await page.getByRole('heading',{name:'FBA-QA'}).waitFor();
   assert.equal(await page.getByText('FBA-CANCELLED',{exact:true}).count(),0);
@@ -111,6 +250,11 @@ try{
   assert.equal(await page.getByLabel('界面版本',{exact:true}).count(),0);
   await page.setViewportSize({width:400,height:840});
   assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth<=window.innerWidth),true);
+  await view('perf');
+  await hourTable.waitFor();
+  assert.equal(await hourTable.evaluate(table=>table.parentElement.scrollWidth===table.parentElement.clientWidth),true);
+  assert.equal(await page.locator('#perf-econ-inputs').evaluate(panel=>panel.scrollWidth<=panel.clientWidth),true);
+  assert.equal(await batchRegion.evaluate(panel=>panel.scrollWidth<=panel.clientWidth),true);
   await page.setViewportSize({width:1280,height:840});
   assert.equal(reads.length,0);
   await view('perf');
@@ -119,11 +263,16 @@ try{
   await custom.locator('[name=to]').fill('2026-11-15');
   await custom.getByRole('button').click();
   await board.getByText('经营数据 · 2026-11-09 至 2026-11-15',{exact:true}).waitFor();
+  await page.getByText('领星参考周期 2026-11-09 至 2026-11-15（7 天）',{exact:true}).waitFor();
+  assert.equal(await econ('trialAdSpend').inputValue(),'101');
+  assert.equal(await econ('price').inputValue(),'100');
   assert.equal(reads.length,1);
   await page.locator('[data-act=sync-link]').click();
   await page.getByText('已更新 1 / 1 款',{exact:true}).waitFor();
   assert.equal((await doc()).owner,'运营甲');
   for(const v of ['overview','content','reviews','logistics','perf','promo','360'])await view(v);
+  await page.locator('[data-act=orbit-section][data-v=orders]').click();
+  assert.deepEqual(await hourTable.locator('tbody tr.hourly-peak th').allTextContents(),['08:00–09:00高峰','17:00–18:00高峰']);
   await page.locator('[data-act=orbit-section][data-v=overview]').click();
   await page.locator('[data-act=orbit-budget]').click();
   const budget=page.locator('form[data-form=hour-budget]');
@@ -160,6 +309,75 @@ try{
   assert.equal(reads.length,2);
   assert.match(reads[1],/from=2026-11-09/);
   assert.match(reads[1],/refresh=1/);
+
+  await view('overview');
+  const add=page.getByRole('button',{name:'新增链接',exact:true});
+  await add.click();
+  const addForm=page.locator('form[data-form=add]');
+  const asin=addForm.getByRole('textbox',{name:'指定 ASIN'});
+  assert.equal(await asin.evaluate(input=>input===document.activeElement),true);
+  await addForm.locator('[name=sid]').selectOption('1');
+  await addForm.getByRole('textbox',{name:'品名'}).fill('未保存的新品');
+  await asin.fill('B098765432');
+  await board.evaluate(key=>{
+    const data=JSON.parse(localStorage.getItem(key));
+    data['links/link'].name='刷新后的 QA 商品';
+    localStorage.setItem(key,JSON.stringify(data));
+  },key);
+  await addForm.getByRole('heading',{name:'新增链接'}).click();
+  await page.getByText('刷新后的 QA 商品',{exact:true}).waitFor();
+  assert.equal(await asin.inputValue(),'B098765432');
+  assert.equal(await addForm.locator('[name=sid]').inputValue(),'1');
+  assert.equal(await addForm.getByRole('textbox',{name:'品名'}).inputValue(),'未保存的新品');
+
+  await addForm.getByRole('button',{name:'取消'}).click();
+  await add.click();
+  assert.equal(await asin.inputValue(),'');
+  await addForm.locator('[name=sid]').selectOption('1');
+  await addForm.getByRole('textbox',{name:'Amazon 产品链接'}).fill('b098765432');
+  await addForm.getByRole('button',{name:'创建'}).click();
+  await page.getByText('已创建 B098765432',{exact:true}).waitFor();
+  const added=await page.evaluate(key=>Object.values(JSON.parse(localStorage.getItem(key))).find(link=>link.asin==='B098765432'),key);
+  assert.equal(added.sku,'B098765432');
+  assert.equal(added.byAsin,true);
+  assert.ok(!added.productUrl);
+
+  const published=await browser.newContext();
+  const publishedReport={...report(),scope:JSON.stringify(['1','B012345678','QA']),range:'4w'};
+  await published.addInitScript(({master,publishedReport})=>{
+    window.trackerSourceMode='live';window.publishedSnapshotReadonly=true;
+    window.systemData={...master,trackerImports:[{id:'link',sid:'1',asin:'B012345678',sku:'QA'}],trackerSnapshots:[publishedReport]};
+  },{master,publishedReport});
+  const publishedWrites=[];
+  await published.route('**/*',route=>{
+    if(route.request().method()!=='GET')publishedWrites.push(route.request().url());
+    return new URL(route.request().url()).pathname==='/board'?
+      route.fulfill({contentType:'text/html; charset=utf-8',body:pageHtml}):route.abort();
+  });
+  const online=await published.newPage();
+  online.on('pageerror',error=>errors.push(error.message));
+  await online.goto(url);
+  await online.locator('nav [data-act=view][data-v="perf"]').click();
+  await online.getByText('试算输入仅在当前页面有效。', {exact:false}).waitFor();
+  const publishedEcon=key=>online.locator('[data-f="econ.'+key+'"]');
+  assert.equal(await publishedEcon('trialAdSpend').inputValue(),'123.46');
+  assert.equal(await publishedEcon('vatRate').inputValue(),'20');
+  for(const [field,value] of Object.entries({trialUnits:100,trialAdOrders:10,cogs:20,head:0,fba:0,commission:0,trialReturnRate:0})){
+    await publishedEcon(field).fill(String(value));
+    await publishedEcon(field).press('Tab');
+  }
+  await publishedEcon('trialAdSpendMode').selectOption('cpa');
+  await publishedEcon('trialCPA').fill('50');
+  await publishedEcon('trialCPA').press('Tab');
+  assert.match(await online.locator('#perf-trial-ad-spend-output').innerText(),/500\.00/);
+  assert.match(await online.locator('[data-perf-batch]').innerText(),/试算净利润\s+¥5833\.33/);
+  assert.match(await online.locator('[data-trial-vat]').innerText(),/销项 VAT ¥16\.67 · 未税收入 ¥83\.33/);
+  await online.reload();
+  await online.locator('nav [data-act=view][data-v="perf"]').click();
+  assert.equal(await publishedEcon('trialAdSpend').inputValue(),'123.46');
+  assert.deepEqual(publishedWrites,[]);
+  await published.close();
+
   assert.deepEqual(errors,[]);
-  console.log('Chrome 已验证首页与明细共享快照、图表与预警下钻、AI 复盘、V2 单一入口以及移动布局。');
+  console.log('Chrome 已验证单件和整批试算、输入校验、键盘焦点、VAT 与领星快照联动，以及新品跟踪的各 Tab。');
 }finally{await browser.close();}

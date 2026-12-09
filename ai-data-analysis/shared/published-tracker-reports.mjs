@@ -11,6 +11,13 @@ const columns={shipments:12,dispatch:4,warehouses:7,stockAge:7,afterSales:6,revi
 const safeKeys=(value,keys)=>Object.fromEntries(Object.entries(pick(value,keys)).map(([key,entry])=>[key,scalar(entry)]));
 const cap=(value,max)=>Array.isArray(value)?value.slice(0,max):[];
 const scopeOf=({sid,asin,sku})=>JSON.stringify([String(sid),asin,sku]);
+const currencyCode=value=>typeof value==='string'&&/^[A-Z]{3}$/.test(value);
+function publishedTrialCosts(value){
+  const rows=cap(value.rows,30).filter(row=>Array.isArray(row)&&row.length===5&&
+    ['cogs','head','fba'].includes(row[0])&&currencyCode(row[2])&&Number.isFinite(row[1])&&row[1]>=0&&
+    Number.isSafeInteger(row[3])&&row[3]>0&&Number.isSafeInteger(row[4])&&row[4]>=row[3]);
+  return {rows,...(value.error?{error:'本次领星试算成本未完整更新'}:{})};
+}
 function imageUrl(value){
   try{
     const url=new URL(value);
@@ -28,6 +35,7 @@ export function projectPublishedTrackerReports(docs,roster,allowed,key){
     const source=link.lingxingUpdate;
     if(!source?.metrics?.report||source.scope!==scopeOf(link)||source.metrics.asin!==link.asin||!Number.isFinite(Date.parse(source.syncedAt)))return [];
     const metrics={...safeKeys(source.metrics,numericFields+' asin resolvedSku currency'),report:safeKeys(source.metrics.report,reportFields)};
+    if(currencyCode(source.metrics.report.currency_code))metrics.report.currency_code=source.metrics.report.currency_code;
     metrics.report.principal_names=cap(source.metrics.report.principal_names,50).map(scalar).filter(Boolean);
     for(const key of ['brands','categories'])metrics.report[key]=cap(source.metrics.report[key],50).map(scalar).filter(Boolean);
     metrics.report.small_image_url=imageUrl(source.metrics.report.small_image_url);
@@ -53,7 +61,11 @@ export function projectPublishedTrackerReports(docs,roster,allowed,key){
       });
       modules[name]={rows};
     }
+    if(source.modules?.trialCosts)modules.trialCosts=publishedTrialCosts(source.modules.trialCosts);
+    const trialMetrics=source.trialMetrics?{...safeKeys(source.trialMetrics,numericFields+' currency'),
+      report:currencyCode(source.trialMetrics.report?.currency_code)?{currency_code:source.trialMetrics.report.currency_code}:{}}:undefined;
     return [{...safeKeys(source,'from to range scope syncedAt currency'),metrics,modules,stages:publishedTrackerStages(link),
+      ...(trialMetrics?{trialMetrics}:{}),
       warning:source.warning?'部分领星报表未更新':'',hours:cap(source.hours,24).map(row=>safeKeys(row,'hour orders units sales'))}];
   });
 }

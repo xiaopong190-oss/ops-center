@@ -1,3 +1,5 @@
+import {transportEvents} from './transport-events.mjs';
+
 export function latestTrackingEvent(records){
   let latest=null;
   for(const r of records){
@@ -14,7 +16,7 @@ export async function collectTracking(client,store){
     WHERE source_status IN ('IN_TRANSIT','SHIPPED') AND data_mode='live'`).all();
   const byId=new Map();
   for(const r of rows)byId.set(r.id,byId.has(r.id)?null:r.sid);
-  const ids=[...byId.keys()],events=[],checked=new Set();
+  const ids=[...byId.keys()],events=[],ports=[],checked=new Set();
   for(let i=0;i<ids.length;i+=40){
     const batch=ids.slice(i,i+40);
     let offset=0,total,expected;
@@ -33,7 +35,11 @@ export async function collectTracking(client,store){
         const d=res.data;
         if(d?.head_logistics_info?.order_no!==row.order_no||d.head_logistics_info.ref_order_no!==row.ref_order_no)throw Error('领星物流单关联不一致');
         const event=latestTrackingEvent(d.head_logistics_tracking_info||[]);
-        if(event)for(const id of hits)events.push([byId.get(id),id,event.location,event.at,row.order_no]);
+        const port=transportEvents(d.head_logistics_info).find(entry=>entry.label==='到港');
+        for(const id of hits){
+          if(event)events.push([byId.get(id),id,event.location,event.at,row.order_no]);
+          if(port)ports.push([byId.get(id),id,port.at]);
+        }
       }
       offset+=data.list.length;
     }while(offset<total);
@@ -43,6 +49,10 @@ export async function collectTracking(client,store){
       ON CONFLICT(sid,fba_shipment_id) DO UPDATE SET location=excluded.location,event_at=excluded.event_at,order_no=excluded.order_no
       WHERE excluded.event_at>=source_tracking.event_at`);
     for(const e of events)save.run(...e,e[0],e[1]);
+    const savePort=store.db.prepare(`INSERT INTO source_port_arrivals SELECT ?,?,?
+      WHERE EXISTS(SELECT 1 FROM shipments WHERE sid=? AND fba_shipment_id=?)
+      ON CONFLICT(sid,fba_shipment_id) DO UPDATE SET arrived_at=MIN(arrived_at,excluded.arrived_at)`);
+    for(const port of ports)savePort.run(...port,port[0],port[1]);
     store.saveCursor('all','source-tracking',{lastOffset:checked.size,completed:true});
   });
 }

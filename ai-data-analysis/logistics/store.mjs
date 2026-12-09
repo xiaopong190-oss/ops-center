@@ -174,6 +174,11 @@ export class LogisticsStore {
       CREATE INDEX IF NOT EXISTS idx_legs_carrier ON shipment_legs(carrier_id);
       CREATE INDEX IF NOT EXISTS idx_legs_sn ON shipment_legs(sid, shipment_sn);
 
+      CREATE TABLE IF NOT EXISTS source_port_arrivals (
+        sid TEXT NOT NULL, fba_shipment_id TEXT NOT NULL, arrived_at TEXT NOT NULL,
+        PRIMARY KEY (sid, fba_shipment_id),
+        FOREIGN KEY (sid, fba_shipment_id) REFERENCES shipments(sid, fba_shipment_id) ON DELETE CASCADE
+      );
       CREATE TABLE IF NOT EXISTS transport_event_cache (
         sid TEXT NOT NULL, fba_shipment_id TEXT NOT NULL, checked_at INTEGER NOT NULL, events_json TEXT NOT NULL,
         PRIMARY KEY(sid,fba_shipment_id), FOREIGN KEY(sid,fba_shipment_id) REFERENCES shipments(sid,fba_shipment_id) ON DELETE CASCADE
@@ -1764,13 +1769,18 @@ export class LogisticsStore {
   /**
    * List enriched shipments with legs, pricing, arrival evaluation, and verified/pending defect fee sums.
    */
-  listShipments({ sid, account, planId, batchGroupId, carrierId, status, sourceStatus, search, pendingExpense = false, limit = 500, offset = 0, now = new Date().toISOString() } = {}) {
+  listShipments({ sid, account, month, planId, batchGroupId, carrierId, status, sourceStatus, search, pendingExpense = false, limit = 500, offset = 0, now = new Date().toISOString() } = {}) {
     const conds = [];
     const params = [];
     if (sid && sid !== 'all') { conds.push('s.sid = ?'); params.push(String(sid)); }
     if (account && account !== 'all') {
       conds.push("COALESCE((SELECT a.account_id FROM logistics_accounts a WHERE a.sid=s.sid), 'sid-' || s.sid) = ?");
       params.push(account);
+    }
+    if (month) {
+      if (!/^\d{4}-(?:0[1-9]|1[0-2])$/.test(month)) throw Object.assign(Error('月份须为 YYYY-MM'),{statusCode:400});
+      conds.push('s.created_day BETWEEN ? AND ?');
+      params.push(month+'-01',month+'-31');
     }
     if (sourceStatus) {
       conds.push('s.source_status = ?');
@@ -1982,8 +1992,8 @@ export class LogisticsStore {
   /**
    * Batch / plan grouping summary (US same-plan anomaly detection).
    */
-  listBatches({ sid, account, now = new Date().toISOString() } = {}) {
-    const { items } = this.listShipments({ sid, account, limit: 5000, offset: 0, now });
+  listBatches({ sid, account, month, now = new Date().toISOString() } = {}) {
+    const { items } = this.listShipments({ sid, account, month, limit: 5000, offset: 0, now });
     const groups = new Map();
     for (const item of items) {
       if (!item.batchGroupId) continue; // Shipments without planId/batchGroupId are NOT merged by day!

@@ -13,10 +13,26 @@ export function shipmentReceipt(row) {
   const groups = new Map();
   for (const item of row.item_list) {
     const sku = String(item.msku || item.fnsku || item.sku || '').trim();
+    const asin = String(item.asin ?? '').trim().toUpperCase();
+    const name = String(item.product_name || item.local_name || item.item_name || item.title || '').trim();
     const key = sku || Symbol();
     const part = {sku:sku || '未提供',shipped:count(item.quantity_shipped_local),declared:count(item.quantity_shipped),received:count(item.quantity_received)};
     const prior = groups.get(key);
+    if (/^[A-Z0-9]{10}$/.test(asin)) part.asin=asin;
+    if (name) part.name=name;
     if (prior) {
+      if (prior.asin && part.asin && prior.asin!==part.asin) {
+        delete part.asin;
+        delete part.name;
+        part.productConflict=true;
+      } else if (prior.productConflict) {
+        delete part.asin;
+        delete part.name;
+        part.productConflict=true;
+      } else {
+        if (prior.asin && !part.asin) part.asin=prior.asin;
+        if (prior.name && !part.name) part.name=prior.name;
+      }
       part.shipped=sum([prior.shipped,part.shipped]);
       part.received=sum([prior.received,part.received]);
     }

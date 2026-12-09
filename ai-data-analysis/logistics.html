@@ -84,7 +84,14 @@
         </section>
 
         <section class="command-panel"><small>RECEIVING PROFILE</small><h3>收货结果分布</h3><p id="receipt-scope"></p><div id="receipt-bars"></div></section>
-        <section class="command-panel"><small>EXPENSE RECONCILIATION</small><h3>已核算实际支出</h3><div id="hero-expense"></div><p id="expense-scope"></p><div class="command-defects">亚马逊净缺陷费 <span id="hero-defect-summary"></span></div></section>
+        <section class="command-panel" id="expense-panel"><small>EXPENSE RECONCILIATION</small><h3>已核算实际支出</h3><div id="hero-expense"></div><p id="expense-scope"></p><div class="command-defects">亚马逊净缺陷费 <span id="hero-defect-summary"></span></div></section>
+        <section class="command-panel" id="anomaly-panel" aria-labelledby="anomaly-heading">
+          <h3 id="anomaly-heading">异常订单</h3>
+          <div id="hero-anomaly-total" aria-live="polite"></div>
+          <p id="anomaly-scope"></p>
+          <div id="hero-anomaly-breakdown"></div>
+          <p>同一 FBA 货件只计一次。处理中出现的部分接收，待货件关闭后再判断是否少收。</p>
+        </section>
         <div class="command-actions">
           <details id="orbit-journey"><summary>查看当前货件的履约节点</summary>
         <div class="hero-scene-wrap" id="hero-tilt-target">
@@ -216,7 +223,7 @@
     <section id="panel-ledger" class="tab-panel panel-card" role="tabpanel" aria-labelledby="tab-ledger" hidden>
       <div class="card-head"><div><span id="ledger-scope" class="section-hint"></span><h2 id="ledger-title">履约明细</h2></div><button type="button" id="ledger-return" class="btn btn-secondary btn-sm">返回工作台</button></div>
       <div class="filter-row ledger-tools">
-        <label>分类 <select id="ledger-group"><option value="receipt">收货完整性</option><option value="transport">运输进度与地点</option><option value="timing">发运、到港与到仓时效</option><option value="freight">领星实际头程</option><option value="expense">实际支出</option><option value="defect">亚马逊缺陷费</option><option value="partner">物流商配合</option></select></label>
+        <label>分类 <select id="ledger-group"><option value="receipt">收货完整性</option><option value="transport">运输进度与地点</option><option value="timing">发运、到港与到仓时效</option><option value="anomaly">异常订单</option><option value="freight">领星实际头程</option><option value="expense">实际支出</option><option value="defect">亚马逊缺陷费</option><option value="partner">物流商配合</option></select></label>
         <label>范围 <select id="ledger-filter"></select></label>
         <label id="ledger-pending-label" hidden><input type="checkbox" id="ledger-pending"> 只看待补录</label>
         <label>查找 <input type="search" id="ledger-search" placeholder="货件号 / 店铺 / 运单 / 结算编号"></label>

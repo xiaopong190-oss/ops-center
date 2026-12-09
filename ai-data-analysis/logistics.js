@@ -559,7 +559,7 @@ function startIsoAnimation() {
 }
 
 const drill={focused:false,group:'receipt',filter:'',page:0};
-const detailHeads={timing:['货件号','店铺名称','领星运输状态','实际出库','实际到港','承诺最晚到仓','实际到仓','时效结果','偏差天数'],freight:['货件号','店铺名称','分摊状态','实际分摊运费（CNY）','领星发货单','领星货件状态','收货结果'],receipt:['货件号','店铺名称','收货结果','申报','实发','已收','少收 / 超收'],transport:['货件号','店铺名称','领星运输状态','FBA 收货','已收件数','最近确认地点','目的仓','指定物流商'],expense:['货件号','店铺名称','费用状态','实际支出','待补项目','头程单价','计费重量 / 体积','实际物流费','代报关费','其他附加费','操作'],defect:['原始货件号','店铺','入账日期','账单金额','结算编号','交易行 ID'],partner:['货件号','店铺名称','物流商','配合情况','跟进记录']};
+const detailHeads={anomaly:['货件号','店铺名称','异常原因','领星运输状态','时效结果','偏差天数','收货结果','少收 / 超收'],timing:['货件号','店铺名称','领星运输状态','实际出库','实际到港','承诺最晚到仓','实际到仓','时效结果','偏差天数'],freight:['货件号','店铺名称','分摊状态','实际分摊运费（CNY）','领星发货单','领星货件状态','收货结果'],receipt:['货件号','店铺名称','收货结果','申报','实发','已收','少收 / 超收'],transport:['货件号','店铺名称','领星运输状态','FBA 收货','已收件数','最近确认地点','目的仓','指定物流商'],expense:['货件号','店铺名称','费用状态','实际支出','待补项目','头程单价','计费重量 / 体积','实际物流费','代报关费','其他附加费','操作'],defect:['原始货件号','店铺','入账日期','账单金额','结算编号','交易行 ID'],partner:['货件号','店铺名称','物流商','配合情况','跟进记录']};
 function drillHref(group,filter='',account=document.getElementById('filter-account').value||'all'){
   const params=new URLSearchParams({group,filter,account});
   if(selectedSite())params.set('site',selectedSite());
@@ -570,6 +570,7 @@ function resultLink(label,group,filter=''){
 }
 function drillRows(group){
   if(group==='defect')return scopedInboundFees();
+  if(group==='anomaly')return state.board.rows.filter(row=>shipmentAnomalyReasons(row).length);
   return state.board.rows;
 }
 function sourceFreightStatus(r){
@@ -595,7 +596,15 @@ function timingKeys(row){
   if(row.arrivalStatus==='delayed' && row.deviationDays>=30)keys.push('迟到 ≥30 天');
   return keys;
 }
+const anomalyReasons=['到仓时效异常','收货数量差异'];
+function shipmentAnomalyReasons(row){
+  const reasons=[];
+  if(row.anomaly || ['delayed','overdue'].includes(row.arrivalStatus))reasons.push(anomalyReasons[0]);
+  if(['超收','SKU 收货差异'].includes(row.receipt) || (row.status==='CLOSED' && row.short>0))reasons.push(anomalyReasons[1]);
+  return reasons;
+}
 function detailKeys(g,r){
+  if(g==='anomaly')return ['全部异常',...shipmentAnomalyReasons(r)];
   if(g==='timing')return timingKeys(r);
   if(g==='freight'){
     const status=sourceFreightStatus(r);
@@ -625,6 +634,8 @@ function ledgerValues(group,r){
   }
   if(group==='timing')cells=[shop,sourceStatusLabels.get(r.status)||r.status,r.shippedAt,r.portArrivedAt,r.promisedEnd,r.arrivalDay,
     timingLabels[r.arrivalStatus]||timingLabels.unknown,r.deviationDays];
+  if(group==='anomaly')cells=[shop,shipmentAnomalyReasons(r).join('、'),sourceStatusLabels.get(r.status)||r.status,
+    timingLabels[r.arrivalStatus]||timingLabels.unknown,r.deviationDays,r.receipt,(r.short??'—')+' / '+(r.excess??'—')];
   if(group==='receipt')cells=[shop,r.receipt,r.declared,r.shipped,r.received,(r.short??'—')+' / '+(r.excess??'—')];
   if(group==='transport')cells=[shop,sourceStatusLabels.get(r.status)||r.status,transportReceipt(r),r.received,r.location||'地点待确认',r.fc,r.carriers];
   if(group==='expense')cells=[shop,r.total==null?'待补录':'已核算',r.total==null?'—':r.currency+' '+r.total,r.missing.join('、'),r.expense?.unitPrice,r.expense?.weight,r.expense?.directFreight,r.expense?.customsFee,r.expense?.otherFee,''];
@@ -671,6 +682,7 @@ function carrierControls(row){
   }).join('');
 }
 function ledgerFilterValues(group,item,col){
+  if(group==='anomaly' && col===2)return shipmentAnomalyReasons(item.r);
   if(group==='expense' && col===4)return item.r.missing.length?item.r.missing:['无需补录'];
   if(group==='transport' && col===7 && item.r.legs?.length)return item.r.legs.map(l=>l.carrier||'—');
   return [item.values[col]];
@@ -681,7 +693,7 @@ function compareLedger(group,a,b,col){
     const field=group==='expense'?'total':'amount';
     if(a.r[field]!=null && b.r[field]!=null)return ledgerOrder.compare(a.r.currency,b.r.currency)||Number(a.r[field])-Number(b.r[field]);
   }
-  if(group==='timing' && col===8 && a.r.deviationDays!=null && b.r.deviationDays!=null)return a.r.deviationDays-b.r.deviationDays;
+  if(((group==='timing' && col===8)||(group==='anomaly' && col===5)) && a.r.deviationDays!=null && b.r.deviationDays!=null)return a.r.deviationDays-b.r.deviationDays;
   return ledgerOrder.compare(a.values[col],b.values[col]);
 }
 function renderLedger(){
@@ -927,10 +939,12 @@ function showScopeStatus(message) {
   const scope=scopeLabel()+' · 近半年';
   document.getElementById('expense-scope').textContent=scope;
   document.getElementById('receipt-scope').textContent=scope;
+  document.getElementById('anomaly-scope').textContent=scope;
+  document.getElementById('hero-anomaly-breakdown').replaceChildren();
   document.getElementById('operations-scope').textContent=scope;
   document.getElementById('sites-scope').textContent=scope+' · '+message;
   document.getElementById('operations-sites').replaceChildren();
-  for(const id of ['hero-expense','hero-defect-summary','receipt-bars','command-cards'])document.getElementById(id).textContent=message;
+  for(const id of ['hero-expense','hero-defect-summary','receipt-bars','command-cards','hero-anomaly-total'])document.getElementById(id).textContent=message;
 }
 function selectedSite() {
   return document.getElementById('filter-account-site').value;
@@ -1042,6 +1056,16 @@ function renderSiteOverview(){
         ...charges.map(lines=>chargeSummary(items,lines).count)].map(value=>'<td>'+value+'</td>').join('')+'</tr>';
     }).join('')+'</tbody></table>';
 }
+function renderShipmentAnomalies(rows,period){
+  const classified=rows.map(shipmentAnomalyReasons);
+  const total=classified.filter(reasons=>reasons.length).length;
+  document.getElementById('anomaly-scope').textContent=period;
+  document.getElementById('hero-anomaly-total').innerHTML=resultLink(total+' 票异常货件','anomaly','全部异常');
+  document.getElementById('hero-anomaly-breakdown').innerHTML=anomalyReasons.map(reason=>
+    '<a class="result-link" href="'+escHtml(drillHref('anomaly',reason))+'"><span>'+reason+'</span><strong>'+
+      classified.filter(reasons=>reasons.includes(reason)).length+' 票</strong></a>'
+  ).join('');
+}
 function renderAccountResults() {
   const board = state.board;
   if (!board) return;
@@ -1051,6 +1075,7 @@ function renderAccountResults() {
   document.getElementById('receipt-scope').textContent=period+' · '+rows.length+' 票货件';
   document.getElementById('expense-scope').textContent=period+' · '+rows.filter(r=>r.total!=null).length+' / '+rows.length+' 票已核算';
   renderOperationsOverview(rows,period);
+  renderShipmentAnomalies(rows,period);
   const counts=new Map();
   for(const row of rows)counts.set(row.receipt,(counts.get(row.receipt)||0)+1);
   const series=[...counts].sort((a,b)=>b[1]-a[1]);

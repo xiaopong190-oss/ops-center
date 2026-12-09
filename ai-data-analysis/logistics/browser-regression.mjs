@@ -26,6 +26,11 @@ try {
   assert.ok(ratings.ratings.every(r=>names.has(r.carrierName)));
   const select=page.locator('#filter-account'),siteSelect=page.locator('#filter-account-site');
   const amounts=page.locator('#hero-expense a');
+  const anomalyCategories=[
+    ['到仓时效异常',row=>row.anomaly||['delayed','overdue'].includes(row.arrivalStatus)],
+    ['收货数量差异',row=>['超收','SKU 收货差异'].includes(row.receipt)||(row.status==='CLOSED'&&row.short>0)]
+  ];
+  const anyAnomaly=row=>anomalyCategories.some(([,matches])=>matches(row));
   async function verifyScope(label,rows,expected){
     const settled=rows.filter(r=>r.total!=null);
     const caption=label+' · 近半年 · '+settled.length+' / '+rows.length+' 票已核算';
@@ -35,9 +40,36 @@ try {
     const receiptCounts=await page.locator('#receipt-bars strong').allTextContents();
     assert.equal(receiptCounts.reduce((sum,count)=>sum+Number(count),0),rows.length);
     if(!expected.length)assert.equal(await page.locator('#hero-expense').innerText(),'暂无已核算金额');
+    assert.equal(await page.locator('#hero-anomaly-total').innerText(),rows.filter(anyAnomaly).length+' 票异常货件');
+    assert.equal(await page.locator('#anomaly-scope').innerText(),label+' · 近半年');
+    for(const [label,matches] of anomalyCategories){
+      const count=page.locator('#hero-anomaly-breakdown a').filter({hasText:label}).locator('strong');
+      assert.equal(await count.innerText(),rows.filter(matches).length+' 票');
+    }
   }
   assert.equal(await page.locator('#account-expenses').count(),0);
   await verifyScope('全部账号',all.rows,all.expenses);
+  const layout=()=>page.evaluate(()=>{
+    const expense=document.getElementById('expense-panel').getBoundingClientRect();
+    const anomaly=document.getElementById('anomaly-panel').getBoundingClientRect();
+    return {aligned:Math.abs(expense.top-anomaly.top)<1,onRight:anomaly.left>=expense.right,stacked:anomaly.top>=expense.bottom};
+  });
+  const desktop=await layout();
+  assert.ok(desktop.aligned && desktop.onRight,'异常订单在费用卡右侧');
+  const originalViewport=page.viewportSize();
+  await page.setViewportSize({width:390,height:844});
+  assert.ok((await layout()).stacked,'窄屏时异常订单位于费用卡下方');
+  await page.setViewportSize(originalViewport);
+  for(const [selector,title,matches] of [
+    ['#hero-anomaly-total a','全部异常',anyAnomaly],
+    ...anomalyCategories.map(([label,rule])=>['#hero-anomaly-breakdown a',label,rule])
+  ]){
+    await page.locator(selector).filter({hasText:title==='全部异常'?'票异常货件':title}).click();
+    await page.locator('#panel-ledger').waitFor({state:'visible'});
+    assert.match(await page.locator('#ledger-title').innerText(),new RegExp(title));
+    assert.equal(parseInt(await page.locator('#ledger-total').innerText()),all.rows.filter(matches).length);
+    await page.locator('#ledger-return').click();
+  }
   const sitesTab=page.getByRole('tab',{name:'站点概览',exact:true});
   const siteTable=page.locator('#operations-sites table');
   assert.equal(await page.locator('#panel-fulfillment #operations-sites').count(),0);

@@ -373,6 +373,13 @@ button,input,select,textarea {font-family:var(--sans);font-variant-numeric:tabul
 .receipt-bar strong {text-align:right}
 #hero-expense {font:650 clamp(20px,2.3vw,35px)/1.35 var(--sans);margin:18px 0 5px}
 #hero-expense a {color:var(--cyan)}
+#anomaly-panel {min-width:0}
+#hero-anomaly-total {font:650 clamp(20px,2.3vw,35px)/1.35 var(--sans);margin:18px 0 5px}
+#hero-anomaly-total a {color:#ffbd83;text-decoration:none}
+#hero-anomaly-breakdown {display:grid;gap:1px;margin:10px 0}
+#hero-anomaly-breakdown a {display:flex;justify-content:space-between;gap:12px;padding:7px 0;border-top:1px solid var(--border);color:var(--text);text-decoration:none}
+#hero-anomaly-total a:hover,#hero-anomaly-breakdown a:hover {text-decoration:underline}
+#hero-anomaly-breakdown strong {font-variant-numeric:tabular-nums;white-space:nowrap}
 .command-panel p,.command-defects {color:#aabdc6;font-size:13px}
 .command-heading [hidden] {display:none}
 .command-defects {border-top:1px solid #354953;margin-top:19px;padding-top:14px}

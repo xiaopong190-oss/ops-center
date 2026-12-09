@@ -26,7 +26,9 @@ await ui('missing cost never shows achieved badge',{link:{...link,econ:{...link.
 await ui('editable trial advertising binds upper and waterfall only',{link,rows:[row]},async t=>{
  const latest=t.root().querySelector('[data-perf-latest]'),period=t.root().querySelector('.ptbl'),before=latest.innerHTML;
  for(const [key,value] of [['trialAdSpend',2000],['trialUnits',100],['trialAdOrders',40],['trialReturnRate',10]]){assert.ok(t.root().querySelector('[data-f="econ.'+key+'"]'));input(t,key,value);}
- assert.equal(card(t).dataset.profitState,'overspend');assert.match(card(t).querySelector('.profit-hero').textContent,/4.51/);assert.match(t.root().querySelector('[data-perf-unit]').textContent,/广告成本 . 件.*20.00/s);assert.equal(latest.innerHTML,before);assert.equal(t.root().querySelector('.ptbl'),period);
+ assert.equal(card(t).dataset.profitState,'overspend');assert.match(card(t).querySelector('.profit-hero').textContent,/4.51/);
+ const adDeduction=[...t.root().querySelectorAll('[data-perf-unit] .wf-r')].find(row=>row.firstElementChild.textContent==='广告分摊 / 件');
+ assert.equal(adDeduction.querySelector('.v').textContent,'-¥20.00');assert.equal(latest.innerHTML,before);assert.equal(t.root().querySelector('.ptbl'),period);
  input(t,'trialAdSpend',1000);assert.equal(card(t).dataset.profitState,'achieved');input(t,'trialUnits',50);assert.equal(card(t).dataset.profitState,'overspend');input(t,'trialAdOrders',20);assert.match(card(t).textContent,/CPA ¥50.00/);input(t,'trialReturnRate',0);assert.match(card(t).textContent,/退货率 0.0%/);assert.equal(latest.innerHTML,before);
 });
 await ui('trial inputs work without any period',{link,rows:[]},async t=>{input(t,'trialUnits',100);input(t,'trialAdOrders',40);input(t,'trialReturnRate',10);input(t,'trialAdSpend',2000);assert.equal(card(t).dataset.profitState,'overspend');assert.match(card(t).textContent,/4.51/);input(t,'trialAdSpend',0);assert.equal(card(t).dataset.profitState,'achieved');input(t,'trialAdSpend','');assert.equal(card(t).dataset.profitState,'trial');});

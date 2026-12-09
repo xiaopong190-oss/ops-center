@@ -2494,7 +2494,7 @@ function perfReadInputs(link,changedField){
       continue;
     }
     if(!ECON.some(([k])=>k===key)){error='无效成本字段';break;}
-    if(input.hasAttribute('data-econ-auto')&&input.dataset.f!==changedField)continue;
+    if(input.hasAttribute('data-econ-auto')&&input.dataset.f!==changedField&&input.value===input.defaultValue)continue;
     const value=input.value===''?null:Number(input.value);
     const issue=perfFieldIssue(key,input.validity.badInput?NaN:value),invalid=Boolean(issue);
     input.setCustomValidity(issue);

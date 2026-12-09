@@ -926,6 +926,7 @@ function showScopeStatus(message) {
   document.getElementById('expense-scope').textContent=scope;
   document.getElementById('receipt-scope').textContent=scope;
   document.getElementById('operations-scope').textContent=scope;
+  document.getElementById('sites-scope').textContent=scope+' · '+message;
   document.getElementById('operations-sites').replaceChildren();
   for(const id of ['hero-expense','hero-defect-summary','receipt-bars','command-cards'])document.getElementById(id).textContent=message;
 }
@@ -1000,8 +1001,9 @@ function renderOperationsOverview(rows,period){
     sites.get(sid).push(row);
   }
   const root=document.getElementById('operations-sites');
-  root.hidden=sites.size<2;
-  root.innerHTML=sites.size<2?'':'<table class="data-table"><caption>按站点 · 货件票数</caption><thead><tr><th scope="col">站点</th>'+
+  document.getElementById('sites-scope').textContent=period+' · '+sites.size+' 个站点 · '+rows.length+' 票货件';
+  document.getElementById('sites-reset').hidden=document.getElementById('filter-account').value==='all';
+  root.innerHTML=!sites.size?'<p class="section-hint">当前范围暂无货件</p>':'<table class="data-table"><caption>按站点 · 货件票数</caption><thead><tr><th scope="col">站点</th>'+
     [...overviewMetrics,...feeMetrics].map(([name])=>'<th scope="col">'+name+'</th>').join('')+'</tr></thead><tbody>'+
     [...sites].sort((a,b)=>b[1].length-a[1].length||ledgerOrder.compare(a[1][0].shop||a[0],b[1][0].shop||b[0])).map(([sid,items])=>{
       const row=items[0];
@@ -2054,6 +2056,11 @@ function bindEvents() {
       if(button)void openShipmentDetail(button.dataset.sid,button.dataset.feeFba);
     });
   }
+  document.getElementById('sites-reset').addEventListener('click',()=>{
+    const account=document.getElementById('filter-account');
+    account.value='all';
+    account.dispatchEvent(new Event('change'));
+  });
   document.getElementById('operations-sites').addEventListener('click',async event=>{
     const button=event.target.closest('[data-overview-site]');
     if(!button)return;
@@ -2066,6 +2073,10 @@ function bindEvents() {
     if([...site.options].some(option=>option.value===button.dataset.overviewSite) && site.value!==button.dataset.overviewSite){
       site.value=button.dataset.overviewSite;
       await refreshAll({reuseBoard:true});
+    }
+    if(account.value===button.dataset.overviewAccount && state.boardScope===accountQuery() &&
+      state.board?.rows.some(row=>String(row.sid)===button.dataset.overviewSite)){
+      document.getElementById('tab-fulfillment').click();
     }
   });
   document.getElementById('filter-expense').addEventListener('change', refreshAll);

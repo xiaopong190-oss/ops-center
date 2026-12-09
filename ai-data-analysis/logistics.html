@@ -57,6 +57,7 @@
     <nav class="tab-bar" role="tablist" aria-label="工作台视图">
       <button type="button" role="tab" id="tab-fulfillment" class="tab-btn is-active" data-tab="fulfillment"
         aria-selected="true" aria-controls="panel-fulfillment">立体履约工作台</button>
+      <button type="button" role="tab" id="tab-sites" class="tab-btn" data-tab="sites" aria-selected="false" aria-controls="panel-sites">站点概览</button>
       <button type="button" role="tab" id="tab-ledger" class="tab-btn" data-tab="ledger" aria-selected="false" aria-controls="panel-ledger">履约明细</button>
       <button type="button" role="tab" id="tab-defects" class="tab-btn" data-tab="defects" aria-selected="false"
         aria-controls="panel-defects">缺陷费与冲销 <span id="tab-count-fees" class="tab-count">0</span></button>
@@ -75,7 +76,6 @@
           <div class="operations-heading"><h3 id="operations-heading">Amazon FBA 履约概览</h3><span id="operations-scope"></span></div>
           <div class="command-cards" id="command-cards"></div>
           <p class="section-hint">已确认到港只统计已采集到实际海运到港时间的货件。到仓时效按目的仓当地日期比较承诺窗口，缺少判定依据的货件列为时效待核。费用按扣费货件去重，未关联的账单可在对应 Tab 查看。</p>
-          <div class="table-wrap" id="operations-sites"></div>
         </section>
         <section class="module-summary" aria-label="工作台各页概况"><h3>各页概况</h3><div id="module-summary-grid"></div></section>
         <section class="orbit-overview">
@@ -198,6 +198,17 @@
           </section>
         </div>
       </div>
+    </section>
+
+    <section id="panel-sites" class="tab-panel panel-card" role="tabpanel" aria-labelledby="tab-sites" hidden>
+      <div class="card-head">
+        <div><h2>站点概览</h2><p id="sites-scope" class="section-hint" aria-live="polite">正在读取台账…</p></div>
+        <div class="filter-row">
+          <button type="button" id="sites-reset" class="btn btn-secondary btn-sm" hidden>查看全部站点</button>
+          <button type="button" class="btn btn-secondary btn-sm" data-home-tab="fulfillment">返回工作台</button>
+        </div>
+      </div>
+      <div class="table-wrap" id="operations-sites"></div>
     </section>
 
     <section id="panel-ledger" class="tab-panel panel-card" role="tabpanel" aria-labelledby="tab-ledger" hidden>

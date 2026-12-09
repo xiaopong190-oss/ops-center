@@ -38,6 +38,28 @@ try {
   }
   assert.equal(await page.locator('#account-expenses').count(),0);
   await verifyScope('全部账号',all.rows,all.expenses);
+  const sitesTab=page.getByRole('tab',{name:'站点概览',exact:true});
+  const siteTable=page.locator('#operations-sites table');
+  assert.equal(await page.locator('#panel-fulfillment #operations-sites').count(),0);
+  assert.equal(await siteTable.isVisible(),false);
+  await sitesTab.click();
+  await siteTable.waitFor();
+  const siteCount=new Set(all.rows.map(r=>String(r.sid))).size;
+  assert.equal(await siteTable.locator('tbody tr').count(),siteCount);
+  const firstSite=siteTable.locator('tbody button').first();
+  if(await firstSite.count()){
+    const sid=await firstSite.getAttribute('data-overview-site');
+    await firstSite.click();
+    await page.locator('#panel-fulfillment').waitFor({state:'visible'});
+    assert.equal(Number(await page.locator('#kpi-shipments').innerText()),all.rows.filter(r=>String(r.sid)===sid).length);
+    await sitesTab.click();
+    assert.equal(await siteTable.locator('tbody tr').count(),1);
+    await page.getByRole('button',{name:'查看全部站点',exact:true}).click();
+    await page.waitForFunction(n=>document.querySelectorAll('#operations-sites tbody tr').length===n,siteCount);
+  }
+  await page.locator('#panel-sites [data-home-tab="fulfillment"]').click();
+  assert.equal(await siteTable.isVisible(),false);
+  assert.equal(await page.getByRole('tab').count(),7);
   const card=name=>page.locator('#command-cards .command-card').filter({has:page.getByRole('heading',{name,exact:true})});
   for(const [title,holds] of [
     ['已确认到港',r=>r.portArrivedAt],
@@ -267,5 +289,5 @@ try {
     assert.equal(await head.locator('[aria-sort]').count(),0);
   }
   assert.deepEqual(errors,[]);
-  console.log(JSON.stringify({accounts:overview.accounts.length,shipments:seen.size,feeLines:fees.lines.length,placementLines:placement.length,tabs:tabs.length,ratingPeriod:ratings.samplePeriod,updates:overview.automaticUpdates}));
+  console.log(JSON.stringify({accounts:overview.accounts.length,shipments:seen.size,feeLines:fees.lines.length,placementLines:placement.length,tabs:await page.getByRole('tab').count(),ratingPeriod:ratings.samplePeriod,updates:overview.automaticUpdates}));
 } finally {await browser.close();}

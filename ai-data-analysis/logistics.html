@@ -204,10 +204,12 @@
       <div class="card-head">
         <div><h2>站点概览</h2><p id="sites-scope" class="section-hint" aria-live="polite">正在读取台账…</p></div>
         <div class="filter-row">
+          <label>月份 <select id="sites-month" aria-label="按货件创建月份筛选"><option value="">近半年（全部月份）</option></select></label>
           <button type="button" id="sites-reset" class="btn btn-secondary btn-sm" hidden>查看全部站点</button>
           <button type="button" class="btn btn-secondary btn-sm" data-home-tab="fulfillment">返回工作台</button>
         </div>
       </div>
+      <p class="section-hint">按货件创建月份筛选，费用统计所选货件关联的扣费。</p>
       <div class="table-wrap" id="operations-sites"></div>
     </section>
 

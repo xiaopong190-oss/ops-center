@@ -46,6 +46,42 @@ try {
   await siteTable.waitFor();
   const siteCount=new Set(all.rows.map(r=>String(r.sid))).size;
   assert.equal(await siteTable.locator('tbody tr').count(),siteCount);
+  const monthSelect=page.getByRole('combobox',{name:'按货件创建月份筛选'});
+  const shipmentMonth=all.rows.find(r=>r.createdDay)?.createdDay.slice(0,7);
+  if(shipmentMonth){
+    const monthRows=all.rows.filter(r=>r.createdDay?.startsWith(shipmentMonth));
+    const monthSiteCount=new Set(monthRows.map(r=>String(r.sid))).size;
+    const monthFeeCount=(sid,lines)=>{
+      const ids=new Set(monthRows.filter(r=>String(r.sid)===sid).map(r=>r.id));
+      return new Set(lines.filter(r=>String(r.sid)===sid && r.matched && Number(r.amount)<0 && ids.has(r.source_ref)).map(r=>r.source_ref)).size;
+    };
+    const requests=[];
+    const record=request=>{if(new URL(request.url()).pathname.startsWith('/api/logistics/'))requests.push(request.url());};
+    page.on('request',record);
+    await monthSelect.selectOption(shipmentMonth);
+    assert.match(await page.locator('#sites-scope').innerText(),new RegExp(monthRows.length+' 票货件$'));
+    assert.equal(await siteTable.locator('tbody tr').count(),monthSiteCount);
+    for(const row of await siteTable.locator('tbody tr').all()){
+      const sid=await row.locator('button').getAttribute('data-overview-site');
+      const cells=await row.getByRole('cell').allTextContents();
+      assert.equal(Number(cells.at(-2)),monthFeeCount(sid,fees.lines));
+      assert.equal(Number(cells.at(-1)),monthFeeCount(sid,fees.placement.lines));
+    }
+    assert.deepEqual(requests,[]);
+    page.off('request',record);
+    const monthSite=siteTable.locator('tbody button').first();
+    const sid=await monthSite.getAttribute('data-overview-site');
+    await monthSite.click();
+    await page.locator('#panel-fulfillment').waitFor({state:'visible'});
+    await sitesTab.click();
+    assert.equal(await monthSelect.inputValue(),shipmentMonth);
+    assert.match(await page.locator('#sites-scope').innerText(),new RegExp(monthRows.filter(r=>String(r.sid)===sid).length+' 票货件$'));
+    await page.getByRole('button',{name:'查看全部站点',exact:true}).click();
+    await page.waitForFunction(n=>document.querySelectorAll('#operations-sites tbody tr').length===n,monthSiteCount);
+    assert.equal(await monthSelect.inputValue(),shipmentMonth);
+    await monthSelect.selectOption('');
+    assert.equal(await siteTable.locator('tbody tr').count(),siteCount);
+  }
   const firstSite=siteTable.locator('tbody button').first();
   if(await firstSite.count()){
     const sid=await firstSite.getAttribute('data-overview-site');

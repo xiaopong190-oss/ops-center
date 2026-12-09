@@ -26,7 +26,7 @@ export function fulfillmentBoard(store, account) {
   const rows=items.map(s=>{
     const note=notes.get(s.sid+':'+s.fbaShipmentId);
     return {sid:s.sid,shop:shops.get(s.sid)?.shop_name,accountId:shops.get(s.sid)?.account_id??'sid-'+s.sid,id:s.fbaShipmentId,
-      status:s.sourceStatus,shippedAt:s.shippedAt,portArrivedAt:ports.get(shipmentKey(s.sid,s.fbaShipmentId))??null,
+      status:s.sourceStatus,createdDay:s.createdDay,shippedAt:s.shippedAt,portArrivedAt:ports.get(shipmentKey(s.sid,s.fbaShipmentId))??null,
       arrivalStatus:s.arrival.status,deviationDays:s.arrival.deviationDays,arrivalDay:s.arrival.actualLocalDay,
       promisedEnd:s.arrival.promisedEnd,fc:s.destFc,updated:s.sourceUpdatedAt,anomaly:['delayed','overdue'].includes(s.arrival?.status),blocked:s.settlementBlocked,receipt:s.receipt?.status||'数量待核',
       declared:s.receipt?.declared,received:s.receipt?.received,shipped:s.receipt?.shipped,short:s.receipt?.short,excess:s.receipt?.excess,

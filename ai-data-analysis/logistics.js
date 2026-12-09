@@ -198,6 +198,8 @@ async function refreshAll({background=false,reuseBoard=false}={}) {
     renderRatings();
     renderPlacement();
     renderModuleSummary();
+    updateSiteMonths(overview.retention,board.rows);
+    renderSiteOverview();
   } catch (err) {
     if(generation!==viewGeneration)return;
     if(changedScope)showScopeStatus('读取失败');
@@ -994,6 +996,32 @@ function renderOperationsOverview(rows,period){
     const title=['头程待核','支出待补录'][i], key=['待核头程','待补录'][i];
     return '<a class="result-link command-card" href="'+escHtml(drillHref(group,key))+'">'+metric(title,rows.filter(r=>detailKeys(group,r).includes(key)).length)+'</a>';
   }).join('');
+}
+function updateSiteMonths(retention,rows){
+  const select=document.getElementById('sites-month');
+  const month=select.value;
+  const available=new Set([...select.options].map(option=>option.value).filter(Boolean));
+  if(retention){
+    available.clear();
+    const cursor=new Date(retention.start.slice(0,7)+'-01T00:00:00Z');
+    const last=retention.end.slice(0,7);
+    while(cursor.toISOString().slice(0,7)<=last){
+      available.add(cursor.toISOString().slice(0,7));
+      cursor.setUTCMonth(cursor.getUTCMonth()+1);
+    }
+  }else{
+    for(const row of rows)if(/^\d{4}-\d{2}-\d{2}$/.test(row.createdDay||''))available.add(row.createdDay.slice(0,7));
+  }
+  select.replaceChildren(new Option('近半年（全部月份）',''),
+    ...[...available].sort().reverse().map(value=>new Option(value.slice(0,4)+' 年 '+Number(value.slice(5))+' 月',value)));
+  if(available.has(month))select.value=month;
+}
+function renderSiteOverview(){
+  const select=document.getElementById('sites-month');
+  const month=select.value;
+  const rows=state.board.rows.filter(row=>!month||row.createdDay?.slice(0,7)===month);
+  const period=scopeLabel()+' · '+(month?select.selectedOptions[0].textContent:'近半年');
+  const charges=[scopedInboundFees(),placementRows()].map(lines=>lines.filter(line=>Number(line.amount)<0));
   const sites=new Map();
   for(const row of rows){
     const sid=String(row.sid);
@@ -1010,7 +1038,7 @@ function renderOperationsOverview(rows,period){
       const account=row.accountId || state.overview.accounts?.find(a=>a.sids?.map(String).includes(sid) || a.shops.split(',').includes(row.shop))?.id;
       const label=escHtml(row.shop||sid);
       const siteLabel=account?'<button type="button" class="btn btn-secondary btn-sm" data-overview-account="'+escHtml(account)+'" data-overview-site="'+escHtml(sid)+'">'+label+'</button>':label;
-      return '<tr><th scope="row">'+siteLabel+'</th>'+[...overviewMetrics.map(([key])=>count(items,key)),
+      return '<tr><th scope="row">'+siteLabel+'</th>'+[...overviewMetrics.map(([key])=>items.filter(row=>timingKeys(row).includes(key)).length),
         ...charges.map(lines=>chargeSummary(items,lines).count)].map(value=>'<td>'+value+'</td>').join('')+'</tr>';
     }).join('')+'</tbody></table>';
 }
@@ -2056,6 +2084,7 @@ function bindEvents() {
       if(button)void openShipmentDetail(button.dataset.sid,button.dataset.feeFba);
     });
   }
+  document.getElementById('sites-month').addEventListener('change',renderSiteOverview);
   document.getElementById('sites-reset').addEventListener('click',()=>{
     const account=document.getElementById('filter-account');
     account.value='all';

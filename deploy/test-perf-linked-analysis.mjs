@@ -30,6 +30,13 @@ const link={...baseLink,econ:{price:200,cogs:40,head:22,fba:53,commission:15,oth
 const set=(t,key,value)=>{const n=t.root().querySelector('[data-f="econ.'+key+'"]');n.value=String(value);n.dispatchEvent(new t.window.Event('input',{bubbles:true}));};
 await ui('linked UI and single ad deduction',{link,rows:[r]},async t=>{assert.ok([...t.root().querySelectorAll('h2')].some(n=>n.textContent==='分析'));const analysis=t.root().querySelector('[data-perf-break-even]').textContent;assert.match(analysis,/740.00/);assert.match(analysis,/18.50/);const row=[...t.root().querySelectorAll('[data-perf-unit] .wf-r')].find(n=>n.firstElementChild.textContent==='广告后净利润');assert.match(row.querySelector('.v').textContent,/17.40/);assert.match(t.root().querySelector('[data-perf-unit]').textContent,/CPA ¥25.00/);assert.match(analysis,/不表示广告带来了自然订单/);});
 await ui('price and goal inputs update both modules before blur',{link,rows:[r]},async t=>{set(t,'price',341);assert.match(t.root().querySelector('[data-perf-break-even]').textContent,/124.84/);assert.match(t.root().querySelector('[data-perf-unit]').textContent,/124.84/);const prior=t.root().querySelector('[data-perf-break-even]').textContent;set(t,'targetMargin',20);assert.notEqual(t.root().querySelector('[data-perf-break-even]').textContent,prior);assert.match(t.root().querySelector('[data-perf-break-even]').textContent,/68.20/);assert.equal(t.snapshot.data.trackerV1.docs['links/test'].econ.price,200);});
-await ui('no data explains unavailable CPA, not zero',{link,rows:[]},async t=>{assert.match(t.root().querySelector('[data-perf-break-even]').textContent,/待补齐/);assert.ok(!t.root().querySelector('[data-perf-unit]').textContent.includes('广告后净利润'));});
+await ui('no data explains unavailable CPA, not zero',{link,rows:[]},async t=>{
+  assert.match(t.root().querySelector('[data-perf-break-even]').textContent,/待补齐/);
+  const output=t.root().querySelector('[data-perf-unit]');
+  const waterfallLabels=[...output.querySelectorAll('.wf-r > :first-child')].map(label=>label.textContent);
+  assert.ok(!waterfallLabels.includes('广告后净利润'));
+  const batchProfit=[...output.querySelectorAll('[data-perf-batch] .fact')].find(fact=>fact.firstElementChild.textContent==='试算净利润');
+  assert.equal(batchProfit.querySelector('strong').textContent,'—');
+});
 await ui('impossible target stays explicit and chart remains',{link,rows:[r]},async t=>{set(t,'targetMargin',100);assert.match(t.root().querySelector('[data-perf-break-even]').textContent,/即使广告花费为 0/);assert.match(t.root().querySelector('[data-perf-break-even]').textContent,/单靠减少广告花费无法/);assert.ok(t.root().querySelector('[data-perf-unit] .wf'));});
 console.log(JSON.stringify({passed,failed:failures.length,failures},null,2));if(failures.length)process.exitCode=1;

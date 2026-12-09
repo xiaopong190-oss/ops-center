@@ -31,17 +31,18 @@ try {
     ['收货数量差异',row=>['超收','SKU 收货差异'].includes(row.receipt)||(row.status==='CLOSED'&&row.short>0)]
   ];
   const anyAnomaly=row=>anomalyCategories.some(([,matches])=>matches(row));
-  async function verifyScope(label,rows,expected){
+  async function verifyScope(label,rows,expected,period='近半年'){
     const settled=rows.filter(r=>r.total!=null);
-    const caption=label+' · 近半年 · '+settled.length+' / '+rows.length+' 票已核算';
+    const scope=label+' · '+period;
+    const caption=scope+' · '+settled.length+' / '+rows.length+' 票已核算';
     await page.waitForFunction(text=>document.querySelector('#expense-scope').textContent===text,caption);
     assert.deepEqual((await amounts.allTextContents()).sort(),[...expected].sort());
-    assert.equal(await page.locator('#receipt-scope').innerText(),label+' · 近半年 · '+rows.length+' 票货件');
+    assert.equal(await page.locator('#receipt-scope').innerText(),scope+' · '+rows.length+' 票货件');
     const receiptCounts=await page.locator('#receipt-bars strong').allTextContents();
     assert.equal(receiptCounts.reduce((sum,count)=>sum+Number(count),0),rows.length);
     if(!expected.length)assert.equal(await page.locator('#hero-expense').innerText(),'暂无已核算金额');
     assert.equal(await page.locator('#hero-anomaly-total').innerText(),rows.filter(anyAnomaly).length+' 票异常货件');
-    assert.equal(await page.locator('#anomaly-scope').innerText(),label+' · 近半年');
+    assert.equal(await page.locator('#anomaly-scope').innerText(),scope);
     for(const [label,matches] of anomalyCategories){
       const count=page.locator('#hero-anomaly-breakdown a').filter({hasText:label}).locator('strong');
       assert.equal(await count.innerText(),rows.filter(matches).length+' 票');
@@ -78,10 +79,23 @@ try {
   await siteTable.waitFor();
   const siteCount=new Set(all.rows.map(r=>String(r.sid))).size;
   assert.equal(await siteTable.locator('tbody tr').count(),siteCount);
-  const monthSelect=page.getByRole('combobox',{name:'按货件创建月份筛选'});
+  const monthSelect=page.locator('#sites-month'),homeMonth=page.locator('#filter-account-month');
   const shipmentMonth=all.rows.find(r=>r.createdDay)?.createdDay.slice(0,7);
   if(shipmentMonth){
     const monthRows=all.rows.filter(r=>r.createdDay?.startsWith(shipmentMonth));
+    const period=shipmentMonth.slice(0,4)+' 年 '+Number(shipmentMonth.slice(5))+' 月';
+    const monthExpenses=rows=>{
+      const sums=new Map();
+      for(const r of rows.filter(r=>r.total!=null)){
+        sums.set(r.currency,(sums.get(r.currency)||0n)+parseCurrencyToMinor(r.total,r.currency,{allowNegative:true}));
+      }
+      return [...sums].map(([c,n])=>c+' '+formatMinor(n,currencyDecimals(c)));
+    };
+    const pageLetter=await api('shipments?month='+shipmentMonth+'&limit=1');
+    assert.equal(pageLetter.total,monthRows.length);
+    assert.equal(pageLetter.pendingExpenseCount,monthRows.filter(r=>r.total==null).length);
+    assert.ok(pageLetter.items.every(r=>r.createdDay?.startsWith(shipmentMonth)));
+    assert.equal((await page.request.get(base+'/api/logistics/shipments?month=2026-13')).status(),400);
     const monthSiteCount=new Set(monthRows.map(r=>String(r.sid))).size;
     const monthFeeCount=(sid,lines)=>{
       const ids=new Set(monthRows.filter(r=>String(r.sid)===sid).map(r=>r.id));
@@ -90,7 +104,20 @@ try {
     const requests=[];
     const record=request=>{if(new URL(request.url()).pathname.startsWith('/api/logistics/'))requests.push(request.url());};
     page.on('request',record);
-    await monthSelect.selectOption(shipmentMonth);
+    await page.locator('#panel-sites [data-home-tab="fulfillment"]').click();
+    await homeMonth.selectOption(shipmentMonth);
+    await verifyScope('全部账号',monthRows,monthExpenses(monthRows),period);
+    assert.equal(await monthSelect.inputValue(),shipmentMonth);
+    assert.equal(Number(await page.locator('#kpi-shipments').innerText()),monthRows.length);
+    assert.ok(!(await page.locator('#hero-anomaly-total a').getAttribute('href')).includes('site='));
+    const anomalyHref=await page.locator('#hero-anomaly-total a').getAttribute('href');
+    assert.equal(new URLSearchParams(anomalyHref.split('?')[1]).get('month'),shipmentMonth);
+    await page.locator('#hero-anomaly-total a').click();
+    await page.locator('#panel-ledger').waitFor({state:'visible'});
+    assert.match(await page.locator('#ledger-scope').innerText(),new RegExp(period));
+    assert.equal(parseInt(await page.locator('#ledger-total').innerText()),monthRows.filter(anyAnomaly).length);
+    await page.locator('#ledger-return').click();
+    await sitesTab.click();
     assert.match(await page.locator('#sites-scope').innerText(),new RegExp(monthRows.length+' 票货件$'));
     assert.equal(await siteTable.locator('tbody tr').count(),monthSiteCount);
     for(const row of await siteTable.locator('tbody tr').all()){
@@ -99,12 +126,15 @@ try {
       assert.equal(Number(cells.at(-2)),monthFeeCount(sid,fees.lines));
       assert.equal(Number(cells.at(-1)),monthFeeCount(sid,fees.placement.lines));
     }
-    assert.deepEqual(requests,[]);
+    assert.deepEqual([...new Set(requests.map(url=>new URL(url).pathname).filter(path=>!path.endsWith('/transport-events')))].sort(),
+      ['/api/logistics/batches','/api/logistics/shipments']);
     page.off('request',record);
     const monthSite=siteTable.locator('tbody button').first();
     const sid=await monthSite.getAttribute('data-overview-site');
     await monthSite.click();
     await page.locator('#panel-fulfillment').waitFor({state:'visible'});
+    assert.equal(await homeMonth.inputValue(),shipmentMonth);
+    assert.equal(Number(await page.locator('#kpi-shipments').innerText()),monthRows.filter(r=>String(r.sid)===sid).length);
     await sitesTab.click();
     assert.equal(await monthSelect.inputValue(),shipmentMonth);
     assert.match(await page.locator('#sites-scope').innerText(),new RegExp(monthRows.filter(r=>String(r.sid)===sid).length+' 票货件$'));
@@ -112,7 +142,8 @@ try {
     await page.waitForFunction(n=>document.querySelectorAll('#operations-sites tbody tr').length===n,monthSiteCount);
     assert.equal(await monthSelect.inputValue(),shipmentMonth);
     await monthSelect.selectOption('');
-    assert.equal(await siteTable.locator('tbody tr').count(),siteCount);
+    await page.waitForFunction(n=>document.querySelectorAll('#operations-sites tbody tr').length===n,siteCount);
+    assert.equal(await homeMonth.inputValue(),'');
   }
   const firstSite=siteTable.locator('tbody button').first();
   if(await firstSite.count()){

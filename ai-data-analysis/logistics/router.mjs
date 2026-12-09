@@ -197,6 +197,7 @@ export function createLogisticsRouter({ directory, client = null, providers = nu
         const result = store.listShipments({
           sid: url.searchParams.get('sid') || 'all',
           account: url.searchParams.get('account'),
+          month: url.searchParams.get('month'),
           planId: url.searchParams.get('planId') || undefined,
           batchGroupId: url.searchParams.get('batchGroupId') || undefined,
           carrierId: url.searchParams.get('carrierId') || undefined,
@@ -306,6 +307,7 @@ export function createLogisticsRouter({ directory, client = null, providers = nu
       if (path === '/api/logistics/batches' && req.method === 'GET') {
         const batches = store.listBatches({
           account: url.searchParams.get('account'),
+          month: url.searchParams.get('month'),
           sid: url.searchParams.get('sid') || 'all',
           now: url.searchParams.get('now') || undefined
         });

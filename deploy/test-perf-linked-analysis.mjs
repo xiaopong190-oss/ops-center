@@ -5,7 +5,7 @@ import {mount,baseLink,first,settle} from './perf-test-harness.mjs';
 const source=fs.readFileSync(new URL('../modules/new-product-tracker/index.html',import.meta.url),'utf8');
 const fn=source.slice(source.indexOf('function perfLinkedAnalysis('),source.indexOf('function perfAnalysisHTML('));
 const scope=vm.createContext({num:v=>typeof v==='number'&&Number.isFinite(v)});vm.runInContext(fn+'this.calc=perfLinkedAnalysis;',scope);
-const e={targetMargin:10},row={units:100,adSpend:1000,adOrders:40},c={S:{...row}},unit={price:200,unit:27.4};
+const e={targetMargin:10},row={units:100,adSpend:1000,adOrders:40},c={S:{...row}},unit={price:200,netPrice:200,unit:27.4};
 let passed=0;const failures=[];const near=(a,b)=>assert.ok(Math.abs(a-b)<1e-8,a+' != '+b);
 function test(name,fn){try{fn();passed++;}catch(error){failures.push(name+': '+error.stack);}}
 const calc=(ee=e,cc=c,uu=unit,rows=[row])=>scope.calc(ee,cc,uu,rows);
@@ -21,9 +21,10 @@ test('one incomplete period blocks partial ad average',()=>assert.equal(calc(e,c
 test('no periods has no made-up advertising',()=>assert.equal(calc(e,c,unit,[]).cpa,null));
 test('no target has no invented target',()=>assert.equal(calc({targetMargin:null}).limit,null));
 test('target adjustment monotonically reduces ad room',()=>assert.ok(calc({targetMargin:20}).limit<calc().limit));
-test('trial price increases both target and net without touching actuals',()=>{const before=JSON.stringify({e,c,unit,row});const a=calc(e,c,{price:341,unit:134.842});near(a.net,124.842);near(a.targetProfit,34.1);near(a.limit,100.742);assert.equal(JSON.stringify({e,c,unit,row}),before);});
+test('trial price increases both target and net without touching actuals',()=>{const before=JSON.stringify({e,c,unit,row});const a=calc(e,c,{price:341,netPrice:341,unit:134.842});near(a.net,124.842);near(a.targetProfit,34.1);near(a.limit,100.742);assert.equal(JSON.stringify({e,c,unit,row}),before);});
+test('VAT uses net revenue for the margin and the target',()=>{const a=calc(e,c,{...unit,price:120,netPrice:100});near(a.margin,17.4/100);near(a.targetProfit,10);near(a.limit,17.4);});
 test('extreme derived numbers never emit NaN or Infinity',()=>{const a=calc(e,{S:{units:1e308,adSpend:1e308,adOrders:1e-308}},unit,[{units:1e308,adSpend:1e308,adOrders:1e-308}]);assert.ok(Object.values(a).every(v=>v===null||Number.isFinite(v)));});
-test('1000 deterministic budget and profit identities',()=>{for(let i=1;i<=1000;i++){const rr={units:i,adSpend:i*3,adOrders:i/2};const a=calc({targetMargin:i%101},{S:rr},{price:100,unit:40},[rr]);near(a.net,37);near(a.budget,a.limit*i);near(a.targetCPA,a.limit*2);}});
+test('1000 deterministic budget and profit identities',()=>{for(let i=1;i<=1000;i++){const rr={units:i,adSpend:i*3,adOrders:i/2};const a=calc({targetMargin:i%101},{S:rr},{price:100,netPrice:100,unit:40},[rr]);near(a.net,37);near(a.budget,a.limit*i);near(a.targetCPA,a.limit*2);}});
 async function ui(name,options,fn){let t;try{t=await mount(options);await fn(t);assert.equal(t.errors.length,0,t.errors.join('\n'));assert.equal(t.writes(),0);passed++;}catch(error){failures.push(name+': '+error.stack);}finally{t?.window.close();}}
 const link={...baseLink,econ:{price:200,cogs:40,head:22,fba:53,commission:15,other:10,unsellable:100,targetMargin:10}},r={...first,units:100,sales:20000,returns:10,adSpend:1000,adOrders:40};
 const set=(t,key,value)=>{const n=t.root().querySelector('[data-f="econ.'+key+'"]');n.value=String(value);n.dispatchEvent(new t.window.Event('input',{bubbles:true}));};

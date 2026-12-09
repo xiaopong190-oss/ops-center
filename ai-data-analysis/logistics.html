@@ -71,12 +71,18 @@
     <section class="tab-panel" id="panel-fulfillment" role="tabpanel" aria-labelledby="tab-fulfillment">
       <section class="hero-stage" id="hero-stage" aria-label="物流指挥中心">
         <div class="command-heading"><div><small>OPERATIONS OVERVIEW</small><h2 id="hero-shipment-id">物流指挥中心</h2></div><label>账号 <select id="filter-account" aria-label="按账号筛选"><option value="all">全部账号</option></select></label><label id="site-scope-control" hidden>站点 <select id="filter-account-site" aria-label="按账号内站点筛选"><option value="">全部站点</option></select></label></div>
+        <section class="operations-overview" aria-labelledby="operations-heading">
+          <div class="operations-heading"><h3 id="operations-heading">Amazon FBA 履约概览</h3><span id="operations-scope"></span></div>
+          <div class="command-cards" id="command-cards"></div>
+          <p class="section-hint">已确认到港只统计已采集到实际海运到港时间的货件。到仓时效按目的仓当地日期比较承诺窗口，缺少判定依据的货件列为时效待核。费用按扣费货件去重，未关联的账单可在对应 Tab 查看。</p>
+          <div class="table-wrap" id="operations-sites"></div>
+        </section>
         <section class="module-summary" aria-label="工作台各页概况"><h3>各页概况</h3><div id="module-summary-grid"></div></section>
         <section class="orbit-overview">
           <small>TRANSPORT DISTRIBUTION</small><h3>运输状态分布</h3>
           <div id="orbit-distribution" class="orbit-distribution" aria-label="运输状态分布">正在读取台账…</div>
         </section>
-        <div class="command-cards" id="command-cards"></div>
+
         <section class="command-panel"><small>RECEIVING PROFILE</small><h3>收货结果分布</h3><p id="receipt-scope"></p><div id="receipt-bars"></div></section>
         <section class="command-panel"><small>EXPENSE RECONCILIATION</small><h3>已核算实际支出</h3><div id="hero-expense"></div><p id="expense-scope"></p><div class="command-defects">亚马逊净缺陷费 <span id="hero-defect-summary"></span></div></section>
         <div class="command-actions">
@@ -168,6 +174,10 @@
               <h2 id="timeline-heading">真实事件时间线</h2>
               <span class="section-hint" id="timeline-scope">当前未选中货件</span>
             </div>
+            <section id="shipment-products" class="shipment-products" aria-labelledby="shipment-products-title" hidden>
+              <h3 id="shipment-products-title">货件商品</h3>
+              <div id="shipment-product-lines" class="table-wrap"></div>
+            </section>
             <ol id="selected-timeline" class="event-timeline"></ol>
           </section>
 
@@ -193,7 +203,7 @@
     <section id="panel-ledger" class="tab-panel panel-card" role="tabpanel" aria-labelledby="tab-ledger" hidden>
       <div class="card-head"><div><span id="ledger-scope" class="section-hint"></span><h2 id="ledger-title">履约明细</h2></div><button type="button" id="ledger-return" class="btn btn-secondary btn-sm">返回工作台</button></div>
       <div class="filter-row ledger-tools">
-        <label>分类 <select id="ledger-group"><option value="receipt">收货完整性</option><option value="transport">运输进度与地点</option><option value="freight">领星实际头程</option><option value="expense">实际支出</option><option value="defect">亚马逊缺陷费</option><option value="partner">物流商配合</option></select></label>
+        <label>分类 <select id="ledger-group"><option value="receipt">收货完整性</option><option value="transport">运输进度与地点</option><option value="timing">发运、到港与到仓时效</option><option value="freight">领星实际头程</option><option value="expense">实际支出</option><option value="defect">亚马逊缺陷费</option><option value="partner">物流商配合</option></select></label>
         <label>范围 <select id="ledger-filter"></select></label>
         <label id="ledger-pending-label" hidden><input type="checkbox" id="ledger-pending"> 只看待补录</label>
         <label>查找 <input type="search" id="ledger-search" placeholder="货件号 / 店铺 / 运单 / 结算编号"></label>
@@ -269,7 +279,7 @@
         <p class="section-hint">近半年领星结算交易 · FBAInboundConvenienceFee · 按入账日期统计，净扣费按原币抵减冲回。</p>
         <div class="filter-row"><input type="search" id="placement-search" aria-label="搜索配置费账单" placeholder="货件号 / 店铺 / 结算号 / 交易行"><button class="btn btn-secondary" data-home-tab="fulfillment">返回大盘</button></div>
         <p id="placement-summary" role="status"></p>
-        <div class="table-wrap"><table class="data-table"><thead><tr><th>入账日</th><th>店铺</th><th>账单关联号</th><th>货件匹配</th><th>账单原币金额</th><th>结算编号</th><th>交易行 ID</th></tr></thead><tbody id="placement-rows"></tbody></table></div>
+        <div class="table-wrap"><table class="data-table"><thead><tr><th>入账日</th><th>店铺</th><th>货件号 / 账单关联号</th><th>货件匹配</th><th>账单原币金额</th><th>结算编号</th><th>交易行 ID</th></tr></thead><tbody id="placement-rows"></tbody></table></div>
         <div class="filter-row ledger-pages"><button class="btn btn-secondary" id="placement-prev">上一页</button><span id="placement-page"></span><button class="btn btn-secondary" id="placement-next">下一页</button></div>
       </div>
     </section>

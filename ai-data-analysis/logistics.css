@@ -335,7 +335,23 @@ a:hover {
 .command-heading select {max-width:220px;background:var(--surface);border:1px solid #35505a;border-radius:5px;color:#e1eeeb;padding:7px}
 #hero-stage small {color:#88efd1}
 .command-heading small,.command-card small,.command-panel small {font:600 11px/1.5 var(--sans);letter-spacing:.13em}
-.command-cards {display:grid;grid-template-columns:1fr 1fr;gap:12px}
+.operations-overview {grid-column:1/-1;min-width:0}
+.operations-heading {display:flex;align-items:baseline;justify-content:space-between;flex-wrap:wrap;gap:8px;margin-bottom:10px}
+.operations-heading h3 {margin:0;font-size:20px}
+#operations-scope {color:var(--muted);font-size:13px}
+.operations-overview .command-cards {display:grid;grid-template-columns:repeat(auto-fit,minmax(128px,1fr));gap:10px}
+.operations-overview .command-card {display:block;text-align:left;font:inherit;cursor:pointer;padding:12px;min-width:0}
+.operations-overview .command-card h3 {margin:0 0 6px}
+.operations-overview .command-card strong {font-size:26px}
+.operations-overview .command-card small {display:block;color:var(--muted)!important;letter-spacing:0}
+.operations-overview .command-card[data-tone="warn"] strong {color:#ffbd83}
+.operations-overview .command-card[data-tone="good"] strong {color:var(--cyan)}
+#operations-sites {max-height:320px}
+#operations-sites td:not(:first-child),#operations-sites th:not(:first-child) {text-align:right;white-space:nowrap}
+#operations-sites button {white-space:normal;text-align:left}
+.shipment-products {margin:12px 0 18px}
+.shipment-products h3 {margin:0 0 8px}
+.shipment-products td:last-child {min-width:180px}
 .command-panel,.command-card {border:1px solid var(--border);border-radius:12px;background:var(--surface);padding:clamp(15px,1.65vw,26px)}
 .command-card,.receipt-bar,#hero-expense a,#hero-defect-summary a {color:var(--text);text-decoration:none}
 .command-card:hover,.receipt-bar:hover {background:#233c43}

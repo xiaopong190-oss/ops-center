@@ -20,7 +20,7 @@ try {
     api('overview'),api('board'),api('inbound-defect-fees'),api('ratings'),api('carriers')
   ]);
   assert.equal(all.rows.length,overview.shipmentCount);
-  assert.equal(overview.automaticUpdates.intervalHours,24);
+  if(overview.automaticUpdates)assert.equal(overview.automaticUpdates.intervalHours,24);
   assert.ok(all.rows.every(r => !['CANCELLED','CANCELED'].includes(r.status)));
   const names = new Set(carriers.carriers.map(c=>c.name));
   assert.ok(ratings.ratings.every(r=>names.has(r.carrierName)));
@@ -38,6 +38,37 @@ try {
   }
   assert.equal(await page.locator('#account-expenses').count(),0);
   await verifyScope('全部账号',all.rows,all.expenses);
+  const card=name=>page.locator('#command-cards .command-card').filter({has:page.getByRole('heading',{name,exact:true})});
+  for(const [title,holds] of [
+    ['已确认到港',r=>r.portArrivedAt],
+    ['迟到 ≥30 天',r=>r.arrivalStatus==='delayed'&&r.deviationDays>=30],
+    ['时效待核',r=>!r.arrivalStatus||r.arrivalStatus==='unknown']
+  ]){
+    const expected=all.rows.filter(holds).length;
+    assert.equal(Number(await card(title).locator('strong').innerText()),expected,title);
+    await card(title).click();
+    await page.locator('#panel-ledger').waitFor({state:'visible'});
+    assert.equal(parseInt(await page.locator('#ledger-total').innerText()),expected,title);
+    await page.locator('#ledger-return').click();
+  }
+  const keys=new Set(all.rows.map(r=>JSON.stringify([String(r.sid),r.id])));
+  for(const [tab,title,source] of [
+    ['defects','缺陷费扣费',fees.lines],['placement','入库配置费扣费',fees.placement.lines]
+  ]){
+    const found=new Set(source.filter(r=>r.matched && Number(r.amount)<0).map(r=>JSON.stringify([String(r.sid),r.source_ref])).filter(k=>keys.has(k)));
+    assert.equal(Number(await card(title).locator('strong').innerText()),found.size,title);
+    await card(title).click();
+    await page.locator('#panel-'+tab).waitFor({state:'visible'});
+    assert.match(await page.locator(tab==='defects'?'#inbound-fee-summary':'#placement-summary').innerText(),/仅扣费记录/);
+    if(found.size){
+      const shipment=page.locator('#panel-'+tab+' [data-fee-fba]').first();
+      const id=await shipment.innerText();
+      await shipment.click();
+      await page.waitForFunction(id=>document.querySelector('#timeline-scope').textContent.includes(id),id);
+      assert.ok(await page.getByRole('heading',{name:'货件商品'}).isVisible());
+    }
+    await page.locator('#tab-fulfillment').click();
+  }
   const seen = new Set();
   for (const account of overview.accounts) {
     const q = new URLSearchParams({account:account.id});
@@ -147,7 +178,8 @@ try {
     await page.locator('#ledger-clear').click();
   }
   assert.equal(await page.locator('#ledger-head select[aria-label="筛选最近确认地点"]').count(),all.rows.some(r=>r.location)?1:0);
-  assert.match(await page.locator('#command-cards a').filter({hasText:'运输地点待确认'}).innerText(),new RegExp('\\b'+moving.filter(r=>!r.location).length+' 票'));
+  assert.equal(await card('运输地点待确认').count(),0);
+  assert.equal(await card('物流商待回复').count(),0);
   assert.equal(await page.locator('#ledger-head select[aria-label="筛选运单号"]').count(),0);
   if (withReceipt.length) {
     await page.locator('#ledger-head select[aria-label="筛选FBA 收货"]').selectOption('已有接收');

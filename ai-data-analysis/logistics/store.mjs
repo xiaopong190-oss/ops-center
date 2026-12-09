@@ -174,6 +174,11 @@ export class LogisticsStore {
       CREATE INDEX IF NOT EXISTS idx_legs_carrier ON shipment_legs(carrier_id);
       CREATE INDEX IF NOT EXISTS idx_legs_sn ON shipment_legs(sid, shipment_sn);
 
+      CREATE TABLE IF NOT EXISTS source_port_arrivals (
+        sid TEXT NOT NULL, fba_shipment_id TEXT NOT NULL, arrived_at TEXT NOT NULL,
+        PRIMARY KEY (sid, fba_shipment_id),
+        FOREIGN KEY (sid, fba_shipment_id) REFERENCES shipments(sid, fba_shipment_id) ON DELETE CASCADE
+      );
       CREATE TABLE IF NOT EXISTS transport_event_cache (
         sid TEXT NOT NULL, fba_shipment_id TEXT NOT NULL, checked_at INTEGER NOT NULL, events_json TEXT NOT NULL,
         PRIMARY KEY(sid,fba_shipment_id), FOREIGN KEY(sid,fba_shipment_id) REFERENCES shipments(sid,fba_shipment_id) ON DELETE CASCADE

@@ -557,7 +557,7 @@ function startIsoAnimation() {
 }
 
 const drill={focused:false,group:'receipt',filter:'',page:0};
-const detailHeads={freight:['货件号','店铺名称','分摊状态','实际分摊运费（CNY）','领星发货单','领星货件状态','收货结果'],receipt:['货件号','店铺名称','收货结果','申报','实发','已收','少收 / 超收'],transport:['货件号','店铺名称','领星运输状态','FBA 收货','已收件数','最近确认地点','目的仓','指定物流商'],expense:['货件号','店铺名称','费用状态','实际支出','待补项目','头程单价','计费重量 / 体积','实际物流费','代报关费','其他附加费','操作'],defect:['原始货件号','店铺','入账日期','账单金额','结算编号','交易行 ID'],partner:['货件号','店铺名称','物流商','配合情况','跟进记录']};
+const detailHeads={timing:['货件号','店铺名称','领星运输状态','实际出库','实际到港','承诺最晚到仓','实际到仓','时效结果','偏差天数'],freight:['货件号','店铺名称','分摊状态','实际分摊运费（CNY）','领星发货单','领星货件状态','收货结果'],receipt:['货件号','店铺名称','收货结果','申报','实发','已收','少收 / 超收'],transport:['货件号','店铺名称','领星运输状态','FBA 收货','已收件数','最近确认地点','目的仓','指定物流商'],expense:['货件号','店铺名称','费用状态','实际支出','待补项目','头程单价','计费重量 / 体积','实际物流费','代报关费','其他附加费','操作'],defect:['原始货件号','店铺','入账日期','账单金额','结算编号','交易行 ID'],partner:['货件号','店铺名称','物流商','配合情况','跟进记录']};
 function drillHref(group,filter='',account=document.getElementById('filter-account').value||'all'){
   const params=new URLSearchParams({group,filter,account});
   if(selectedSite())params.set('site',selectedSite());
@@ -567,8 +567,7 @@ function resultLink(label,group,filter=''){
   return '<a class="result-link" href="'+escHtml(drillHref(group,filter))+'">'+escHtml(label)+'</a>';
 }
 function drillRows(group){
-  const account=document.getElementById('filter-account').value;
-  if(group==='defect')return state.inboundFees.filter(r=>(account==='all'||r.account_id===account) && (!selectedSite()||String(r.sid)===selectedSite()));
+  if(group==='defect')return scopedInboundFees();
   return state.board.rows;
 }
 function sourceFreightStatus(r){
@@ -583,7 +582,19 @@ function transportReceipt(r) {
   if (r.received == null) return '数量待核';
   return r.received > 0 ? '已有接收' : '尚无接收';
 }
+const dispatchedStatuses=new Set(['SHIPPED','IN_TRANSIT','DELIVERED','CHECKED_IN','RECEIVING','CLOSED']);
+const timingLabels={early:'提前到仓',on_time:'准时到仓',delayed:'迟到已到仓',overdue:'逾期未到仓',in_transit:'未到仓未逾期',unknown:'时效待核'};
+function timingKeys(row){
+  const timing=timingLabels[row.arrivalStatus]||timingLabels.unknown;
+  const keys=[timing];
+  if(row.shippedAt || dispatchedStatuses.has(row.status))keys.push('已发运');
+  if(row.portArrivedAt)keys.push('已确认到港');
+  if(['early','delayed','overdue'].includes(row.arrivalStatus))keys.push('时效偏差');
+  if(row.arrivalStatus==='delayed' && row.deviationDays>=30)keys.push('迟到 ≥30 天');
+  return keys;
+}
 function detailKeys(g,r){
+  if(g==='timing')return timingKeys(r);
   if(g==='freight'){
     const status=sourceFreightStatus(r);
     return ['分摊为零','未见分摊'].includes(status)?[status,'待核头程']:[status];
@@ -610,6 +621,8 @@ function ledgerValues(group,r){
     cells=[shop,sourceFreightStatus(r),r.expense.sourceFreight ?? emptyAmount,
       [...refs].join(' / ') || '暂未关联',sourceStatusLabels.get(r.status) || r.status,r.receipt];
   }
+  if(group==='timing')cells=[shop,sourceStatusLabels.get(r.status)||r.status,r.shippedAt,r.portArrivedAt,r.promisedEnd,r.arrivalDay,
+    timingLabels[r.arrivalStatus]||timingLabels.unknown,r.deviationDays];
   if(group==='receipt')cells=[shop,r.receipt,r.declared,r.shipped,r.received,(r.short??'—')+' / '+(r.excess??'—')];
   if(group==='transport')cells=[shop,sourceStatusLabels.get(r.status)||r.status,transportReceipt(r),r.received,r.location||'地点待确认',r.fc,r.carriers];
   if(group==='expense')cells=[shop,r.total==null?'待补录':'已核算',r.total==null?'—':r.currency+' '+r.total,r.missing.join('、'),r.expense?.unitPrice,r.expense?.weight,r.expense?.directFreight,r.expense?.customsFee,r.expense?.otherFee,''];
@@ -666,6 +679,7 @@ function compareLedger(group,a,b,col){
     const field=group==='expense'?'total':'amount';
     if(a.r[field]!=null && b.r[field]!=null)return ledgerOrder.compare(a.r.currency,b.r.currency)||Number(a.r[field])-Number(b.r[field]);
   }
+  if(group==='timing' && col===8 && a.r.deviationDays!=null && b.r.deviationDays!=null)return a.r.deviationDays-b.r.deviationDays;
   return ledgerOrder.compare(a.values[col],b.values[col]);
 }
 function renderLedger(){
@@ -774,6 +788,19 @@ async function openLedgerHash(){
   showLogisticsTab(document.getElementById('tab-ledger'));
   document.getElementById('panel-ledger').scrollIntoView({block:'start'});
 }
+async function openShipmentDetail(sid,id){
+  const key=sid+':'+id;
+  if(!state.shipments.some(s=>shipmentKey(s)===key)){
+    document.getElementById('filter-search').value=id;
+    document.getElementById('filter-status').value='all';
+    document.getElementById('filter-expense').checked=false;
+    await refreshAll({reuseBoard:true});
+  }
+  if(!state.shipments.some(s=>shipmentKey(s)===key))return showBanner('当前范围未匹配该货件',true);
+  document.getElementById('tab-fulfillment').click();
+  selectShipment(key);
+  document.getElementById('shipment-products').scrollIntoView({block:'start'});
+}
 function bindLedger(){
   document.getElementById('ledger-pending').onchange=()=>{drill.page=0;renderLedger();};
   const head=document.getElementById('ledger-head');
@@ -823,13 +850,9 @@ function bindLedger(){
   document.getElementById('ledger-search').oninput=()=>{drill.page=0;renderLedger();};
   for(const [id,n] of [['prev',-1],['next',1]])document.getElementById('ledger-'+id).onclick=()=>{drill.page+=n;renderLedger();};
   document.getElementById('ledger-return').onclick=()=>document.getElementById('tab-fulfillment').click();
-  const openRow=async e=>{
-    const btn=e.target.closest('[data-id]');if(!btn)return;
-    const {sid,id}=btn.dataset;
-    document.getElementById('filter-search').value=id;document.getElementById('filter-status').value='all';document.getElementById('filter-expense').checked=false;
-    await refreshAll();
-    if(!state.shipments.some(s=>shipmentKey(s)===sid+':'+id))return showBanner('当前范围未匹配该货件',true);
-    document.getElementById('tab-fulfillment').click();selectShipment(sid+':'+id);document.getElementById('selected-timeline').scrollIntoView({block:'center'});
+  const openRow=e=>{
+    const btn=e.target.closest('[data-id]');
+    if(btn)return openShipmentDetail(btn.dataset.sid,btn.dataset.id);
   };
   const body=document.getElementById('ledger-body');
   body.oninput=e=>{
@@ -902,7 +925,9 @@ function showScopeStatus(message) {
   const scope=scopeLabel()+' · 近半年';
   document.getElementById('expense-scope').textContent=scope;
   document.getElementById('receipt-scope').textContent=scope;
-  for(const id of ['hero-expense','hero-defect-summary','receipt-bars'])document.getElementById(id).textContent=message;
+  document.getElementById('operations-scope').textContent=scope;
+  document.getElementById('operations-sites').replaceChildren();
+  for(const id of ['hero-expense','hero-defect-summary','receipt-bars','command-cards'])document.getElementById(id).textContent=message;
 }
 function selectedSite() {
   return document.getElementById('filter-account-site').value;
@@ -934,6 +959,59 @@ function boardForSite(board,bills,sid) {
   const defects=currencyTotals(bills.filter(matchesSite),r=>r.amount,-1n);
   return {...board,rows,expenses:expenses.map(parts=>parts.join(' ')),defects:defects.map(parts=>parts.join(' '))};
 }
+const overviewMetrics=[
+  ['已发运','good'],['已确认到港','good'],['时效偏差','warn'],['提前到仓','good'],
+  ['迟到已到仓','warn'],['迟到 ≥30 天','warn'],['逾期未到仓','warn'],['时效待核','warn']
+];
+const feeMetrics=[['缺陷费扣费','defects'],['入库配置费扣费','placement']];
+function scopedInboundFees(){
+  const account=document.getElementById('filter-account').value;
+  const site=selectedSite();
+  return (state.inboundFees||[]).filter(r=>(account==='all'||r.account_id===account) && (!site||String(r.sid)===site));
+}
+function chargeSummary(rows,charges){
+  const refs=new Set(rows.map(row=>JSON.stringify([String(row.sid),row.id])));
+  const hit=charges.filter(row=>row.matched && refs.has(JSON.stringify([String(row.sid),row.source_ref])));
+  return {count:new Set(hit.map(row=>JSON.stringify([String(row.sid),row.source_ref]))).size,unlinked:charges.length-hit.length};
+}
+function renderOperationsOverview(rows,period){
+  const charges=[scopedInboundFees(),placementRows()].map(lines=>lines.filter(line=>Number(line.amount)<0));
+  const count=(scope,key)=>scope.filter(r=>timingKeys(r).includes(key)).length;
+  const metric=(label,n,sub='')=>'<h3>'+label+'</h3><strong>'+n+'</strong> 票'+(sub?'<small>'+sub+'</small>':'');
+  document.getElementById('operations-scope').textContent=period+' · '+rows.length+' 票货件';
+  const lateDefects=chargeSummary(rows.filter(r=>r.arrivalStatus==='delayed' && r.deviationDays>=30),charges[0]).count;
+  document.getElementById('command-cards').innerHTML=overviewMetrics.map(([key,tone])=>{
+    const n=count(rows,key);
+    const note=key==='迟到 ≥30 天'?'其中 '+lateDefects+' 票有关联缺陷费':key==='已确认到港'&&!n?'暂无已采集到港记录':'';
+    return '<a class="result-link command-card" data-tone="'+tone+'" href="'+escHtml(drillHref('timing',key))+'">'+metric(key,n,note)+'</a>';
+  }).join('')+feeMetrics.map(([title,tab],i)=>{
+    const {count,unlinked}=chargeSummary(rows,charges[i]);
+    const synced=i?state.placement?.syncedAt:state.overview.inboundFeesSyncedAt;
+    const note=[!synced&&!charges[i].length?'账单数据待同步':'',unlinked?unlinked+' 条账单未关联货件':''].filter(Boolean).join(' · ');
+    return '<button type="button" class="command-card" data-home-tab="'+tab+'" data-charges>'+metric(title,count,note)+'</button>';
+  }).join('')+['freight','expense'].map((group,i)=>{
+    const title=['头程待核','支出待补录'][i], key=['待核头程','待补录'][i];
+    return '<a class="result-link command-card" href="'+escHtml(drillHref(group,key))+'">'+metric(title,rows.filter(r=>detailKeys(group,r).includes(key)).length)+'</a>';
+  }).join('');
+  const sites=new Map();
+  for(const row of rows){
+    const sid=String(row.sid);
+    if(!sites.has(sid))sites.set(sid,[]);
+    sites.get(sid).push(row);
+  }
+  const root=document.getElementById('operations-sites');
+  root.hidden=sites.size<2;
+  root.innerHTML=sites.size<2?'':'<table class="data-table"><caption>按站点 · 货件票数</caption><thead><tr><th scope="col">站点</th>'+
+    [...overviewMetrics,...feeMetrics].map(([name])=>'<th scope="col">'+name+'</th>').join('')+'</tr></thead><tbody>'+
+    [...sites].sort((a,b)=>b[1].length-a[1].length||ledgerOrder.compare(a[1][0].shop||a[0],b[1][0].shop||b[0])).map(([sid,items])=>{
+      const row=items[0];
+      const account=row.accountId || state.overview.accounts?.find(a=>a.sids?.map(String).includes(sid) || a.shops.split(',').includes(row.shop))?.id;
+      const label=escHtml(row.shop||sid);
+      const siteLabel=account?'<button type="button" class="btn btn-secondary btn-sm" data-overview-account="'+escHtml(account)+'" data-overview-site="'+escHtml(sid)+'">'+label+'</button>':label;
+      return '<tr><th scope="row">'+siteLabel+'</th>'+[...overviewMetrics.map(([key])=>count(items,key)),
+        ...charges.map(lines=>chargeSummary(items,lines).count)].map(value=>'<td>'+value+'</td>').join('')+'</tr>';
+    }).join('')+'</tbody></table>';
+}
 function renderAccountResults() {
   const board = state.board;
   if (!board) return;
@@ -942,17 +1020,7 @@ function renderAccountResults() {
   const period=scopeLabel()+' · 近半年';
   document.getElementById('receipt-scope').textContent=period+' · '+rows.length+' 票货件';
   document.getElementById('expense-scope').textContent=period+' · '+rows.filter(r=>r.total!=null).length+' / '+rows.length+' 票已核算';
-  const cards=[
-    ['FREIGHT','头程待核','freight','待核头程'],
-    ['TRANSIT','运输地点待确认','transport','地点待确认'],
-    ['EXPENSE','支出待补录','expense','待补录'],
-    ['FOLLOW-UP','物流商待回复','partner','待回复']
-  ];
-  document.getElementById('command-cards').innerHTML=cards.map(([en,title,group,key])=>{
-    const count=rows.filter(r=>detailKeys(group,r).includes(key)).length;
-    const percent=rows.length?100*count/rows.length:0;
-    return '<a class="result-link command-card" href="'+escHtml(drillHref(group,key))+'"><small>'+en+'</small><h3>'+title+'</h3><strong>'+count+'</strong> 票<div class="command-meter"><i style="width:'+percent+'%"></i></div></a>';
-  }).join('');
+  renderOperationsOverview(rows,period);
   const counts=new Map();
   for(const row of rows)counts.set(row.receipt,(counts.get(row.receipt)||0)+1);
   const series=[...counts].sort((a,b)=>b[1]-a[1]);
@@ -1292,7 +1360,35 @@ function renderSelectedLegs(s) {
   }
 }
 
+const logisticsCatalog=new Map();
+for(const product of [...(window.systemData?.products||[]),...(window.systemData?.rows||[])]){
+  const asin=String(product.asin||'').toUpperCase();
+  if(!product.sid || !product.sku || !/^[A-Z0-9]{10}$/.test(asin))continue;
+  const key=JSON.stringify([String(product.sid),product.sku]);
+  if(!logisticsCatalog.has(key))logisticsCatalog.set(key,new Map());
+  const entries=logisticsCatalog.get(key);
+  const name=product.name||product.productName||product.title||'';
+  if(!entries.has(asin)||(!entries.get(asin)&&name))entries.set(asin,name);
+}
+function shipmentProduct(item,sid){
+  if(item.productConflict)return {asin:'待核',name:'同一 SKU 存在多个 ASIN'};
+  const entries=logisticsCatalog.get(JSON.stringify([String(sid),item.sku]));
+  const asin=item.asin || (entries?.size===1 ? entries.keys().next().value : '');
+  return {asin:asin||'—',name:item.name||entries?.get(asin)||(entries?.size>1&&!asin?'同店铺 SKU 对应多个 ASIN':'商品名未匹配')};
+}
+function renderShipmentProducts(shipment){
+  const card=document.getElementById('shipment-products');
+  card.hidden=!shipment;
+  const items=shipment?.receipt?.items||[];
+  document.getElementById('shipment-product-lines').innerHTML=items.length?
+    '<table class="data-table"><thead><tr><th scope="col">SKU</th><th scope="col">ASIN</th><th scope="col">产品名</th></tr></thead><tbody>'+
+    items.map(item=>{
+      const {asin,name}=shipmentProduct(item,shipment.sid);
+      return '<tr><td>'+escHtml(item.sku)+'</td><td>'+escHtml(asin)+'</td><td>'+escHtml(name)+'</td></tr>';
+    }).join('')+'</tbody></table>':'<p class="section-hint">该货件未提供 SKU 明细</p>';
+}
 function renderSelectedTimeline(s) {
+  renderShipmentProducts(s);
   const root = document.getElementById('selected-timeline');
   const row=s && state.board?.rows.find(r=>r.sid===s.sid && r.id===s.fbaShipmentId);
   document.getElementById('timeline-scope').textContent=s?[s.fbaShipmentId,row?.shop,s.destFc].filter(Boolean).join(' · '):'当前未选中货件';
@@ -1666,7 +1762,7 @@ function renderModuleSummary(){
   const cards=[
     ['fulfillment','履约工作台',rows.length+' 票货件',rows.filter(r=>r.anomaly).length+' 票到达异常',scoped],
     ['ledger','履约明细',rows.filter(r=>r.receipt==='已收齐').length+' 票已收齐',rows.filter(r=>r.total==null).length+' 票支出待补录',scoped],
-    ['defects','缺陷费与冲销',state.inboundFees.length+' 条平台账单',state.fees.length+' 条人工核责或冲销','全部账号'],
+    ['defects','缺陷费与冲销',scopedInboundFees().length+' 条平台账单',state.fees.length+' 条人工核责或冲销',scoped],
     ['placement','入库配置服务费',state.placement?.syncedAt?(inboundFeeNet(placement)||'无入账记录'):pending,placement.length+' 条账单'+(pending&&state.placement?.syncedAt?' · '+pending:''),scoped],
     ['settlements','自动月结对账',state.statements.length+' 张对账单',state.statements.filter(r=>r.status!=='confirmed').length+' 张草稿待确认','全部物流商'],
     ['ratings','物流商评级',new Set(state.ratings.map(r=>r.carrierName)).size+' 家物流商',state.ratings.filter(r=>r.totalScore!=null).length+' / '+state.ratings.length+' 组有评分','全部物流商 · 近三个月']
@@ -1737,16 +1833,22 @@ function reportRows(id,rows,render,searchId){
   view.count.textContent='匹配 '+filtered.length+' 条';
   return filtered.map(it=>it.row);
 }
+const feeChargeOnly={placement:false,defects:false};
+function feeShipmentButton(r){
+  return r.matched?'<button type="button" class="btn btn-secondary btn-sm" data-fee-fba="'+escHtml(r.source_ref)+'" data-sid="'+escHtml(r.sid)+'">'+escHtml(r.source_ref)+'</button>':
+    escHtml(r.source_ref||'无原始关联号')+'<div class="section-hint">近半年台账未匹配</div>';
+}
 function renderPlacement(){
   const query=document.getElementById('placement-search').value.trim().toLowerCase();
-  const baseRows=placementRows().filter(r=>[r.shop,r.source_ref,r.settlement_id,r.line_id].some(v=>String(v).toLowerCase().includes(query)));
+  const baseRows=placementRows().filter(r=>(!feeChargeOnly.placement || Number(r.amount)<0) && [r.shop,r.source_ref,r.settlement_id,r.line_id].some(v=>String(v).toLowerCase().includes(query)));
   const rows=reportRows('placement-rows',baseRows,renderPlacement,'placement-search');
   const pages=Math.max(1,Math.ceil(rows.length/50));
   placementPage=Math.min(placementPage,pages-1);
   const account=scopeLabel();
-  document.getElementById('placement-summary').textContent=[account,rows.length+' 条账单',rows.length&&'净扣费 '+inboundFeeNet(rows),placementStatus(),state.placement?.syncedAt&&'上次同步 '+new Date(state.placement.syncedAt).toLocaleString('zh-CN',{timeZone:'Asia/Shanghai'})+' 北京时间'].filter(Boolean).join(' · ');
+  document.getElementById('placement-summary').textContent=[account,feeChargeOnly.placement&&'仅扣费记录',rows.length+' 条账单',rows.length&&'净扣费 '+inboundFeeNet(rows),placementStatus(),state.placement?.syncedAt&&'上次同步 '+new Date(state.placement.syncedAt).toLocaleString('zh-CN',{timeZone:'Asia/Shanghai'})+' 北京时间'].filter(Boolean).join(' · ');
   document.getElementById('placement-rows').innerHTML=rows.slice(placementPage*50,(placementPage+1)*50).map(r=>
-    '<tr>'+[r.posted_at.slice(0,10),r.shop,r.source_ref||'—',r.matched?'已匹配':'未匹配',r.currency+' '+r.amount,r.settlement_id,r.line_id].map(v=>'<td>'+escHtml(v)+'</td>').join('')+'</tr>').join('')||'<tr><td colspan="7">'+escHtml(placementStatus()||'当前范围无入账记录')+'</td></tr>';
+    '<tr><td>'+escHtml(r.posted_at.slice(0,10))+'</td><td>'+escHtml(r.shop)+'</td><td>'+feeShipmentButton(r)+'</td>'+
+    [r.matched?'已匹配':'未匹配',r.currency+' '+r.amount,r.settlement_id,r.line_id].map(v=>'<td>'+escHtml(v)+'</td>').join('')+'</tr>').join('')||'<tr><td colspan="7">'+escHtml(placementStatus()||'当前范围无入账记录')+'</td></tr>';
   document.getElementById('placement-page').textContent=(placementPage+1)+' / '+pages;
   document.getElementById('placement-prev').disabled=placementPage===0;
   document.getElementById('placement-next').disabled=placementPage===pages-1;
@@ -1754,16 +1856,14 @@ function renderPlacement(){
 function renderInboundFees() {
   const search = document.getElementById('inbound-fee-search').value.trim().toLowerCase();
   const account = document.getElementById('inbound-fee-account').value;
-  const baseRows = (state.inboundFees || []).filter(r => (account === 'all' || r.account_id === account) &&
+  const baseRows = scopedInboundFees().filter(r => (!feeChargeOnly.defects || Number(r.amount)<0) && (account === 'all' || r.account_id === account) &&
     [r.source_ref,r.shop,r.settlement_id,r.line_id].some(v => v.toLowerCase().includes(search)));
   const rows=reportRows('inbound-fee-rows',baseRows,renderInboundFees,'inbound-fee-search');
   const net = inboundFeeNet(rows);
-  document.getElementById('inbound-fee-summary').textContent = rows.length+' 条'+(net?' · 净扣费 '+net:'')+
+  document.getElementById('inbound-fee-summary').textContent = scopeLabel()+' · '+(feeChargeOnly.defects?'仅扣费记录 · ':'')+rows.length+' 条'+(net?' · 净扣费 '+net:'')+
     (state.overview?.automaticUpdates?.feeError?' · 同步失败，等待重试':'');
   const body=document.getElementById('inbound-fee-rows');
-  body.innerHTML=rows.map(r=>`<tr><td>${r.matched
-    ? `<button type="button" class="btn btn-secondary btn-sm" data-fba="${escHtml(r.source_ref)}" data-sid="${escHtml(r.sid)}">${escHtml(r.source_ref)}</button>`
-    : `${escHtml(r.source_ref || '无原始关联号')}<div class="section-hint">本机半年台账未匹配</div>`}</td>
+  body.innerHTML=rows.map(r=>`<tr><td>${feeShipmentButton(r)}</td>
     <td>${escHtml(r.shop)}</td><td>${escHtml(r.posted_at.slice(0,10))}</td><td>${escHtml(r.currency)} ${escHtml(r.amount)}</td>
     <td>${escHtml(r.settlement_id)} / ${escHtml(r.line_id)}</td></tr>`).join('') || '<tr><td colspan="5">暂无匹配的领星账单行</td></tr>';
 }
@@ -1771,7 +1871,7 @@ function renderDefects() {
   const select = document.getElementById('inbound-fee-account');
   const previous = select.value;
   const groups = new Map();
-  for (const row of state.inboundFees || []) {
+  for (const row of scopedInboundFees()) {
     if (!groups.has(row.account_id)) groups.set(row.account_id,new Set());
     groups.get(row.account_id).add(row.shop);
   }
@@ -1948,20 +2048,25 @@ function bindEvents() {
   bindLedger();
   document.getElementById('inbound-fee-account').addEventListener('change',renderInboundFees);
   document.getElementById('inbound-fee-search').addEventListener('input',renderInboundFees);
-  document.getElementById('inbound-fee-rows').addEventListener('click',async event=>{
-    const button=event.target.closest('[data-fba]');
-    if (!button) return;
-    const id=button.dataset.fba, key=button.dataset.sid+':'+id;
-    document.getElementById('filter-account').value='all';
-    document.getElementById('filter-account-site').value='';
-    document.getElementById('filter-status').value='all';
-    document.getElementById('filter-expense').checked=false;
-    document.getElementById('filter-search').value=id;
-    await refreshAll();
-    if (!state.shipments.some(s=>shipmentKey(s)===key)) return showBanner('该店铺货件当前不在本机台账内',true);
-    document.getElementById('tab-fulfillment').click();
-    selectShipment(key);
-    document.getElementById('hero-shipment-id').scrollIntoView({block:'center'});
+  for(const id of ['inbound-fee-rows','placement-rows']){
+    document.getElementById(id).addEventListener('click',event=>{
+      const button=event.target.closest('[data-fee-fba]');
+      if(button)void openShipmentDetail(button.dataset.sid,button.dataset.feeFba);
+    });
+  }
+  document.getElementById('operations-sites').addEventListener('click',async event=>{
+    const button=event.target.closest('[data-overview-site]');
+    if(!button)return;
+    const account=document.getElementById('filter-account'),site=document.getElementById('filter-account-site');
+    if(account.value!==button.dataset.overviewAccount){
+      account.value=button.dataset.overviewAccount;
+      site.value='';
+      await refreshAll();
+    }
+    if([...site.options].some(option=>option.value===button.dataset.overviewSite) && site.value!==button.dataset.overviewSite){
+      site.value=button.dataset.overviewSite;
+      await refreshAll({reuseBoard:true});
+    }
   });
   document.getElementById('filter-expense').addEventListener('change', refreshAll);
   document.getElementById('expense-close').onclick = () => document.getElementById('expense-dialog').close();
@@ -1985,6 +2090,7 @@ function bindEvents() {
     const button=event.target.closest('[data-home-tab]');
     if(!button)return;
     const tab=button.dataset.homeTab;
+    if(Object.hasOwn(feeChargeOnly,tab))feeChargeOnly[tab]=button.hasAttribute('data-charges');
     const tables={placement:['placement-rows'],defects:['inbound-fee-rows','defects-tbody'],settlements:['statements-tbody'],ratings:['ratings-tbody']};
     for(const id of tables[tab]||[]){
       const view=reportTables.get(id);if(view){view.filters.clear();view.sort=[];}
@@ -1994,7 +2100,10 @@ function bindEvents() {
     if(tab==='defects')renderDefects();
     if(tab==='placement'){placementPage=0;document.getElementById('placement-search').value='';renderPlacement();}
     if(tab==='defects'){document.getElementById('inbound-fee-search').value='';document.getElementById('inbound-fee-account').value='all';renderInboundFees();}
-    document.getElementById('tab-'+tab).click();
+    const target=document.getElementById('tab-'+tab);
+    if(button.hasAttribute('data-charges'))target.setAttribute('data-opening-charges','');
+    target.click();
+    target.removeAttribute('data-opening-charges');
     if(button.closest('#module-summary-grid')&&tab==='fulfillment')document.getElementById('orbit-distribution').scrollIntoView({block:'center'});
   });
   document.getElementById('placement-search').oninput=()=>{placementPage=0;renderPlacement();};
@@ -2004,6 +2113,11 @@ function bindEvents() {
   const tabs = [...document.querySelectorAll('.tab-btn')];
   const activateTab = tab => {
     if(isLedgerHash())history.replaceState(null,'',location.pathname+location.search);
+    if(Object.hasOwn(feeChargeOnly,tab.dataset.tab)){
+      const active=tab.dataset.tab;
+      if(!tab.hasAttribute('data-opening-charges'))feeChargeOnly[active]=false;
+      if(active==='placement')renderPlacement();else renderDefects();
+    }
     if(tab.dataset.tab==='ledger'){
       resetLedgerTools();
       Object.assign(drill,{focused:false,group:'receipt',filter:'',page:0});

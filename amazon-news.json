@@ -1,8 +1,24 @@
 {
-  "updatedAt": "2026-12-08T09:53:23.128Z",
+  "updatedAt": "2026-12-09T09:44:50.095Z",
   "source": "aboutamazon.com/news/feed",
   "sourceLabel": "Amazon 官方新闻",
   "items": [
+    {
+      "title": "Creator Kai Cenat signs groundbreaking multiyear deal with Amazon",
+      "link": "https://www.aboutamazon.com/news/entertainment/kai-cenat-amazon-prime-video-twitch-wondery?utm_source=rss",
+      "pubDate": "Tue, 08 Dec 2026 14:44:38 GMT",
+      "date": "12/8",
+      "summary": "The deal with the top streamer spans Twitch, Wondery, Prime Video, and Amazon MGM Studios, from livestreamed events to original series.",
+      "category": "Entertainment"
+    },
+    {
+      "title": "Amazon Same-Day fresh grocery delivery now reaches 3,000+ cities and towns, adds new shopping and delivery features",
+      "link": "https://www.aboutamazon.com/news/retail/amazon-same-day-grocery-delivery-expansion?utm_source=rss",
+      "pubDate": "Tue, 08 Dec 2026 10:50:27 GMT",
+      "date": "12/8",
+      "summary": "Prime members can shop a wide selection of fresh groceries and household essentials at everyday low prices alongside everything else on Amaz",
+      "category": "Retail"
+    },
     {
       "title": "How to get a behind-the-scenes look at your favorite Kindle books",
       "link": "https://www.aboutamazon.com/news/books-and-authors/kindle-author-notes?utm_source=rss",
@@ -10,22 +26,6 @@
       "date": "12/7",
       "summary": "Author Notes, a new Kindle feature now in beta, lets U.S. readers discover behind-the-scenes commentary from their favorite authors directly",
       "category": "Books and authors"
-    },
-    {
-      "title": "Amazon data center communities: Here’s what’s happening near data centers across the US in 2026",
-      "link": "https://www.aboutamazon.com/news/aws/amazon-data-centers-locations-news?utm_source=rss",
-      "pubDate": "Fri, 04 Dec 2026 19:56:00 GMT",
-      "date": "12/4",
-      "summary": "Get the latest updates on how Amazon supports small businesses, creates jobs, sets up sustainability initiatives, and develops educational p",
-      "category": "AWS"
-    },
-    {
-      "title": "Amazon's water conservation and replenishment efforts around the world",
-      "link": "https://www.aboutamazon.com/news/sustainability/amazon-water-conservation-replenishment-sustainability?utm_source=rss",
-      "pubDate": "Fri, 04 Dec 2026 14:45:00 GMT",
-      "date": "12/4",
-      "summary": "Get the latest updates on how we’re reducing our water footprint and investing in innovations to address water scarcity.",
-      "category": "Sustainability"
     }
   ]
 }

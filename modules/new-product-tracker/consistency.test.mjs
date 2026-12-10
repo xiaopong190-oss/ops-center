@@ -27,7 +27,7 @@ test('英国和欧洲按站点标准税率估算 VAT，未税售价只计一次'
   const vatCode=block('const TRACKER_STANDARD_VAT=','function perfHealth(')+
     block('function perfLinkedAnalysis(','function perfAnalysisState(')+block('function perfLatestPriceSuggestion(','function perfLatestView(');
   const math=vm.runInNewContext(vatCode+'\n({standardVatRate,unitEcon,perfCalc,perfLinkedAnalysis,perfLatestPriceSuggestion})',{
-    shopFor:link=>link.shop,num:Number.isFinite,shipAvgHead:()=>null,PERF_UNIT_AMOUNT_MAX:1000000,
+    shopFor:link=>link.shop,num:Number.isFinite,shipAvgHead:()=>null,productReferencePrice:()=>null,PERF_UNIT_AMOUNT_MAX:1000000,
     window:{trackerSourceMode:'live'},PF:['sales','units','sessions','adSpend','adSales','adOrders','returns']
   });
   const equal=(actual,expected)=>assert.ok(Math.abs(actual-expected)<1e-10,`${actual} != ${expected}`);
@@ -54,7 +54,7 @@ test('英国和欧洲按站点标准税率估算 VAT，未税售价只计一次'
 test('英镑试算使用同一快照的英镑费用与广告花费，保留手填和真实零额',()=>{
   const context=vm.runInNewContext(block('function perfTrialContext(','function perfLinkedAnalysis(')+'\nperfTrialContext',{
     window:{trackerSourceMode:'live'},productFor:link=>link.product,syncedReport:link=>link.report,shipAvgHead:()=>null,
-    num:Number.isFinite,perfFieldIssue:()=>'',perfCalc:link=>({applied:link.econ})
+    num:Number.isFinite,perfFieldIssue:()=>'',productReferencePrice:link=>link.product?.price??null,perfCalc:link=>({applied:link.econ})
   });
   const report={metrics:{report:{currency_code:'GBP'},sales:30,units:1,adSpend:0},trialMetrics:{currency:'￥',sales:300,units:1,adSpend:99},
     modules:{trialCosts:{rows:[['cogs',70,'CNY',2,3],['cogs',7,'GBP',2,3],['fba',3,'GBP',3,3]]}}};
@@ -67,6 +67,13 @@ test('英镑试算使用同一快照的英镑费用与广告花费，保留手�
   assert.equal(trial.c.applied.cogs,7);
   assert.equal(trial.values.fba,4);
   assert.equal(trial.auto.fba,undefined);
+  const shared={product:{currency:'GBP',price:35},econ:{price:null},report};
+  const reference=context(shared,{S:week},[week]);
+  assert.equal(reference.price,35);
+  assert.equal(reference.auto.price,'共享商品');
+  const manual=context({...shared,econ:{price:39.5}},{S:week},[week]);
+  assert.equal(manual.price,39.5);
+  assert.equal(manual.auto.price,undefined);
 });
 
 test('线上与本机显示所选商品领星取数时间，汇总时不显示单品时间',()=>{
@@ -222,7 +229,7 @@ test('日转周再到经营分析：多件订单的链接 CVR、加权合计、�
   const list=dates.map((rdate,i)=>({rdate,asins:[{sid:1,asin:'A'}],order_items:[2,1][i],volume:[4,1][i],
     sessions_total:[10,20][i],amount:50,spend:0,return_goods_count:0,currency_icon:'￥'}));
   const weeks=await loadTrackerWeeks(async()=>({data:{list}}),{sid:'1',asin:'A',byAsin:true,start:dates[0],end:dates[1]});
-  const ctx=vm.createContext({window:{trackerSourceMode:'live'},num:Number.isFinite,PF:['sessions','units','sales','adSpend','adSales','adOrders','returns'],
+  const ctx=vm.createContext({window:{trackerSourceMode:'live'},num:Number.isFinite,productReferencePrice:()=>null,PF:['sessions','units','sales','adSpend','adSales','adOrders','returns'],
     unitEcon:()=>({unit:1,price:1,missing:[]})});
   vm.runInContext(block('function perfCalc(','function perfHealth('),ctx);
   const calc=rows=>ctx.perfCalc({econ:{}},rows);

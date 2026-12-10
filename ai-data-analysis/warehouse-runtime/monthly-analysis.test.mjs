@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {monthlyWarehouseDetail,warehouseChatEvidence} from './monthly-analysis.mjs';
+import {answerWarehouseQuestion,monthlyWarehouseDetail,warehouseChatEvidence} from './monthly-analysis.mjs';
 
 const month='2026-11', sid='1';
 const listing={sid,sku:'S1',asin:'A1',operatorName:'运营乙、运营甲'};
@@ -34,4 +34,35 @@ test('问答从相同币种的已结算凭证拆解月份差额，追问复用�
   assert.match(first.lines.join(' '),/GBP.*无法可靠比较.*增加 USD 7\.00.*FBA 移除费 \+USD 4\.00/);
   assert.deepEqual(warehouseChatEvidence(details,'主要是哪几个费用？',[{role:'user',text:'11月和10月对比'}],{sid}),first);
   assert.match(warehouseChatEvidence(details,'9月和10月',[],{sid}).lines.join(' '),/无法可靠比较/);
+});
+
+test('问答按店铺及准确 ASIN 归属费用与利润，商品报表单列',()=>{
+  const asin='B000000001', other='B000000002';
+  const shops=[{sid,name:'店铺一'},{sid:'2',name:'店铺二'}];
+  const inventory=[{sid,asin,seller_sku:'S1',fnsku:'FN-A'},
+    {sid,asin:other,seller_sku:'S2'},{sid:'2',asin:other,seller_sku:'S1'}];
+  const bills=[{sid,sellerSku:'S1',postedDateLocale:'2026-10-03',currencyAmount:-5},
+    {sid,fnsku:'FN-A',postedDateLocale:'2026-11-03',currencyAmount:-8},
+    {sid,postedDateLocale:'2026-11-04',currencyAmount:-999},
+    {sid:'2',sellerSku:'S1',postedDateLocale:'2026-11-05',currencyAmount:-999}]
+    .map(row=>({...row,processingStatus:'Closed',currencyCode:'USD',type:'FBAStorageFee'}));
+  const fees=[{sid,sku:'S1',period:month,currency:'USD',feeType:'regular_storage',amount:12.5,
+    allocationBasis:'领星 MSKU 月利润报表 fba_storage_fee'}];
+  const orders=[{...sale,asin},{...sale,sku:'S2',asin:other,orderId:'2',profit:999},
+    {...sale,sid:'2',asin:other,orderId:'3',profit:999}];
+  const products=[{...listing,asin}];
+  const snapshot={details:{shops,inventory,bills,reportingMonths:[month,'2026-10'],counts:[],voucherCoverage:{}},
+    annual:{shops,inventory},workspace:{products,warehouse:{orders,feeEntries:fees}}};
+  const scoped=(question,store=sid,history=[])=>answerWarehouseQuestion(snapshot,{question,history,asin},{sid:store,month});
+  const feesReply=scoped('店铺二的11月和10月库存费');
+  assert.match(feesReply.answer,/店铺一.*B000000001/);
+  assert.match(feesReply.evidence.lines.join(' '),/USD 5\.00.*USD 8\.00.*增加 USD 3\.00.*MSKU.*USD 12\.50/);
+  assert.doesNotMatch(scoped('11月和10月库存费','ALL').evidence.lines.join(' '),/999/);
+  assert.deepEqual(scoped('费用从哪里来？',sid,[{role:'user',text:'11月和10月库存费'}]).evidence,feesReply.evidence);
+  const absent=scoped('11月和10月库存费','2');
+  assert.match(absent.evidence.lines.join(' '),/没有可归属到该 ASIN/);
+  assert.doesNotMatch(absent.evidence.lines.join(' '),/999|12\.50/);
+  const profit=scoped('11月赚了多少？','ALL');
+  assert.match(profit.evidence.lines.join(' '),/运营乙、运营甲.*已知订单利润 25\.00/);
+  assert.doesNotMatch(profit.evidence.lines.join(' '),/999|店铺二/);
 });

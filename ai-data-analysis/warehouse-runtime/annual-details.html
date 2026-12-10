@@ -39,12 +39,13 @@
   <section class="wh-card" id="monthlyDetail" data-for="monthly" hidden>
     <h2 class="wh-card__title">ASIN 与运营月度明细</h2>
     <p class="wh-card__desc" id="monthlyDetailState" role="status"></p>
+    <div class="wh-filter-bar" role="group" aria-label="店铺、ASIN 与运营筛选">
+      <label class="wh-field"><span class="wh-field__label">店铺</span><select class="wh-select" id="monthlyShop"><option value="">选择店铺</option></select></label>
+      <label class="wh-field"><span class="wh-field__label">运营负责人</span><select class="wh-select" id="monthlyOwner" disabled><option value="">全部运营</option></select></label>
+      <label class="wh-field"><span class="wh-field__label">ASIN / SKU / 品名</span><input class="wh-input" id="monthlySearch" type="search" autocomplete="off" disabled></label>
+    </div>
     <div id="monthlyDetailResults" hidden>
       <p class="wh-card__desc">店铺月费来自结算凭证。ASIN 费用和报表毛利来自领星 MSKU 报表，订单利润来自领星订单明细。两种利润口径各自按原币汇总。运营归属采用当前 Listing 负责人，共同负责单列，利润只汇总一次。缺失利润单独计数。</p>
-      <div class="wh-filter-bar" role="group" aria-label="ASIN 与运营筛选">
-        <label class="wh-field"><span class="wh-field__label">运营负责人</span><select class="wh-select" id="monthlyOwner"><option value="">全部运营</option></select></label>
-        <label class="wh-field"><span class="wh-field__label">ASIN / SKU / 品名</span><input class="wh-input" id="monthlySearch" type="search" autocomplete="off"></label>
-      </div>
       <div id="monthlyOperators"><h2 class="wh-card__title">运营利润汇总</h2></div>
       <div id="monthlyProducts"><h2 class="wh-card__title">ASIN 费用与利润</h2></div>
     </div>
@@ -165,6 +166,7 @@ async function start() {
   for (const [sid,name] of names) {
     $('shop').add(new Option(name,sid));
     $('warehouse').add(new Option(name+' · FBA','FBA-'+sid));
+    if (show('monthly')) $('monthlyShop').add(new Option(name,sid));
   }
   const months=data.reportingMonths ?? data.counts.map(row=>row.period).reverse();
   for (const month of months) $('month').add(new Option(month,month));
@@ -227,6 +229,7 @@ async function start() {
     (!$('warehouse').value || $('warehouse').value==='FBA-'+row.sid);
   const matchesPeriod = date=>date.startsWith($('month').value);
   let detailKey='', detailData=null, detailRequest;
+  let linkedProduct=params.get('sku') || '';
   function renderMonthlyDetails(){
     if(!detailData)return;
     const owner=$('monthlyOwner').value, term=$('monthlySearch').value.trim().toLowerCase();
@@ -242,6 +245,10 @@ async function start() {
     detailRequest?.abort();
     detailData=null;
     $('monthlyDetailResults').hidden=true;
+    $('monthlyOwner').disabled=true;
+    $('monthlySearch').disabled=true;
+    $('monthlyOwner').replaceChildren(new Option('全部运营',''));
+    $('monthlySearch').value='';
     const status=$('monthlyDetailState');
     if(!sid||!month){
       status.textContent='请选择一家店铺和一个月份。';
@@ -257,16 +264,27 @@ async function start() {
       const result=await response.json();
       if(key!==detailKey)return;
       detailData=result;
+      $('monthlySearch').value=linkedProduct;
+      linkedProduct='';
       $('monthlyOwner').replaceChildren(new Option('全部运营',''),...[...new Set(result.owners.map(row=>row.owner))].sort().map(name=>new Option(name,name)));
-      $('monthlySearch').value='';
       const range=result.orderCoverage;
       status.textContent=result.shop+' · '+result.month+' · '+result.orderSource+
         (result.fullOrderMonth?' · 整月订单':range?' · 订单覆盖 '+range.from+' 至 '+range.to:' · 订单覆盖待补')+
         (result.rows.length?'':' · 暂无 ASIN 费用或利润记录');
       $('monthlyDetailResults').hidden=!result.rows.length;
+      $('monthlyOwner').disabled=!result.rows.length;
+      $('monthlySearch').disabled=!result.rows.length;
       renderMonthlyDetails();
     }catch(error){if(key===detailKey&&error.name!=='AbortError')status.textContent=error.message;}
   }
+  function clearIncompatibleWarehouse(sid){
+    if($('warehouse').value&&$('warehouse').value!=='FBA-'+sid)$('warehouse').value='';
+  }
+  $('monthlyShop').addEventListener('change',event=>{
+    $('shop').value=event.target.value;
+    clearIncompatibleWarehouse(event.target.value);
+    render();
+  });
   $('monthlyOwner').addEventListener('change',renderMonthlyDetails);
   $('monthlySearch').addEventListener('input',renderMonthlyDetails);
 
@@ -288,6 +306,7 @@ async function start() {
     if (monthlyTable) {
       const rows = [];
       const detailSid=$('shop').value||$('warehouse').value.match(/^FBA-(.+)$/)?.[1]||'';
+      $('monthlyShop').value=names.has(detailSid)?detailSid:'';
       for (const {period} of data.counts.filter(x=>matchesPeriod(x.period))) {
         const groups = Map.groupBy(bills.filter(b=>b.postedDateLocale.startsWith(period)&&storageVoucherTypes.has(b.type)), b=>b.currencyCode);
         if (!groups.size) rows.push({period,detailSid,currency:$('currency').value,count:0});
@@ -327,7 +346,12 @@ async function start() {
       })),resetSort);
     }
   }
-  $('filters').addEventListener('input',()=>render());
+  $('filters').addEventListener('input',event=>{
+    if(monthlyTable&&event.target===$('shop')&&$('shop').value)clearIncompatibleWarehouse($('shop').value);
+    if(monthlyTable&&event.target===$('warehouse')&&$('shop').value&&
+       $('warehouse').value&&$('warehouse').value!=='FBA-'+$('shop').value)$('shop').value='';
+    render();
+  });
   $('reset').onclick=()=>{
     for (const select of $('filters').querySelectorAll('select')) select.selectedIndex=0;
     $('find').value='';

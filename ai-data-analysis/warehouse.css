@@ -1433,6 +1433,7 @@ html[data-warehouse-ui="v2"] body {
 .wh-stock-hero__total strong { font: 700 clamp(29px,4.2vw,64px)/1.12 var(--wh-font-num); color: #f2fdff; letter-spacing: -0.04em; overflow-wrap: anywhere; }
 .wh-stock-hero__total span,.wh-stock-hero__aged { color: #b4d7e0; }
 .wh-stock-hero__aged { margin: 6px 0 0; font-variant-numeric: tabular-nums; }
+.wh-stock-hero__basis { margin: 4px 0 0; color: #b4d7e0; font-size: 12px; }
 .wh-donut-wrap { position: relative; width: min(100%, 165px); aspect-ratio: 1; justify-self: center; }
 .wh-donut-wrap svg { display: block; width: 100%; height: 100%; transform-box: fill-box; }
 .wh-donut-label {
@@ -1549,6 +1550,9 @@ html[data-warehouse-ui="v2"] body {
 .wh-fee-bar__track .wh-fee-bar__credit, #whFeeTrend .wh-fee-bar__track .wh-fee-bar__credit { background: #61cdb4; }
 .wh-fee-overview :is(a,button,select):focus-visible { outline: 2px solid #d4c6fc; outline-offset: 2px; }
 .wh-fee-scope { margin-top: 10px; }
+.wh-product-fees { margin: 2px 0 14px; padding: 10px 0; border-block: 1px solid var(--wh-border); }
+.wh-product-fees h3 { margin: 0 0 4px; font-size: 14px; }
+.wh-product-fees p { margin: 4px 0; }
 .wh-ops-section-title { margin: 0 0 8px; font-size: 16px; }
 [data-warehouse-ui="v2"] .wh-section--kpis > details.wh-missing-bar {
   width: fit-content;

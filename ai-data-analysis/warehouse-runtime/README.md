@@ -6,7 +6,11 @@
 
 仓库同步以 `warehouse-refresh.mjs` 为准。库存与库龄在各站点当地 05:30、13:30、20:30 触发，同一批次合并拉取。结算与其他扣费凭证每小时第 30 分钟触发，MSKU 在北京时间 02:30 触发，畅销 SKU 延后共享订单快照 30 分钟。失败时保留上次成功快照，每隔 10 分钟重试，直到成功。页面的同步说明和实际状态由 `/api/warehouse-refresh?includePolicy=1` 提供。
 
-模型使用全局 `OPENAI_API_KEY`、`OPENAI_MODEL` 配置。未配置时，后台发布可追溯的规则报告。已配置时，模型仅收到当前报告范围内的匿名信号，返回的编号必须能够回查到本次输入。定时报告在仓库服务运行期间产出。
+定时复盘使用全局模型连接。未配置时，后台发布规则报告。配置后，定时报告把匿名预警信号发给模型，并校验引用能否回查到本次输入。定时报告在仓库服务运行期间产出。
+
+「仓库数据问答」沿用全局 `OPENAI_API_KEY`、`OPENAI_MODEL` 配置。发送问题时，服务端把当前问题、最近对话和店铺与 ASIN 范围内的汇总证据发送给 OpenAI。页面显示模型与引用，并保留本地计算的账期、币种和原始依据。模型未配置、调用失败或回答未通过依据核对时，页面显示本地结果及原因。切换店铺或 ASIN 会开启新对话。
+
+经营概览分别显示可售库存和库龄字段的合计。按商品筛选时，大盘同时显示可归属的结算凭证与 MSKU 商品报表金额，两者使用各自的账期。月度仓储费可按店铺下钻 ASIN 和运营利润明细。
 
 仓储压力 P0 采用结算复盘月的商品级数据。同店铺、同 MSKU、同币种的常规仓储费与长期库存费净额合计为正且严格高于净销售额时触发。净销售额采用有效订单扣除分摊退款后的金额。完整订单覆盖下的零销售可以触发，输入缺项或币种不匹配时标记待核。点击提醒可查当期费用与销售额。
 
@@ -26,5 +30,5 @@ GitHub 的 Linux 检查还会用 Chromium 启动临时服务，验证正式大�
 本地执行与 GitHub 检查使用相同的 Node 24 命令。
 
 ```text
-node --test --test-timeout=30000 ai-data-analysis/warehouse.test.mjs ai-data-analysis/warehouse-refresh.test.mjs ai-data-analysis/warehouse-native-review.test.mjs ai-data-analysis/warehouse-runtime/regression.test.mjs ai-data-analysis/shared/warehouse-projection.test.mjs ai-data-analysis/shared/regression.test.mjs
+node --test --test-timeout=30000 ai-data-analysis/warehouse.test.mjs ai-data-analysis/warehouse-refresh.test.mjs ai-data-analysis/warehouse-native-review.test.mjs ai-data-analysis/warehouse-runtime/regression.test.mjs ai-data-analysis/warehouse-runtime/monthly-analysis.test.mjs ai-data-analysis/shared/warehouse-projection.test.mjs ai-data-analysis/shared/regression.test.mjs
 ```

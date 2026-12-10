@@ -8,7 +8,7 @@ import {addDays,buildWarehouseFacts,recentWarehouseMonths,shiftMonth} from '../w
 import {closedLedgerBuckets,inventoryQuantity} from '../warehouse-shared-tabs.mjs';
 import {createWarehouseNativeReview} from '../warehouse-native-review.mjs';
 import {loadAgedInventory} from './aged-inventory.mjs';
-import {answerWarehouseQuestion,monthlyWarehouseDetail,readWarehouseChatRequest} from './monthly-analysis.mjs';
+import {answerWarehouseQuestionWithModel,monthlyWarehouseDetail,readWarehouseChatRequest} from './monthly-analysis.mjs';
 import {atomicJson,createWarehouseDataSource,readJson} from './source.mjs';
 
 const businessDate=new Intl.DateTimeFormat('sv-SE',{timeZone:'America/Los_Angeles'});
@@ -177,7 +177,15 @@ export function createWarehouseRuntime({directory,getMaster,loadOrders=getMaster
         let input;
         try{input=await readWarehouseChatRequest(req);}
         catch(error){send(error.status??400,{error:error instanceof SyntaxError?'对话格式无效':error.message},json);return true;}
-        send(200,answerWarehouseQuestion(snapshot,input,{sid,month}),json);
+        const client=new AbortController();
+        const disconnect=()=>client.abort();
+        req.socket.once('close',disconnect);
+        try{
+          if(!req.socket.destroyed){
+            const reply=await answerWarehouseQuestionWithModel(snapshot,input,{sid,month},{providers,signal:client.signal});
+            if(!client.signal.aborted)send(200,reply,json);
+          }
+        }finally{req.socket.off('close',disconnect);}
       }
     }
     else if(path==='/system/annual-details.json') send(200,snapshot.details,json);

@@ -31,8 +31,8 @@ import {
   createStrategyRegistry,
 } from './warehouse-ai.mjs';
 import {showWarehouseMetricData, warehouseScopeFacts} from './warehouse-metrics.js';
-import {currentInventoryView,otherInventoryVoucherType,overviewSettledFees,readWarehouseDetails,settledFeesInBase,
-  storageVoucherTypes,summarizeVoucherFees,voucherLabels} from './warehouse-shared-tabs.mjs';
+import {currentInventoryView,matchesStockProduct,otherInventoryVoucherType,overviewSettledFees,readWarehouseDetails,settledFeesInBase,
+  storageVoucherTypes,summarizeVoucherFees,voucherAmount,voucherLabels} from './warehouse-shared-tabs.mjs';
 import {drawSortHeaders, sortWarehouseTableRows} from './warehouse-table.mjs';
 
 const STORAGE_KEYS = {
@@ -321,7 +321,11 @@ function renderOverviewHero() {
   value.textContent = (available != null && stock?.availablePartial ? '已知 ' : '') + formatInt(available);
   document.getElementById('whHeroAvailableUnit').hidden = available == null;
   document.getElementById('whHeroInventoryDate').textContent = date ? (stock ? '当前快照 · ' : '期末快照 · ')+date : '库存快照待补';
-  document.getElementById('whHeroAged').textContent = '181 天及以上　'+(aged == null ? '待补' : (stock?.agedPartial ? '已知 ' : '')+formatInt(aged)+' 件');
+  document.getElementById('whHeroAged').textContent = '181 天及以上库龄　'+(aged == null ? '待补' : (stock?.agedPartial ? '已知 ' : '')+formatInt(aged)+' 件');
+  const basis = document.getElementById('whHeroAgeBasis');
+  basis.hidden = !stock || !bands.some(known);
+  basis.textContent = (complete ? '库龄合计 ' : '已知库龄合计 ') + formatInt(total) + ' 件' +
+    (available != null && total !== available ? ' · 库龄与可售取领星不同字段' : '');
   const version = window.systemData?.warehouseVersion;
   const stockLink = document.getElementById('whHeroStockLink');
   stockLink.href = state.hasDetailTabs
@@ -348,12 +352,51 @@ function renderOverviewHero() {
     </button>`).join('');
 }
 
+function renderProductStorageReport(version) {
+  const panel = document.getElementById('whProductFees');
+  const term = state.filters.skuQuery.trim().toLowerCase();
+  panel.hidden = !term;
+  if (!term) return;
+
+  const {period:{month},filters:{sid,warehouseId}} = state.summary;
+  const matchProduct = warehouseProductMatch(state.facts.products ?? [],term);
+  const identity = row => JSON.stringify([String(row.sid),row.sku ?? row.seller_sku]);
+  const inventoryMatches = new Set((state.warehouseTabs?.inventory ?? []).filter(row =>
+    matchesStockProduct([row.asin,row.seller_sku,row.fnsku,row.product_name],term)).map(identity));
+  const feeRows = (state.facts.feeEntries ?? []).filter(row =>
+    (sid==='ALL' || String(row.sid)===sid) && (warehouseId==='ALL' || row.warehouseId===warehouseId) &&
+    ['regular_storage','long_term_storage'].includes(row.feeType) &&
+    /^领星 MSKU (?:月)?利润报表 /.test(row.allocationBasis) && voucherAmount(row.amount)!=null &&
+    (matchProduct(row) || inventoryMatches.has(identity(row))));
+  const byPeriod = Map.groupBy(feeRows,row=>row.period);
+  const previous = [...byPeriod.keys()].filter(period=>period<month).sort().at(-1);
+  panel.innerHTML = '<h3>商品仓储费（领星 MSKU 报表）</h3>' + [month,previous].filter(Boolean).map(period=>{
+    const periodRows = byPeriod.get(period);
+    const label = escapeHtml(period+(period===state.facts.reportingMonths?.[0] ? '（月内累计）' : ''));
+    if (!periodRows) return `<p class="wh-fee-scope">${label} 暂无匹配的商品报表。</p>`;
+    const shopIds = new Set(periodRows.map(row=>String(row.sid)));
+    const amounts = [...Map.groupBy(periodRows,row=>row.currency)].sort(([a],[b])=>a.localeCompare(b));
+    return amounts.map(([currency,rows])=>{
+      const totalOf = type => {
+        const values = rows.filter(row=>row.feeType===type).map(row=>Math.round(Number(row.amount)*100));
+        return values.length ? formatMoney(values.reduce((sum,value)=>sum+value,0)/100,currency) : '待补';
+      };
+      const href = './warehouse.html?'+overviewQuery({panel:'monthly',month:period,
+        ...(sid==='ALL' && shopIds.size===1 ? {sid:[...shopIds][0]} : {}),...(version?{snapshot:version}:{})});
+      return `<p><a class="wh-ops-link" href="${escapeHtml(href)}" aria-label="查看 ${label} 的 ASIN 与运营月度明细">${label} ↗</a>`+
+        ` · ${escapeHtml(currency)} · 常规仓储费 <strong>${escapeHtml(totalOf('regular_storage'))}</strong>`+
+        ` · 长期库存费 <strong>${escapeHtml(totalOf('long_term_storage'))}</strong></p>`;
+    }).join('');
+  }).join('');
+}
+
 function renderFeeOverview() {
   const root = document.getElementById('whFeeOverview');
   if (!state.hasDetailTabs || document.getElementById('overview-panel')?.hidden) return;
   root.hidden = false;
   const status = document.getElementById('whFeeCoverage');
   const version = window.systemData?.warehouseVersion;
+  renderProductStorageReport(version);
   const href = filters=>'./warehouse.html?'+overviewQuery({panel:'vouchers',...(version?{snapshot:version}:{}),...filters});
   const allLink = document.getElementById('whFeeAllVouchers');
   allLink.href = href({});
@@ -428,7 +471,8 @@ function renderFeeOverview() {
   document.getElementById('whFeeScope').textContent = [
     '已结算净扣费＝扣款 − 冲回，负数表示净冲回。',
     totals?.closedCount ? `已结算 ${totals.closedCount} 条，未结算 ${totals.unsettledCount} 条。` :
-      totals?.unsettledCount ? `暂无已结算凭证，有 ${totals.unsettledCount} 条未结算。` : '当前筛选无匹配凭证。',
+      totals?.unsettledCount ? `暂无已结算凭证，有 ${totals.unsettledCount} 条未结算。` : state.filters.skuQuery.trim()
+        ? '本月无可归属到当前商品的扣费凭证。' : '当前筛选无匹配凭证。',
     totals?.missingAmountCount?`${totals.missingAmountCount} 条已结算凭证缺少有效金额，合计仅含已知金额。`:'',
     state.filters.ageBucket!=='ALL'?'费用凭证无库龄字段，库龄筛选仅用于库存数据。':'',
     state.filters.skuQuery.trim()?'商品筛选只含能关联到 SKU 的凭证。':''

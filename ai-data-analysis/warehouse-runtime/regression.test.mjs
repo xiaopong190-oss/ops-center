@@ -13,6 +13,7 @@ import {service} from '../shared/server.mjs';
 import {createWarehouseDataSource,atomicJson,inventory,inventoryVouchers,pages,settlement,validateOrderSnapshot} from './source.mjs';
 import {buildAgedInventory} from './aged-inventory.mjs';
 import {mergeWarehouseOrders} from './runtime.mjs';
+import {ModelRequestError} from '../shared/model-request.mjs';
 
 const now=Date.parse('2026-12-03T17:30:00Z');
 const date='2026-12-03';
@@ -225,7 +226,22 @@ test('正式服务提供全部仓库路由，打开时共享快照锁定，日�
       stores:shops,warehouses:[{sid,warehouseId:'FBA-1',name:'美国 FBA',site:'US',type:'FBA'}],
       orders:[],returnEvents:[],feeEntries:[],inventorySnapshots:[],products:[],asOf:date,sourceMode:'live'
     })};
-  const server=service({directory:join(directory,'system'),warehouseDirectory:directory,loadModel:async()=>master,
+  const received=[];
+  let modelMode='ok';
+  const providers={describe:()=>({providers:[{id:'llm',configured:modelMode!=='unconfigured',model:'test-chat'}]}),
+    async generate(input,research,format,{signal}){
+      signal.throwIfAborted();
+      assert.equal(research,undefined);
+      received.push(JSON.parse(input[1].content));
+      if(modelMode==='failed')throw new ModelRequestError('quota',{httpStatus:429});
+      const output={
+        ok:{answer:'当前 ASIN 的扣费凭证不足，无法计算环比。',refs:['E1']},
+        wrongRef:{answer:'当前 ASIN 的扣费凭证不足。',refs:['E999']},
+        wrongAmount:{answer:'该 ASIN 扣费 USD 999.99。',refs:['E1']},
+      }[modelMode];
+      return {text:JSON.stringify(output),model:'test-chat'};
+    }};
+  const server=service({directory:join(directory,'system'),warehouseDirectory:directory,loadModel:async()=>master,providers,
     warehouseNow:()=>now,enableWarehouseScheduler:false});
   t.after(async()=>{
     server.closeAllConnections();
@@ -253,6 +269,33 @@ test('正式服务提供全部仓库路由，打开时共享快照锁定，日�
     settlementMinute:30,mskuLocalTime:'02:30',mskuTimeZone:'Asia/Shanghai'
   });
   assert.deepEqual(await fetchJson('/api/warehouse-refresh'),refresh.sources);
+  const chat=async (snapshot=first.warehouseVersion)=>{
+    const reply=await fetch(base+'/api/warehouse-chat?sid=1&month=2026-11&snapshot='+snapshot,{
+      method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({asin,question:'为什么？',
+        history:[{role:'user',text:'11月和10月库存费'}]})});
+    return {status:reply.status,body:await reply.json()};
+  };
+  const firstChat=await chat();
+  assert.equal(firstChat.status,200);
+  assert.equal(firstChat.body.mode,'ai');
+  assert.equal(firstChat.body.model,'test-chat');
+  assert.match(firstChat.body.answer,/无法计算环比/);
+  assert.deepEqual(firstChat.body.refs,['E1']);
+  assert.deepEqual(received[0].scope,{shop:'美国店',asin,month:'2026-11'});
+  assert.deepEqual(received[0].months,['2026-10','2026-11']);
+  assert.match(received[0].history[0].text,/库存费/);
+  assert.match(received[0].facts[0].text,/没有可归属到该 ASIN/);
+  assert.doesNotMatch(JSON.stringify(received[0]),/I1|SKU-1|O-2026|USD 10\.00|GBP 10\.00/);
+  for(const mode of ['failed','wrongRef','wrongAmount','unconfigured']){
+    modelMode=mode;
+    const fallback=(await chat()).body;
+    assert.equal(fallback.mode,'local');
+    assert.match(fallback.modelStatus,mode==='failed'?/额度不足/:mode==='unconfigured'?/待配置/:/未通过数据依据核对/);
+    assert.deepEqual(fallback.evidence,firstChat.body.evidence);
+  }
+  assert.equal(received.length,4);
+  assert.equal((await chat('expired')).status,409);
+  assert.equal(received.length,4);
   const oldSummary=summarizeWarehouse(first.warehouse,{month:'2026-12'}).snapshotId;
   await atomicJson(snapshotFile,{...annual,retrieved:new Date(now+1000).toISOString(),
     inventory:[{...stock,afn_fulfillable_quantity:8}]});

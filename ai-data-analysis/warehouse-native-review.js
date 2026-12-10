@@ -126,11 +126,10 @@ function renderHomeRisk(status) {
   const pageSnapshot=window.systemData?.warehouseVersion;
   const matched=Boolean(pageSnapshot && reportSnapshot(report)===pageSnapshot);
   const meta=document.getElementById('whHeroReviewMeta');
-  if(matched) {
-    meta.textContent='全仓 · '+datetime.format(new Date(report.generatedAt))+'（洛杉矶）';
-  } else {
-    meta.textContent=report?'本页快照与最新复盘批次不同，可查看报告核对范围。':'等待首轮全仓复盘。';
-  }
+  meta.textContent=report ? [matched?'全仓':'最近一次全仓复盘（独立批次）',
+    datetime.format(new Date(report.generatedAt))+'（洛杉矶）',
+    !report.source.stockRiskFresh&&report.source.inventory?'断货预警库存截至 '+report.source.inventory:'',
+    !report.source.pressure?.covered?'仓压 P0 数据待核':''].filter(Boolean).join(' · ') : '等待首轮全仓复盘。';
   const link=panel.querySelector('[data-review-shortcut]');
   const url=new URL(location.href);
   url.searchParams.set('panel','review');
@@ -138,15 +137,16 @@ function renderHomeRisk(status) {
   if(pageSnapshot)url.searchParams.set('snapshot',pageSnapshot);
   url.hash='';
   link.href=url;
-  const groups=groupWarehouseReviewAlerts(matched?report.alerts:[]);
+  const groups=groupWarehouseReviewAlerts(report?.alerts ?? []);
+  const storageP1Ready=report?.source.inventory===report?.cycle && report?.source.agedFees && report.totals?.length;
   const badges=Object.entries(groups).flatMap(([lane,levels])=>Object.entries(levels).map(([level,rows])=>{
     const target=new URL(url);
     target.hash='review-card-'+lane+'-'+level;
     const card=element('a',null,'wh-risk-count wh-risk-count--'+level.toLowerCase());
     card.href=target;
     card.dataset.panelShortcut='review';
-    const ready=matched && (lane==='shortage'?report.source.stockRiskFresh:
-      level==='P1'||report.source.pressure?.covered);
+    const ready=report && (lane==='shortage'?report.source.stockRiskFresh:
+      level==='P1'?storageP1Ready:report.source.pressure?.covered);
     card.append(element('span',laneNames[lane]),element('small',level,'wh-review-badge'),
       element('strong',rows.length || (ready?'0':'待核')));
     return card;

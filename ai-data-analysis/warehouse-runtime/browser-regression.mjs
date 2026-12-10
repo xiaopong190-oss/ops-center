@@ -23,7 +23,7 @@ const products=[
 ];
 const inventory=products.map(({sid,sku,asin,available,aged})=>({
   sid,unique_id:sku,seller_sku:sku,asin,afn_fulfillable_quantity:available,afn_reserved_quantity:0,
-  afn_unsellable_quantity:0,inv_age_0_to_90_days:available-aged,inv_age_91_to_180_days:0,
+  afn_unsellable_quantity:0,inv_age_0_to_90_days:available-aged,inv_age_91_to_180_days:sku==='AGED-1'?2:0,
   inv_age_181_to_270_days:aged,inv_age_271_to_365_days:0,inv_age_365_plus_days:0
 }));
 const bills=[
@@ -41,16 +41,18 @@ const annual={cut:date,retrieved:new Date(time).toISOString(),shops,inventory,bi
   ],
   voucherCoverage:{[period]:{through:'2026-11-30',types:['FBARemovalFee','FBADisposalFee']}},
   refresh:{inventory:{slot:time-30*60_000,completedAt:new Date(time).toISOString()}},
-  msku:{[period]:[['1',[{currency_code:'USD',fba_storage_fee:-3.5,long_term_storage_fee:-8.25,
+  msku:{[period]:[['1',[{currency_code:'USD',fba_storage_fee:-3.5,long_term_storage_fee:-8.25,gross_profit:47.25,
     price_list:[{sid:'1',seller_sku:'AGED-1',asin:'B000000002'}]}]]]}
 };
 const rows=products.filter(row=>row.sku.startsWith('HOT')).flatMap(({sid,sku,asin})=>
   Array.from({length:28},(_,i)=>({sid,sku,asin,orderId:sku+i,itemId:'1',date:addDays(date,-(i%7)),
     quantity:1,sales:10,status:'shipped',channel:'AFN',orderCurrency:'USD'})));
-const master={from:'2026-11-01',to:date,shops,rows,products:[],warehouse:buildWarehouseFacts({
+const master={from:'2026-11-01',to:date,shops,rows,products:[{sid:'1',sku:'AGED-1',asin:'B000000002',operatorName:'运营甲'}],warehouse:buildWarehouseFacts({
   stores:shops,warehouses,products:[],orders:[],returnEvents:[],feeEntries:[],inventorySnapshots:[],asOf:date,sourceMode:'live'
 })};
-const providers={describe:()=>({providers:[]})};
+let chatModelEnabled=false;
+const providers={describe:()=>({providers:chatModelEnabled?[{id:'llm',configured:true,model:'test-chat'}]:[]}),
+  async generate(){return {model:'test-chat',text:JSON.stringify({answer:'长期库存费是 USD 8.25【E2】。',refs:['E2']})};}};
 const server=service({directory:join(warehouseDir,'system'),loadModel:async()=>master,providers,
   warehouseSource:()=>{throw Error('浏览器回归不可调用领星');},
   warehouseDirectory:warehouseDir,warehouseNow:()=>time,enableWarehouseScheduler:false});
@@ -102,11 +104,13 @@ try{
   assert.equal(await page.locator('#filterMonth option').count(),6);
   assert.equal(await kpi.count(),5);
   await expectText(page.locator('#whHeroAvailable'),/^172$/);
+  await expectText(page.locator('#whHeroAgeBasis'),/库龄合计 174 件.*不同字段/);
   assert.equal(await page.locator('#whHeroAgeLegend button').count(),5);
   const feeTotals=page.locator('#whFeeTotals');
   const feeVouchers=tab('vouchers');
   await expectText(feeTotals,/已结算净扣费.*8\.25 USD/s);
   await expectText(page.locator('#whFeeScope'),/已结算 1 条，未结算 1 条/);
+  assert.equal(await page.locator('#whProductFees').isVisible(),false);
   await page.locator('#whFeeCurrency').selectOption('GBP');
   await expectText(feeTotals,/已结算净扣费.*2\.48 GBP/s);
   await page.locator('#whFeeBreakdown').getByRole('link',{name:/FBA 弃置费/}).click();
@@ -127,6 +131,31 @@ try{
   await expectText(feeVouchers.locator('tbody'),/low-1/);
   assert.equal(await feeVouchers.locator('#find').inputValue(),'B000000001');
   assert.equal(detailFetches.length,1);
+
+  await page.goto(base+'/system/warehouse.html?month=2026-12&sid=1&sku=B000000002');
+  await expectText(page.locator('#whHeroAvailable'),/^12$/);
+  await expectText(page.locator('#whHeroAged'),/181 天及以上库龄.*8 件/);
+  await expectText(page.locator('#whHeroAgeBasis'),/库龄合计 14 件/);
+  await expectText(page.locator('#whHeroAgeChart'),/57\.1%/);
+  await expectText(page.locator('#whFeeScope'),/本月无可归属到当前商品的扣费凭证/);
+  await expectText(page.locator('#whProductFees'),/2026-12.*暂无匹配的商品报表.*2026-11.*3\.50.*8\.25/s);
+  await page.locator('#whProductFees').getByRole('link',{name:/2026-11 的 ASIN/}).click();
+  await expectText(tab('monthly').locator('#monthlyProducts tbody'),/B000000002.*3\.50.*8\.25/s);
+  await sameSnapshot('monthly');
+  assert.equal(await tab('monthly').locator('#monthlySearch').inputValue(),'B000000002');
+
+  await page.route('**/api/warehouse-ai-review',async route=>{
+    const response=await route.fetch();
+    const status=await response.json();
+    const version=status.live.sourceVersion.split('|');
+    version[2]='previous-review-snapshot';
+    status.live.sourceVersion=version.join('|');
+    await route.fulfill({response,json:status});
+  });
+  await page.goto(overview);
+  await expectText(page.locator('#whHeroReviewMeta'),/最近一次全仓复盘（独立批次）/);
+  await expectText(page.locator('#whHeroReviewCounts a[href$="#review-card-storage-P0"]'),/仓容与清货.*P0.*1/s);
+  await page.unroute('**/api/warehouse-ai-review');
   await page.goto(overview);
   await expectText(page.locator('#whFeeBreakdown').getByRole('link',{name:/低库存水平费/}),/待核/);
   const ageToggle=page.locator('#whHeroAgeLegend [data-age-bucket="181-270"]');
@@ -155,6 +184,44 @@ try{
   await page.locator('#whReviewCycle').selectOption('weekly');
   await expectText(page.locator('[data-review-card="shortage-P0"]'),/HOT-1/);
   await page.locator('#whReviewCycle').selectOption('live');
+  await page.locator('#whChatExample').click();
+  await page.locator('#whChatSend').click();
+  await expectText(page.locator('#whChatLog .wh-chat__message').last(),/数据依据.*USD 4\.61/s);
+  await page.locator('#whChatQuestion').fill('主要是哪几个费用？');
+  await page.locator('#whChatSend').click();
+  await expectText(page.locator('#whChatLog .wh-chat__message').last(),/2026-10.*2026-11/s);
+  assert.equal(await page.locator('#whChatLog .wh-chat__message').count(),4);
+  const ask=async question=>{
+    await page.locator('#whChatQuestion').fill(question);
+    await page.locator('#whChatSend').click();
+  };
+  const lastAnswer=page.locator('#whChatLog .wh-chat__message:not(.wh-chat__message--user)').last();
+  const chatShop=page.locator('#review-panel').getByLabel('店铺',{exact:true});
+  const chatAsin=page.locator('#review-panel').getByLabel('ASIN',{exact:true});
+  await chatShop.selectOption('1');
+  assert.equal(await page.locator('#whChatLog .wh-chat__message').count(),0);
+  assert.deepEqual(await page.locator('#whChatAsins option').evaluateAll(options=>options.map(option=>option.value)),['B000000001','B000000002']);
+  await chatAsin.fill('b000000002');
+  await ask('11月和10月库存费？');
+  await expectText(page.locator('#whChatScope'),/测试店一.*ASIN B000000002/);
+  await expectText(lastAnswer,/测试店一.*ASIN B000000002.*没有可归属.*MSKU.*USD 3\.50.*USD 8\.25/s);
+  await expectText(page.locator('#whChatStatus'),/AI API 待配置/);
+  chatModelEnabled=true;
+  await ask('费用是多少？');
+  await expectText(lastAnswer,/AI 分析 · test-chat.*长期库存费是 USD 8\.25.*数据依据.*【E2】.*MSKU/s);
+  assert.equal(await page.locator('#whChatStatus').innerText(),'');
+  chatModelEnabled=false;
+  await chatShop.selectOption('2');
+  await expectText(page.locator('#whChatStatus'),/筛选已更新/);
+  await ask('测试店一 11月和10月库存费？');
+  await expectText(lastAnswer,/测试店二.*ASIN B000000002.*没有可归属/s);
+  assert.doesNotMatch(await lastAnswer.innerText(),/USD 8\.25/);
+  await chatAsin.fill('INVALID');
+  await ask('11月费用？');
+  await expectText(page.locator('#whChatStatus'),/请输入 10 位/);
+  const invalidResponse=await page.request.post(base+'/api/warehouse-chat?sid=1&month='+period,
+    {data:{question:'11月费用？',history:[],asin:'INVALID'}});
+  assert.equal(invalidResponse.status(),400);
   await page.getByText('数据同步口径与状态',{exact:true}).click();
   await expectText(page.locator('#whSyncStatus p').filter({hasText:'库存与库龄'}),/最近成功/);
   await expectText(page.locator('#whSyncPolicy'),/05:30、13:30、20:30.*每小时第 30 分钟.*北京时间 02:30.*每隔 10 分钟/s);
@@ -202,13 +269,28 @@ try{
   await choose('经营概览').click();
   await page.locator('#filterWarehouse').selectOption('FBA-1');
   await choose('月度仓储费').click();
-  await expectText(tab('monthly').locator('tbody'),/8\.25/);
-  assert.doesNotMatch(await tab('monthly').locator('tbody').innerText(),/42\.60|2\.48/);
+  const monthly=tab('monthly');
+  await expectText(monthly.locator('#monthly tbody'),/8\.25/);
+  assert.doesNotMatch(await monthly.locator('#monthly tbody').innerText(),/42\.60|2\.48/);
+  await monthly.getByRole('button',{name:'查看 2026-11 的 ASIN 和运营明细'}).click();
+  await expectText(monthly.locator('#monthlyOperators tbody'),/运营甲.*47\.25/s);
+  await monthly.locator('#monthlyOwner').selectOption('运营甲');
+  await expectText(monthly.locator('#monthlyProducts tbody'),/B000000002.*AGED-1.*47\.25/s);
+  assert.equal(await monthly.locator('#monthlyShop').inputValue(),'1');
+  await monthly.locator('#monthlyShop').selectOption('2');
+  await expectText(monthly.locator('#monthlyDetailState'),/测试店二.*2026-11/);
+  assert.equal(await monthly.locator('#shop').inputValue(),'2');
+  assert.equal(await monthly.locator('#warehouse').inputValue(),'');
+  assert.equal(await monthly.locator('#month').inputValue(),period);
+  assert.equal(await monthly.locator('#currency').inputValue(),'USD');
+  await monthly.locator('#shop').selectOption('1');
+  assert.equal(await monthly.locator('#monthlyShop').inputValue(),'1');
+  await monthly.locator('#warehouse').selectOption('FBA-1');
   assert.equal(await tab('monthly').locator('#month').inputValue(),period);
   assert.equal(await tab('monthly').locator('#warehouse').inputValue(),'FBA-1');
-  await tab('monthly').locator('th button[data-key="aged"]').click({modifiers:['Shift']});
+  await monthly.locator('#monthly th button[data-key="aged"]').click({modifiers:['Shift']});
   await tab('monthly').locator('#reset').click();
-  await expectText(tab('monthly').locator('tbody'),/12\.50/);
+  await expectText(monthly.locator('#monthly tbody'),/12\.50/);
 
   await choose('当前库存').click();
   await sameSnapshot('stock');
@@ -266,6 +348,10 @@ try{
   await expectText(page.locator('#mainContent'),/纳入计算的退货及退款事件/);
 
   await page.setViewportSize({width:390,height:844});
+  await page.goto(overview+'&panel=review&sid=1&sku=B000000002');
+  await expectText(page.locator('#whChatScope'),/测试店一.*ASIN B000000002/);
+  assert.equal(await page.locator('#whChatShop').inputValue(),'1');
+  assert.equal(await page.locator('#whChatAsin').inputValue(),'B000000002');
   await page.goto(overview);
   await kpi.first().waitFor();
   const fits=()=>page.evaluate(()=>document.documentElement.scrollWidth<=document.documentElement.clientWidth);

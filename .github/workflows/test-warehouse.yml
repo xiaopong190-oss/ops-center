@@ -28,6 +28,7 @@ jobs:
           ai-data-analysis/warehouse-refresh.test.mjs
           ai-data-analysis/warehouse-native-review.test.mjs
           ai-data-analysis/warehouse-runtime/regression.test.mjs
+          ai-data-analysis/warehouse-runtime/monthly-analysis.test.mjs
           ai-data-analysis/shared/warehouse-projection.test.mjs
           ai-data-analysis/shared/regression.test.mjs
       - name: Install Chromium for warehouse browser regression

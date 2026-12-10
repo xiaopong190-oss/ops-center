@@ -8,6 +8,7 @@ import {addDays,buildWarehouseFacts,recentWarehouseMonths,shiftMonth} from '../w
 import {closedLedgerBuckets,inventoryQuantity} from '../warehouse-shared-tabs.mjs';
 import {createWarehouseNativeReview} from '../warehouse-native-review.mjs';
 import {loadAgedInventory} from './aged-inventory.mjs';
+import {answerWarehouseQuestionWithModel,monthlyWarehouseDetail,readWarehouseChatRequest} from './monthly-analysis.mjs';
 import {atomicJson,createWarehouseDataSource,readJson} from './source.mjs';
 
 const businessDate=new Intl.DateTimeFormat('sv-SE',{timeZone:'America/Los_Angeles'});
@@ -112,7 +113,7 @@ export function createWarehouseRuntime({directory,getMaster,loadOrders=getMaster
         counts:annual.counts.filter(row=>reportingMonths.includes(row.period)),
         voucherCoverage:annual.voucherCoverage??{},
         bills:[...bills.values()].filter(row=>reportingMonths.includes(row.postedDateLocale.slice(0,7)))};
-      const result={version,workspace,details,annual};
+      const result={version,workspace,details,annual,legacy};
       versions.set(version,result);
       // A tab already open can continue reading its displayed generation between refreshes.
       if (versions.size>8) versions.delete(versions.keys().next().value);
@@ -142,10 +143,10 @@ export function createWarehouseRuntime({directory,getMaster,loadOrders=getMaster
 
   async function handle(req,url,send) {
     const path=url.pathname, file=path.slice('/system/'.length);
-    if (!['/api/workspace','/api/warehouse-ai-review','/api/warehouse-refresh','/system/warehouse.html',
+    if (!['/api/workspace','/api/warehouse-ai-review','/api/warehouse-refresh','/api/warehouse-monthly-detail','/api/warehouse-chat','/system/warehouse.html',
       '/system/annual-details.json','/system/aged-inventory.json'].includes(path) &&
       !(path.startsWith('/system/')&&rawPages.has(file))) return false;
-    if (req.method!=='GET') return false;
+    if (req.method!==(path==='/api/warehouse-chat'?'POST':'GET')) return false;
     if (req.headers['sec-fetch-site']==='cross-site' && req.headers['sec-fetch-mode']!=='navigate') {
       send(403,{error:'仅支持系统内访问'});return true;
     }
@@ -162,6 +163,31 @@ export function createWarehouseRuntime({directory,getMaster,loadOrders=getMaster
       send(409,{error:'页面快照已过期，请重新载入经营概览'});return true;
     }
     if (path==='/api/workspace') send(200,snapshot.workspace,json);
+    else if(path==='/api/warehouse-monthly-detail'||path==='/api/warehouse-chat'){
+      const sid=url.searchParams.get('sid')||'ALL';
+      const month=url.searchParams.get('month')||snapshot.details.reportingMonths[1];
+      const currency=url.searchParams.get('currency')||'';
+      const validStore=snapshot.details.shops.some(shop=>String(shop.sid)===sid);
+      if((!validStore&&(path!=='/api/warehouse-chat'||sid!=='ALL'))||
+         !snapshot.details.reportingMonths.includes(month)||currency&&!/^[A-Z]{3}$/.test(currency)){
+        send(400,{error:'请确认店铺、月份和原币'},json);
+      } else if(path==='/api/warehouse-monthly-detail'){
+        send(200,monthlyWarehouseDetail(snapshot,month,sid,currency),json);
+      } else {
+        let input;
+        try{input=await readWarehouseChatRequest(req);}
+        catch(error){send(error.status??400,{error:error instanceof SyntaxError?'对话格式无效':error.message},json);return true;}
+        const client=new AbortController();
+        const disconnect=()=>client.abort();
+        req.socket.once('close',disconnect);
+        try{
+          if(!req.socket.destroyed){
+            const reply=await answerWarehouseQuestionWithModel(snapshot,input,{sid,month},{providers,signal:client.signal});
+            if(!client.signal.aborted)send(200,reply,json);
+          }
+        }finally{req.socket.off('close',disconnect);}
+      }
+    }
     else if(path==='/system/annual-details.json') send(200,snapshot.details,json);
     else if(path==='/system/aged-inventory.json') send(200,await aged(snapshot),json);
     else {

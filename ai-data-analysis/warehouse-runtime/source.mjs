@@ -204,7 +204,7 @@ export async function mskuReports(client, snapshot, slot, checkpoint) {
     }, 500, response => response?.data).then(batch => {
       if (batch.some(row => !Array.isArray(row.price_list))) throw Error('MSKU 报表商品归属字段缺失');
       if (former?.length && !batch.length) throw Error('最近完整月的 MSKU 数据意外为空');
-      return batch.map(row => ({...pick(row,['currency_code','fba_storage_fee','long_term_storage_fee']),
+      return batch.map(row => ({...pick(row,['currency_code','fba_storage_fee','long_term_storage_fee','gross_profit']),
         price_list:row.price_list.map(item => pick(item, ['sid','seller_sku','asin']))}));
     }));
     reports.push([String(sid), rows]);

@@ -41,13 +41,13 @@ const annual={cut:date,retrieved:new Date(time).toISOString(),shops,inventory,bi
   ],
   voucherCoverage:{[period]:{through:'2026-11-30',types:['FBARemovalFee','FBADisposalFee']}},
   refresh:{inventory:{slot:time-30*60_000,completedAt:new Date(time).toISOString()}},
-  msku:{[period]:[['1',[{currency_code:'USD',fba_storage_fee:-3.5,long_term_storage_fee:-8.25,
+  msku:{[period]:[['1',[{currency_code:'USD',fba_storage_fee:-3.5,long_term_storage_fee:-8.25,gross_profit:47.25,
     price_list:[{sid:'1',seller_sku:'AGED-1',asin:'B000000002'}]}]]]}
 };
 const rows=products.filter(row=>row.sku.startsWith('HOT')).flatMap(({sid,sku,asin})=>
   Array.from({length:28},(_,i)=>({sid,sku,asin,orderId:sku+i,itemId:'1',date:addDays(date,-(i%7)),
     quantity:1,sales:10,status:'shipped',channel:'AFN',orderCurrency:'USD'})));
-const master={from:'2026-11-01',to:date,shops,rows,products:[],warehouse:buildWarehouseFacts({
+const master={from:'2026-11-01',to:date,shops,rows,products:[{sid:'1',sku:'AGED-1',asin:'B000000002',operatorName:'运营甲'}],warehouse:buildWarehouseFacts({
   stores:shops,warehouses,products:[],orders:[],returnEvents:[],feeEntries:[],inventorySnapshots:[],asOf:date,sourceMode:'live'
 })};
 const providers={describe:()=>({providers:[]})};
@@ -155,6 +155,13 @@ try{
   await page.locator('#whReviewCycle').selectOption('weekly');
   await expectText(page.locator('[data-review-card="shortage-P0"]'),/HOT-1/);
   await page.locator('#whReviewCycle').selectOption('live');
+  await page.locator('#whChatExample').click();
+  await page.locator('#whChatSend').click();
+  await expectText(page.locator('#whChatLog .wh-chat__message').last(),/凭证核对.*USD 4\.61/s);
+  await page.locator('#whChatQuestion').fill('主要是哪几个费用？');
+  await page.locator('#whChatSend').click();
+  await expectText(page.locator('#whChatLog .wh-chat__message').last(),/2026-10.*2026-11/s);
+  assert.equal(await page.locator('#whChatLog .wh-chat__message').count(),4);
   await page.getByText('数据同步口径与状态',{exact:true}).click();
   await expectText(page.locator('#whSyncStatus p').filter({hasText:'库存与库龄'}),/最近成功/);
   await expectText(page.locator('#whSyncPolicy'),/05:30、13:30、20:30.*每小时第 30 分钟.*北京时间 02:30.*每隔 10 分钟/s);
@@ -202,13 +209,18 @@ try{
   await choose('经营概览').click();
   await page.locator('#filterWarehouse').selectOption('FBA-1');
   await choose('月度仓储费').click();
-  await expectText(tab('monthly').locator('tbody'),/8\.25/);
-  assert.doesNotMatch(await tab('monthly').locator('tbody').innerText(),/42\.60|2\.48/);
+  const monthly=tab('monthly');
+  await expectText(monthly.locator('#monthly tbody'),/8\.25/);
+  assert.doesNotMatch(await monthly.locator('#monthly tbody').innerText(),/42\.60|2\.48/);
+  await monthly.getByRole('button',{name:'查看 2026-11 的 ASIN 和运营明细'}).click();
+  await expectText(monthly.locator('#monthlyOperators tbody'),/运营甲.*47\.25/s);
+  await monthly.locator('#monthlyOwner').selectOption('运营甲');
+  await expectText(monthly.locator('#monthlyProducts tbody'),/B000000002.*AGED-1.*47\.25/s);
   assert.equal(await tab('monthly').locator('#month').inputValue(),period);
   assert.equal(await tab('monthly').locator('#warehouse').inputValue(),'FBA-1');
-  await tab('monthly').locator('th button[data-key="aged"]').click({modifiers:['Shift']});
+  await monthly.locator('#monthly th button[data-key="aged"]').click({modifiers:['Shift']});
   await tab('monthly').locator('#reset').click();
-  await expectText(tab('monthly').locator('tbody'),/12\.50/);
+  await expectText(monthly.locator('#monthly tbody'),/12\.50/);
 
   await choose('当前库存').click();
   await sameSnapshot('stock');

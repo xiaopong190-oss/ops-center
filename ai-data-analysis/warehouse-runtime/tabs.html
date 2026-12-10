@@ -10,6 +10,13 @@
 .wh-tabs-layout iframe{display:block;width:100%;height:calc(100dvh - 54px);border:0}
 .wh-metric-row-link{display:block;padding:2px 12px 10px;font-size:12px}
 .wh-chart-svg a{cursor:pointer}
+.wh-chat{padding:clamp(14px,2.5vw,24px);min-width:0}
+.wh-chat__header,.wh-chat__form-actions{display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap}
+.wh-chat__log{display:grid;gap:12px;max-height:28rem;overflow:auto;margin:14px 0}
+.wh-chat__message{max-width:min(72ch,100%);padding:10px 14px;border:1px solid var(--wh-border);border-radius:12px;background:var(--wh-surface-elevated);white-space:pre-wrap;overflow-wrap:anywhere}
+.wh-chat__message--user{justify-self:end;background:#153242}
+.wh-chat__message strong{display:block;font-size:.85rem;color:var(--wh-text-muted)}
+.wh-chat textarea{width:100%;resize:vertical;min-height:54px;margin:8px 0}
 </style>
 <div class="wh-tabs-layout"><div class="wh-tab-header"><div class="wh-view-tabs" role="tablist" aria-label="仓库经营分析视图">
 <button type="button" role="tab" id="overview-tab" data-panel="overview" aria-selected="true" aria-controls="overview-panel">经营概览</button>
@@ -36,10 +43,98 @@
     <p>全仓预警按报告周期展示。手动诊断沿用经营概览的筛选范围。</p>
     <p id="whReviewSelectedScope"></p>
   </header>
+  <section class="wh-card wh-chat" aria-labelledby="whChatTitle">
+    <div class="wh-chat__header">
+      <h2 class="wh-card__title" id="whChatTitle">问 AI 仓库数据</h2>
+      <button type="button" class="wh-btn wh-btn--ghost" id="whChatNew">新对话</button>
+    </div>
+    <p class="wh-card__desc" id="whChatScope"></p>
+    <div class="wh-chat__log" id="whChatLog" role="log" aria-label="仓库问答消息" aria-live="polite"></div>
+    <button type="button" class="wh-btn wh-btn--ghost wh-btn--sm" id="whChatExample">11 月的库存费用为什么比 10 月高？</button>
+    <form id="whChatForm">
+      <label class="sr-only" for="whChatQuestion">仓库问题</label>
+      <textarea class="wh-input" id="whChatQuestion" rows="2" maxlength="1000" placeholder="输入问题后发送，支持继续追问" required></textarea>
+      <div class="wh-chat__form-actions">
+        <span class="wh-card__desc" role="status" id="whChatStatus"></span>
+        <button class="wh-btn wh-btn--accent" id="whChatSend" type="submit">发送</button>
+      </div>
+    </form>
+  </section>
 </section>
 <script type="module">
 import {readWarehouseDetails} from './warehouse-shared-tabs.mjs';
 window.loadWarehouseDetails = readWarehouseDetails;
+const chatForm=document.getElementById('whChatForm');
+const chatQuestion=document.getElementById('whChatQuestion');
+const chatLog=document.getElementById('whChatLog');
+const chatStatus=document.getElementById('whChatStatus');
+const chatSend=document.getElementById('whChatSend');
+let chatHistory=[], chatRequest;
+function chatFilters(){
+  const params=new URLSearchParams(location.search);
+  return {sid:params.get('sid')||'ALL',month:params.get('month'),snapshot:window.systemData?.warehouseVersion};
+}
+function showChatScope(){
+  const {sid,month}=chatFilters();
+  const name=window.systemData?.warehouseTabs?.shops?.find(shop=>String(shop.sid)===sid)?.name;
+  document.getElementById('whChatScope').textContent=[name||(sid==='ALL'?'全部店铺':sid),month,'关联当前仓库快照'].filter(Boolean).join(' · ');
+}
+function appendChat(role,caption,message){
+  const article=document.createElement('article');
+  article.className='wh-chat__message'+(role==='user'?' wh-chat__message--user':'');
+  const label=document.createElement('strong');label.textContent=caption;
+  article.append(label,document.createTextNode(message));
+  chatLog.append(article);
+  chatLog.scrollTop=chatLog.scrollHeight;
+}
+document.getElementById('whChatNew').onclick=()=>{
+  chatRequest?.abort();
+  chatRequest=null;
+  chatHistory=[];
+  chatLog.replaceChildren();
+  chatQuestion.value='';
+  chatStatus.textContent='';
+  chatSend.disabled=false;
+  chatQuestion.focus();
+};
+document.getElementById('whChatExample').onclick=()=>{
+  chatQuestion.value='11 月的库存费用为什么比 10 月高？';
+  chatQuestion.focus();
+};
+chatForm.addEventListener('submit',async event=>{
+  event.preventDefault();
+  const question=chatQuestion.value.trim();
+  if(!question||chatRequest)return;
+  if(window.publishedSnapshotReadonly){
+    chatStatus.textContent='请在本地仓库版提问。';
+    return;
+  }
+  const previous=[...chatHistory];
+  appendChat('user','你',question);
+  chatQuestion.value='';
+  chatStatus.textContent='正在核对仓库快照…';
+  chatSend.disabled=true;
+  const controller=new AbortController();
+  chatRequest=controller;
+  const filters=new URLSearchParams(Object.entries(chatFilters()).filter(([,value])=>value));
+  try{
+    const response=await fetch('/api/warehouse-chat?'+filters,{
+      method:'POST',headers:{'Content-Type':'application/json'},signal:controller.signal,
+      body:JSON.stringify({question,history:previous})
+    });
+    const reply=await response.json();
+    if(!response.ok)throw Error(reply.error||'暂时无法回答，请再试一次。');
+    if(chatRequest!==controller)return;
+    appendChat('assistant',reply.mode==='model'?'AI 助手':'数据核对',
+      [reply.answer,'凭证核对',...reply.evidence.lines,...reply.evidence.through].join('\n'));
+    chatHistory=[...previous,{role:'user',text:question.slice(0,900)},{role:'assistant',text:reply.answer.slice(0,900)}].slice(-8);
+    chatStatus.textContent='';
+  }catch(error){
+    if(chatRequest===controller){chatStatus.textContent=error.message;chatQuestion.value=question;}
+  }finally{
+    if(chatRequest===controller){chatRequest=null;chatSend.disabled=false;chatQuestion.focus();}
+  }
+});
 const syncStatus=document.getElementById('whSyncStatus');
 const syncPolicy=document.getElementById('whSyncPolicy');
 const syncLabels={inventory:'库存与库龄',ledger:'月度仓储费',vouchers:'其他库存扣费凭证',msku:'ASIN 明细费用',orders:'畅销 SKU 订单'};
@@ -118,7 +213,7 @@ function selectTab(index,hash='',voucherFilters){
   if(panel==='review')current.hash=hash;
   else if(current.hash==='#fees'||current.hash.startsWith('#review-card-'))current.hash='';
   if(current.href!==location.href)history.replaceState(history.state,'',current);
-  if(panel==='review')focusReview(hash);
+  if(panel==='review'){showChatScope();focusReview(hash);}
   if(panel==='overview')window.dispatchEvent(new Event('warehouse:overview'));
 }
 tabs.forEach((tab,i)=>{

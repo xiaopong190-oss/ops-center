@@ -157,7 +157,7 @@ try{
   await page.locator('#whReviewCycle').selectOption('live');
   await page.locator('#whChatExample').click();
   await page.locator('#whChatSend').click();
-  await expectText(page.locator('#whChatLog .wh-chat__message').last(),/凭证核对.*USD 4\.61/s);
+  await expectText(page.locator('#whChatLog .wh-chat__message').last(),/数据依据.*USD 4\.61/s);
   await page.locator('#whChatQuestion').fill('主要是哪几个费用？');
   await page.locator('#whChatSend').click();
   await expectText(page.locator('#whChatLog .wh-chat__message').last(),/2026-10.*2026-11/s);

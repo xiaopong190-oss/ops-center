@@ -45,7 +45,7 @@
   </header>
   <section class="wh-card wh-chat" aria-labelledby="whChatTitle">
     <div class="wh-chat__header">
-      <h2 class="wh-card__title" id="whChatTitle">问 AI 仓库数据</h2>
+      <h2 class="wh-card__title" id="whChatTitle">仓库数据问答</h2>
       <button type="button" class="wh-btn wh-btn--ghost" id="whChatNew">新对话</button>
     </div>
     <p class="wh-card__desc" id="whChatScope"></p>
@@ -125,8 +125,8 @@ chatForm.addEventListener('submit',async event=>{
     const reply=await response.json();
     if(!response.ok)throw Error(reply.error||'暂时无法回答，请再试一次。');
     if(chatRequest!==controller)return;
-    appendChat('assistant',reply.mode==='model'?'AI 助手':'数据核对',
-      [reply.answer,'凭证核对',...reply.evidence.lines,...reply.evidence.through].join('\n'));
+    appendChat('assistant','本地数据核对',
+      [reply.answer,...(reply.evidence.lines.length?['数据依据']:[]),...reply.evidence.lines,...reply.evidence.through].join('\n'));
     chatHistory=[...previous,{role:'user',text:question.slice(0,900)},{role:'assistant',text:reply.answer.slice(0,900)}].slice(-8);
     chatStatus.textContent='';
   }catch(error){

@@ -141,6 +141,35 @@ export function warehouseChatEvidence(details,question,history,{sid='ALL',month}
   return {start,end,lines:lines.length?lines:['所选账期没有可对比的库存扣费凭证。'],through};
 }
 
+export function answerWarehouseQuestion(snapshot,input,scope) {
+  const {question,history}=input;
+  const previousQuestion=history.filter(row=>row.role==='user').at(-1)?.text??'';
+  const query=/^(还有|那|接着|再看|哪个|多少)/.test(question.trim())?previousQuestion+' '+question:question;
+  const namedShop=snapshot.details.shops.find(shop=>shop.name&&query.toLowerCase().includes(shop.name.toLowerCase()));
+  const sid=namedShop?String(namedShop.sid):scope.sid;
+  const evidence=warehouseChatEvidence(snapshot.details,question,history,{...scope,sid});
+  if(!/利润|毛利|赚钱|赚了|运营|负责人/.test(query)){
+    return {answer:'已按相同币种比较两个账期。最大的费用差额列在下面。账单能确认是哪类费用变化，进一步的业务原因需要结合凭证明细核对。',evidence};
+  }
+  if(sid==='ALL'){
+    return {answer:'请在经营概览选一家店铺，或在问题里写出店铺名称。我会按运营和原币汇总该月利润。',
+      evidence:{lines:[],through:[]}};
+  }
+  const month=evidence.end??scope.month;
+  const detail=monthlyWarehouseDetail(snapshot,month,sid);
+  const owner=snapshot.workspace.products?.map(row=>row.operatorName).find(name=>name&&question.includes(name));
+  const owners=detail.owners.filter(row=>!owner||row.owner===owner).filter(row=>row.profit!=null||row.reportProfit!=null)
+    .sort((a,b)=>Math.abs(b.profit??b.reportProfit)-Math.abs(a.profit??a.reportProfit));
+  const lines=owners.slice(0,12).map(row=>row.owner+' · '+row.currency+' · '+[
+    row.profit!=null?'已知订单利润 '+row.profit.toFixed(2):null,
+    row.reportProfit!=null?'MSKU 报表毛利 '+row.reportProfit.toFixed(2):null,
+    row.missingProfit?'缺利润 '+row.missingProfit+' 条':null
+  ].filter(Boolean).join('，'));
+  return {answer:detail.shop+' '+month+' 运营利润'+(detail.fullOrderMonth?'（整月订单）':'（按已有快照）')+'。共同负责人单列，订单利润与报表毛利各自汇总。',
+    evidence:{lines:lines.length?lines:['这个范围暂无已知利润。'],
+      through:[detail.orderSource,...(owners.length>12?['其余运营可在月度仓储费明细中查看。']:[])]}};
+}
+
 export async function readWarehouseChatRequest(request) {
   if(!request.headers['content-type']?.startsWith('application/json'))throw Object.assign(new Error('请使用同源 JSON 请求'),{status:415});
   const chunks=[];

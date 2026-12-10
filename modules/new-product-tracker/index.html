@@ -646,7 +646,7 @@ function perfCalc(l,recs,vatPriceBasis){
   }
   const div=(a,b)=>has[a]&&has[b]&&S[b]>0?S[a]/S[b]:null;
   const reportedPrice=has.sales&&S.units>0;
-  const price=reportedPrice?S.sales/S.units:(num(l.econ.price)?l.econ.price:null);
+  const price=reportedPrice?S.sales/S.units:(num(l.econ.price)?l.econ.price:productReferencePrice(l));
   const complete=(key)=>recs.length>0&&recs.every(r=>num(r[key]));
   const cvr=window.trackerSourceMode?(complete('orders')&&complete('sessions')&&S.sessions>0?recs.reduce((n,r)=>n+r.orders,0)/S.sessions:null):div('units','sessions');
   const retRate=div('returns','units'),cpa=div('adSpend','adOrders'),acos=div('adSpend','adSales'),tacos=div('adSpend','sales'),adShare=div('adOrders','units');
@@ -717,10 +717,14 @@ function trackerQuery(l){
   return l.sid&&l.sku?new URLSearchParams({sid:l.sid,sku:l.sku,...(l.byAsin?{byAsin:'1'}:{}),...(l.asin?{asin:l.asin}:{})}).toString():'';
 }
 function productFor(l){return window.systemData?.products?.find(p=>p.id===l?.id||(p.sid===l?.sid&&p.sku===l?.sku&&(!l.asin||l.asin===p.asin)));}
+function productReferencePrice(l){
+  const price=productFor(l)?.price;
+  return num(price)&&!perfFieldIssue('price',price)?price:null;
+}
 function productEconDefaults(product){
   if(!product)return {};
   const {price,cogs,head,fba,commission}=product;
-  const costs={price,cogs,head,fba,commission:num(price)&&price>0&&num(commission)?100*commission/price:null};
+  const costs={cogs,head,fba,commission:num(price)&&price>0&&num(commission)?100*commission/price:null};
   return Object.fromEntries(Object.entries(costs).filter(([key,value])=>num(value)&&!perfFieldIssue(key,value)));
 }
 function norm(id,raw){
@@ -1414,7 +1418,7 @@ function inp(l,path,o){o=o||{};const v=getPath(l,path);
   return `<input class="in ${o.cls||''}" id="${fid(l,path)}" data-f="${path}"${locked?' readonly':''}${o.auto?' data-econ-auto':''}${o.kind?` data-kind="${o.kind}"`:''} type="${o.type||'text'}"${o.type==='number'?' step="any" inputmode="decimal"':''} value="${esc(v==null?'':v)}"${o.ph?` placeholder="${esc(o.ph)}"`:''}${o.label?` aria-label="${esc(o.label)}"`:''}>`;}
 function sel(l,path,opts,label,kind,trialPreview=false){const v=String(getPath(l,path));
   if(trackerReadOnly(l)&&!trialPreview)return readonlyValue(opts.find(([key])=>String(key)===v)?.[1],label);
-  return `<select class="in" id="${fid(l,path)}" data-f="${path}"${productFor(l)&&['sku','name','econ.cogs','econ.price','econ.head','econ.fba','econ.commission'].includes(path)?' readonly':''}${kind?` data-kind="${kind}"`:''}${label?` aria-label="${esc(label)}"`:''}>${opts.map(([k,t])=>`<option value="${esc(k)}"${String(k)===v?' selected':''}>${esc(t)}</option>`).join('')}</select>`;}
+  return `<select class="in" id="${fid(l,path)}" data-f="${path}"${productFor(l)&&['sku','name','econ.cogs','econ.head','econ.fba','econ.commission'].includes(path)?' readonly':''}${kind?` data-kind="${kind}"`:''}${label?` aria-label="${esc(label)}"`:''}>${opts.map(([k,t])=>`<option value="${esc(k)}"${String(k)===v?' selected':''}>${esc(t)}</option>`).join('')}</select>`;}
 const fact=(label,ctl)=>`<div class="fact"><span>${label}</span>${ctl}</div>`;
 const ent=o=>Object.entries(o);
 function rowForm(list,fields,btn){return `<form class="rowform" data-form="row" data-list="${list}">${fields}<button class="btn" type="submit">${btn||'添加'}</button></form>`;}
@@ -2143,8 +2147,10 @@ function perfTrialContext(l,c,recs){
   const summaryReturnRate=summaryRatio('returns');
   const orderCosts=Object.fromEntries((report?.modules?.trialCosts?.rows||[]).filter(([, ,code])=>code===currency).map(([key,amount,,units,total])=>[key,{amount,units,total}]));
   const recordedHead=shipAvgHead(l.id);
+  const referencePrice=productReferencePrice(l);
+  const periodPrice=useWeeklyMoney&&complete('sales')&&complete('units')&&c.S.units>0?c.S.sales/c.S.units:summaryRatio('sales');
   const defaults={
-    price:useWeeklyMoney&&complete('sales')&&complete('units')&&c.S.units>0?c.S.sales/c.S.units:summaryRatio('sales'),
+    price:referencePrice??periodPrice,
     cogs:orderCosts.cogs?.amount,head:recordedHead??orderCosts.head?.amount,fba:orderCosts.fba?.amount,
     trialAdSpend:periodValue('adSpend',true),trialUnits:periodValue('units'),trialAdOrders:periodValue('adOrders'),
     trialReturnRate:num(c.retRate)?c.retRate*100:num(summaryReturnRate)?summaryReturnRate*100:null
@@ -2157,7 +2163,8 @@ function perfTrialContext(l,c,recs){
     values[key]=num(value)&&!perfFieldIssue(key,value)?value:null;
     if(values[key]==null)continue;
     const cost=orderCosts[key];
-    if(key==='head'&&num(recordedHead))auto[key]='货件均值';
+    if(key==='price'&&referencePrice!=null)auto[key]='共享商品';
+    else if(key==='head'&&num(recordedHead))auto[key]='货件均值';
     else if(cost)auto[key]='领星订单 '+cost.units+'/'+cost.total+' 件';
     else auto[key]=window.trackerSourceMode?'领星周期':'周期参考';
   }
@@ -2385,7 +2392,7 @@ function perfView(l,editorsOnly=false,previewOnly=false){
     wf+=`<div class="wf">${rows.map(([n,a,b,v,col,cls])=>`<div class="wf-r ${cls}"><span>${n}</span><span class="b"><i style="left:${pos(Math.min(a,b)).toFixed(1)}%;width:${Math.max(0.5,Math.abs(pos(b)-pos(a))).toFixed(1)}%;background:${col};opacity:${col==='var(--bad)'&&!cls?.6:1}"></i></span><span class="v ${v<0&&cls?'neg':''}">${v<0?'-':''}${money2(Math.abs(v))}</span></div>`).join('')}</div>
     ${ue.vatRate>0?`<p class="hint" data-trial-vat>每件含税价 ${money2(ue.netPrice+ue.vat)} · 销项 VAT ${money2(ue.vat)} · 未税收入 ${money2(ue.netPrice)}。净利率和目标利润按未税收入计算。</p>`:''}
     <p class="note">右侧试算广告：CPA ${money2(linked.cpa)} · 试算 TACoS ${pct(trial.c.tacos)}。${linked.perAd==null?'广告花费或销售件数待补齐，暂不扣广告成本。':'图中仅扣除一次「广告花费 ÷ 全部销售件数」，不是再扣一次 CPA。'} 目标净利率 ${pct(linked.target)}；目标利润 / 件 ${money2(linked.targetProfit)}。</p>
-    <p class="hint">${trial.values.trialReturnRate==null?'退货率空白，当前按 0% 试算。':''}单件试算售价取${num(e.price)?'上方输入值':'所选周期实际均价'}；左侧分析与此处采用相同试算售价，顶部经营汇总仍按所选周期实际均价计算。 退货件按退回佣金 80%、FBA 配送费不退、不可再售部分损失采购成本和头程来算。${ue.missing.length?`<span style="color:var(--warn)">还没填：${ue.missing.join('、')}，结果会偏高。</span>`:''}</p>`;
+    <p class="hint">${trial.values.trialReturnRate==null?'退货率空白，当前按 0% 试算。':''}单件试算售价取${num(e.price)?'上方输入值':trial.auto.price==='共享商品'?'共享商品参考售价':'所选周期实际均价'}；左侧分析与此处采用相同试算售价，顶部经营汇总仍按所选周期实际均价计算。 退货件按退回佣金 80%、FBA 配送费不退、不可再售部分损失采购成本和头程来算。${ue.missing.length?`<span style="color:var(--warn)">还没填：${ue.missing.join('、')}，结果会偏高。</span>`:''}</p>`;
   }
   if(trialUE&&num(e.targetMargin)&&e.targetMargin/100>trialUE.unit/trialUE.netPrice)wf+='<p class="note" role="status">经营提醒：目标净利率高于当前单件广告前利润率；按当前售价、成本及退货率，即使不投广告也无法达到。请调整售价、成本或目标。此提醒不阻止保存，也不隐藏亏损。</p>';
   if(econIssue)wf='<p class="note" role="alert">'+esc(econIssue)+'；图表继续显示预览，异常比例暂按 0–100% 边界值计算，异常金额暂按 0（售价用实际均价）；异常值未保存。当前图示不可再售比例 '+trialEcon.unsellable+'%。</p>'+wf;
@@ -2408,6 +2415,7 @@ function perfView(l,editorsOnly=false,previewOnly=false){
         const value=autoVat?vatDefault:auto?Number(reference.toFixed(2)):reference;
         const inputLink={...l,econ:{...e,[k]:value}};
         const field=inp(inputLink,'econ.'+k,{type:'number',kind:'num',label,auto,trialPreview}).replace(' step="any"',' min="0" max="'+(percent?'100':['trialUnits','trialAdOrders'].includes(k)?'100000000':PERF_UNIT_AMOUNT_MAX)+'" aria-describedby="'+(k==='unsellable'?'perf-unsellable-help':'perf-econ-help')+'" step="'+(['trialUnits','trialAdOrders'].includes(k)?'1':'any')+'"');
+        if(k==='price')return fact(label+(source?'<small class="trial-source">'+source+'</small>':''),field+'<span class="hint">清空后恢复参考售价。</span>');
         if(k==='trialAdSpend'){
           const mode={...l,econ:{...e,trialAdSpendMode:adMode}};
           const control=sel(mode,'econ.trialAdSpendMode',[['total','直接填广告总额'],['cpa','按广告单均成本计算']],'广告花费计算方式',undefined,trialPreview);

@@ -378,6 +378,46 @@ try{
   assert.deepEqual(publishedWrites,[]);
   await published.close();
 
+  const sharedPrice=await browser.newContext();
+  const product={sid:'1',sku:'QA',asin:'B012345678',site:'UK',name:'商品参考价测试',price:25.99,currency:'GBP'};
+  const pricedReport={...publishedReport,metrics:{...publishedReport.metrics,currency:'£',sales:25.99}};
+  await sharedPrice.addInitScript(({key,master,product,pricedReport})=>{
+    window.systemData={...master,trackerScoped:false,products:[product]};window.trackerSourceMode='live';
+    const econ={cogs:4,head:0,fba:2,commission:0,trialAdSpend:0,trialReturnRate:0};
+    if(!localStorage.getItem(key))localStorage.setItem(key,JSON.stringify({'links/link':{...product,econ,lingxingUpdate:pricedReport}}));
+  },{key,master,product,pricedReport});
+  await sharedPrice.route('**/*',route=>new URL(route.request().url()).pathname==='/board'?
+    route.fulfill({contentType:'text/html; charset=utf-8',body:pageHtml}):route.abort());
+  const trialPage=await sharedPrice.newPage();
+  trialPage.on('pageerror',error=>errors.push(error.message));
+  await trialPage.goto(url);
+  const operatingTab=trialPage.locator('nav [data-act=view][data-v="perf"]');
+  await operatingTab.click();
+  const price=trialPage.getByRole('spinbutton',{name:'售价（单件试算）',exact:true});
+  assert.equal(await price.inputValue(),'25.99');
+  assert.equal(await price.isEditable(),true);
+  const actual=trialPage.locator('[data-perf-kpis]');
+  const originalActual=await actual.innerText();
+  await price.fill('31.20');
+  assert.match(await trialPage.locator('[data-trial-vat]').innerText(),/销项 VAT GBP 5\.20 · 未税收入 GBP 26\.00/);
+  assert.match(await trialPage.locator('[data-perf-batch]').innerText(),/未税销售额（退货前）\s+GBP 78\.00/);
+  assert.match(await trialPage.locator('[data-perf-batch]').innerText(),/试算净利润\s+GBP 60\.00/);
+  await price.press('Tab');
+  await trialPage.waitForFunction(key=>JSON.parse(localStorage.getItem(key))['links/link'].econ?.price===31.2,key);
+  await trialPage.reload();
+  await operatingTab.click();
+  assert.equal(await price.inputValue(),'31.2');
+  assert.equal(await actual.innerText(),originalActual);
+  await price.fill('');
+  await price.press('Tab');
+  await trialPage.waitForFunction(key=>JSON.parse(localStorage.getItem(key))['links/link'].econ?.price===null,key);
+  await trialPage.waitForFunction(()=>document.querySelector('[data-f="econ.price"]')?.value==='25.99');
+  await price.fill('29.99');
+  await price.press('Tab');
+  await trialPage.waitForFunction(key=>JSON.parse(localStorage.getItem(key))['links/link'].econ?.price===29.99,key);
+  assert.equal(await actual.innerText(),originalActual);
+  await sharedPrice.close();
+
   assert.deepEqual(errors,[]);
   console.log('Chrome 已验证单件和整批试算、输入校验、键盘焦点、VAT 与领星快照联动，以及新品跟踪的各 Tab。');
 }finally{await browser.close();}

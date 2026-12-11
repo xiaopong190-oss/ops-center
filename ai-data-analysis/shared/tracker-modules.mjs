@@ -1,3 +1,5 @@
+import {loadTrackerKeywordPeriods,trackerAdRows} from './tracker-keyword-tracking.mjs';
+
 // Each query is restricted to the operator's shop and resolved product.
 async function pages(call,tool,args,kind){
   const result=[];
@@ -68,10 +70,19 @@ async function loadTrialCosts(call,{sid,asin,msku,byAsin,start,end,currency}){
   return Object.entries(fees).filter(([,fee])=>fee.units>0).map(([key,{amount,units}])=>[key,amount/units,currency,units,orderUnits]);
 }
 
-export async function loadTrackerModules(call,{sid,asin,msku,byAsin,start,end,currency}){
+export async function loadTrackerModules(call,scope,read){
+  const {sid,asin,msku,byAsin,start,end,currency}=scope;
   const field=byAsin?'asin':'msku',value=byAsin?asin:msku;
   let accountsRequest;
   const adAccounts=()=>accountsRequest??=call('ad_auth_shops',{});
+  const productReads=new Map();
+  const productAds=(profile,from=start,to=end)=>{
+    const key=JSON.stringify([profile,from,to]);
+    if(!productReads.has(key))productReads.set(key,trackerAdRows(call,'ad_campaign_product_report',profile,{
+      profile_id:Number(profile),search_text:value,report_date:from+' - '+to
+    }));
+    return productReads.get(key);
+  };
   const subjects={};
   function load(key,fn){
     return async()=>{
@@ -179,24 +190,17 @@ export async function loadTrackerModules(call,{sid,asin,msku,byAsin,start,end,cu
       if(!Array.isArray(accounts))throw Error('广告账户未返回');
       const totals=new Map();
       for(const account of accounts.filter(a=>String(a.sid)===sid)){
-        const profile=Number(account.profile_id);
-        if(!Number.isSafeInteger(profile))throw Error('广告账户标识无效');
-        for(let page=1;;page++){
-          const report=await call('ad_campaign_product_report',{profile_id:profile,search_text:value,report_date:start+' - '+end,page,length:100});
-          const rows=report.data;
-          if(!Array.isArray(rows))throw Error('广告商品明细未返回');
-          for(const r of rows){
-            if(String(r.profile_id)!==String(profile)||r[byAsin?'asin':'sku']!==value)continue;
-            const key=profile+'/'+r.campaign_id;
-            if(!totals.has(key))totals.set(key,[r.campaign_name||r.campaign_id,0,0,0,0]);
-            const agg=totals.get(key);
-            for(const [i,f] of ['spends','sales','clicks','impressions'].entries()){
-              if(r[f]==null||r[f]===''||!Number.isFinite(Number(r[f])))agg[i+1]=null;
-              else if(agg[i+1]!=null)agg[i+1]+=Number(r[f]);
-            }
+        const profile=String(account.profile_id);
+        if(!/^\d+$/.test(profile)||!Number.isSafeInteger(Number(profile)))throw Error('广告账户标识无效');
+        for(const r of await productAds(profile)){
+          if(r[byAsin?'asin':'sku']!==value)continue;
+          const key=profile+'/'+r.campaign_id;
+          if(!totals.has(key))totals.set(key,[r.campaign_name||r.campaign_id,0,0,0,0]);
+          const agg=totals.get(key);
+          for(const [i,f] of ['spends','sales','clicks','impressions'].entries()){
+            if(r[f]==null||r[f]===''||!Number.isFinite(Number(r[f])))agg[i+1]=null;
+            else if(agg[i+1]!=null)agg[i+1]+=Number(r[f]);
           }
-          if(rows.length<100||page*100>=Number(report.recordsFiltered))break;
-          if(page>=100)throw Error('广告商品分页未完成');
         }
       }
       return [...totals.values()].sort((a,b)=>b[1]-a[1]).slice(0,50);
@@ -240,6 +244,14 @@ export async function loadTrackerModules(call,{sid,asin,msku,byAsin,start,end,cu
     while(jobs.length)await jobs.shift()();
   }
   await Promise.all([worker(),worker(),worker()]);
+  // The cycle table shares product discovery with the existing campaign panel.
+  const keywordStart=scope.keywordStart||start;
+  const earlierEnd=new Date(Date.parse(start)-86400000).toISOString().slice(0,10);
+  const keywordAds=keywordStart===start?productAds:async profile=>{
+    const parts=await Promise.all([productAds(profile),productAds(profile,keywordStart,earlierEnd)]);
+    return parts.flat();
+  };
+  const keywordTracking=loadTrackerKeywordPeriods(call,{...scope,start:keywordStart},adAccounts,keywordAds,read);
   // The posted-date fees and order-date costs use the same provider tool.
   const rows=[],errors=[];
   for(const costCurrency of new Set([currency,'CNY'].filter(code=>/^[A-Z]{3}$/.test(code||'')))){
@@ -249,5 +261,6 @@ export async function loadTrackerModules(call,{sid,asin,msku,byAsin,start,end,cu
     }catch(error){errors.push(costCurrency+' '+error.message);}
   }
   subjects.trialCosts={rows,...(errors.length?{error:errors.join(' · ')}:{})};
+  subjects.keywordTracking=await keywordTracking;
   return subjects;
 }

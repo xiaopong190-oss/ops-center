@@ -1,4 +1,4 @@
-import {trackerTrendFacts,trendPrompt,parseTrendFindings,trendSignals} from './tracker-trends.mjs';
+import {trackerTrendFacts,trendPrompt,parseTrendFindings,trendSignals,trackerKeywordTrend,keywordReviewPrompt,parseKeywordReview} from './tracker-trends.mjs';
 
 const day=86_400_000,week=7*day;
 const iso=ms=>new Date(ms).toISOString().slice(0,10);
@@ -8,7 +8,7 @@ const defaultThreshold=0.3;
 const rate=f=>f?.baseline>0&&f.change!=null?f.change/f.baseline:null;
 
 function closedWeeks(snapshot){
-  const end=Date.parse(snapshot.to)-day,start=Date.parse(snapshot.from);
+  const end=Date.parse(snapshot.to)-(snapshot.closedThrough===snapshot.to?0:day),start=Date.parse(snapshot.from);
   if(!Number.isFinite(end)||!Number.isFinite(start)||end<start||end-start>91*day)return [];
   const rows=new Map((snapshot.modules?.daily?.rows||[]).map(row=>[row.date,row.order_items]));
   const weekday=new Date(end).getUTCDay();
@@ -92,7 +92,7 @@ function buildAlerts(data,evolution){
 }
 
 function closedTrendData(snapshot){
-  const to=iso(Date.parse(snapshot.to)-day);
+  const to=snapshot.closedThrough===snapshot.to?snapshot.to:iso(Date.parse(snapshot.to)-day);
   const window={...snapshot,to};
   const data=trackerTrendFacts(window);
   for(const rank of data.rankSeries){
@@ -112,7 +112,8 @@ export function summarizeTrackerCycle(snapshot,previous,generatedAt){
   const {data,to}=closedTrendData(snapshot);
   const evolution=evolveTrackerThreshold(previous?.evolution,snapshot);
   const alerts=buildAlerts(data,evolution),findings=trendSignals(data),prompt=trendPrompt(data);
-  const signature=JSON.stringify([evolution.version,data.comparison,prompt?.facts]);
+  const keywords=snapshot.modules?.keywordTracking?.version===3?keywordReviewPrompt(trackerKeywordTrend(snapshot)):null;
+  const signature=JSON.stringify([evolution.version,data.comparison,prompt?.facts,keywords?.facts]);
   const reused=previous?.signature===signature&&previous.model?.status==='ready';
   const model=reused?previous.model:prompt?{status:'queued'}:{status:'insufficient'};
   const coverage=data.facts.filter(fact=>fact.change!=null).length;
@@ -129,7 +130,17 @@ export async function addTrackerModelSummary(snapshot,generate){
   try{
     const response=await generate(prompt.input+'\n本任务只提供解读与核查步骤，告警优先级已由业务规则计算。');
     if(!response)return {status:'unconfigured'};
-    return {status:'ready',findings:parseTrendFindings(response.text,prompt.facts)};
+    const model={status:'ready',findings:parseTrendFindings(response.text,prompt.facts)};
+    const keywordData=snapshot.modules?.keywordTracking?.version===3?trackerKeywordTrend(snapshot):null;
+    const keywordPrompt=keywordData&&keywordReviewPrompt(keywordData);
+    if(keywordPrompt){
+      try{
+        const review=await generate(keywordPrompt.input);
+        if(review)model.keywordReview={category:keywordData.category,rankUpdatedAt:snapshot.modules.keywordTracking?.xiyouUpdatedAt??null,
+          findings:parseKeywordReview(review.text,keywordPrompt.facts)};
+      }catch{}
+    }
+    return model;
   }catch{return {status:'failed'};}
 }
 

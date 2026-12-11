@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {createTrackerSchedule,trackerWindows} from './tracker-schedule.mjs';
+import {createTrackerSchedule,trackerWindows,trackerDailyWindow,trackerMarket,trackerMarketDay} from './tracker-schedule.mjs';
 import {summarizeTrackerCycle} from '../tracker-intelligence.mjs';
 
 const first=Date.parse('2026-12-02T21:30:00Z'),second=Date.parse('2026-12-03T08:30:00Z');
@@ -12,6 +12,34 @@ test('北京时间 05:30 和 16:30 跨天对齐，不受服务主机时区影响
   assert.deepEqual(trackerWindows(first),{latest:first,next:second});
   assert.equal(trackerWindows(second-1).latest,first);
   assert.deepEqual(trackerWindows(second),{latest:second,next:first+86_400_000});
+});
+
+test('指定 UK 和 US 两款每天只取一个已结束站点日，自定义历史和重启不影响任务',async()=>{
+  const wsc={...link,id:'uk',sku:'WSC01',asin:'B0HHNCKGZW',marketDaily:'UK'};
+  const fb={...link,id:'us',sku:'FB100',asin:'B0GH78L65N',marketDaily:'US'};
+  const preWindow=Date.parse('2026-12-03T04:00:00Z');
+  assert.equal(trackerMarket(wsc,{site:'UK'}),'UK');
+  assert.equal(trackerMarket(fb,{site:'UK'}),null);
+  assert.equal(trackerMarketDay(preWindow,'UK'),'2026-12-02');
+  assert.equal(trackerMarketDay(preWindow,'US'),'2026-12-01');
+  assert.equal(trackerDailyWindow(preWindow).next,second);
+  let clock=preWindow,stored;
+  const calls=[];
+  const open=()=>createTrackerSchedule({now:()=>clock,load:()=>stored,save:value=>{stored=structuredClone(value);},
+    collect:async(query,previous)=>{
+      calls.push({market:query.marketDaily,to:query.to,range:query.range,previous:previous?.closedThrough});
+      return {syncedAt:new Date(clock).toISOString(),closedThrough:query.to};
+    }});
+  let app=open();
+  await app.configure('shared',[wsc,fb],true);await app.tick();
+  assert.deepEqual(calls,[{market:'UK',to:'2026-12-01',range:'4w',previous:undefined},{market:'US',to:'2026-12-01',range:'4w',previous:undefined}]);
+  app=open();clock=second-1;
+  await app.configure('shared',[{...wsc,range:'custom',from:'2026-09-01',to:'2026-09-08'},fb],true);
+  await app.tick();assert.equal(calls.length,2);
+  clock=second;await app.tick();await app.tick();
+  assert.deepEqual(calls.slice(2),[{market:'UK',to:'2026-12-02',range:'4w',previous:'2026-12-01'},{market:'US',to:'2026-12-02',range:'4w',previous:'2026-12-01'}]);
+  const result=await app.configure('shared',[wsc,fb],true);
+  assert.deepEqual(result.map(row=>[row.market,row.closedThrough,row.next]),[['UK','2026-12-02','2026-12-04T08:30:00.000Z'],['US','2026-12-02','2026-12-04T08:30:00.000Z']]);
 });
 
 test('失败后每隔十分钟重试，跨进程恢复，保留上次完整结果并在成功后停止重试',async()=>{

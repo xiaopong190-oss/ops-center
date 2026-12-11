@@ -5,11 +5,11 @@ import {summarizeTrackerCycle} from '../../ai-data-analysis/tracker-intelligence
 
 const {chromium}=createRequire(import.meta.url)(process.env.PLAYWRIGHT_PATH||'playwright');
 const pageHtml=readFileSync(new URL('./index.html',import.meta.url),'utf8');
-const browser=await chromium.launch({channel:'chrome',headless:true});
+const browser=await chromium.launch({channel:process.env.BROWSER_CHANNEL||'chrome',headless:true});
 try{
   const context=await browser.newContext(),page=await context.newPage();
   page.setDefaultTimeout(8000);
-  const errors=[],reads=[],modelReads=[];
+  const errors=[],reads=[],modelReads=[],keywordReads=[];
   let scheduledReport,diagnosis;
   page.on('pageerror',error=>errors.push(error.message));
   const master={mode:'live',trackerScoped:true,dataset:'qa',shops:[{sid:'1',name:'QA',site:'UK'}],operatorNames:['运营甲']};
@@ -20,7 +20,7 @@ try{
     if(!localStorage.getItem('xp-view'))localStorage.setItem('xp-view','overview');
   },{key,master});
   const dailyRows=(from,to)=>Array.from({length:1+(Date.parse(to)-Date.parse(from))/86400000},(_,i)=>({
-    date:new Date(Date.parse(from)+i*86400000).toISOString().slice(0,10),order_items:2,sessions_total:10,spend:2+i,
+    date:new Date(Date.parse(from)+i*86400000).toISOString().slice(0,10),order_items:2,volume:2,sessions_total:10,spend:2+i,return_goods_count:0,
     amount:20,nature_order_items:1,ad_order_quantity:1,ad_sales_amount:10,clicks:5,impressions:100,
     bsr:[{level:'major',category:'Home',rank:1000-i},{level:'minor',category:'Kettles',rank:50-i}]}));
   const report=(from='2026-11-06',to='2026-12-03')=>({from,to,syncedAt:new Date().toISOString(),hours:[
@@ -29,13 +29,24 @@ try{
     metrics:{report:{},asin:'B012345678',orders:2,units:3,sessions:10,sales:20,currency:'$',resolvedSku:'QA'},
     trialMetrics:{currency:'CNY',sales:300,units:3,adSpend:123.4567,adOrders:5,returns:1},modules:{
       listingOwners:{rows:['运营甲']},campaignBudgets:{rows:[{key:'1/2',name:'QA 广告',base:10}]},daily:{rows:dailyRows(from,to)},weekly:{rows:[]},
-      shipments:{rows:[['FBA-QA','SHIPPED','LAX','QA',3,0],['FBA-CANCELLED','CANCELLED','LAX','QA',1,0]]}}});
+      shipments:{rows:[['FBA-QA','SHIPPED','LAX','QA',3,0],['FBA-CANCELLED','CANCELLED','LAX','QA',1,0]]},
+      dispatch:{rows:[['SHIP-1','FBA-QA','TRACK-1','发货']]},logs:{rows:[['2026-11-20','上新'],['2026-11-23','更新']]},
+      reviews:{rows:[['2026-11-23',5,'Great','Good'],['2026-11-22',2,'Review','Issue']]},
+      warehouses:{rows:[['FBA',30,20,5,5,200,'GBP']]},stockAge:{rows:[['FBA',20,0,0,0,0,20]]},
+      campaigns:{rows:[['QA 广告',10,20,30,300]]},keywords:{rows:[['tracked term',2,12,3,50]]},
+      fees:{rows:[['平台费',-6,'GBP',1,1]]},settlement:{rows:[['2026-11-23',4,25]]},afterSales:{rows:[['ORDER-1','QA','退货',1,'原因','2026-11-24']]}}});
   await context.route('**/*',async route=>{
     const url=new URL(route.request().url());
     if(['/tracker-trends.mjs','/tracker-intelligence.mjs'].includes(url.pathname))return route.fulfill({contentType:'text/javascript',body:readFileSync(new URL('../../ai-data-analysis'+url.pathname,import.meta.url),'utf8')});
     if(url.pathname==='/api/llm/responses'){
       assert.equal(route.request().method(),'POST');
-      modelReads.push(route.request().postDataJSON().input);
+      const input=route.request().postDataJSON().input;
+      if(input.includes('convertingTerms')){
+        keywordReads.push(input);
+        return route.fulfill({json:{model:'qa',text:JSON.stringify({findings:[
+          {topic:'sales',insight:'出单搜索词和类目排名同向变化',action:'复查领先日期的流量',evidence:['sales-0-0']}]})}});
+      }
+      modelReads.push(input);
       return route.fulfill({json:{model:'qa',text:JSON.stringify({findings:[
         {topic:'ads',insight:'广告花费增加，核对流量与转化',action:'查看广告活动',evidence:['spend','cvr']},
         {topic:'bsr',insight:'同类目排名前进',action:'核查排名靠前日期的订单',evidence:['rank1']}
@@ -47,7 +58,7 @@ try{
       assert.ok(links.every(x=>x.sid==='1'&&(x.id==='link'||x.asin==='B098765432')));
       return route.fulfill({json:{links:links.map(({id,range,since})=>({id,next:range==='custom'?null:'2026-12-03T08:40:00Z',
         error:range==='4w'&&!scheduledReport?'日报未更新':'',
-        report:range==='4w'&&scheduledReport?.syncedAt!==since?scheduledReport:null,
+        report:id==='link'&&range==='4w'&&scheduledReport?.syncedAt!==since?scheduledReport:null,
         diagnosis:range==='4w'?diagnosis:null}))}});
     }
     assert.equal(route.request().method(),'GET');
@@ -61,6 +72,12 @@ try{
   });
   const view=v=>page.locator('nav [data-act=view][data-v="'+v+'"]').click();
   const doc=()=>page.evaluate(key=>JSON.parse(localStorage.getItem(key))['links/link'],key);
+  const header=(table,name)=>table.getByRole('columnheader',{name,exact:true}).getByRole('button');
+  const checkSortHeaders=()=>page.locator('#app').evaluate(app=>[...app.querySelectorAll('table,[role=table]')].every(table=>{
+    const heads=table.tHead?[...table.tHead.querySelectorAll('th')]:[...table.querySelectorAll('[role=columnheader]')];
+    return heads.every(head=>Boolean(head.querySelector('.tracker-sort'))===
+      Boolean(head.textContent.trim()&&!head.hasAttribute('data-sort-ignore')&&head.getAttribute('scope')!=='colgroup'&&!(head.colSpan>1)));
+  }));
   const url='http://127.0.0.1:4194/board';
   await page.goto(url);
   await page.getByRole('heading',{name:'新品经营大盘',exact:true}).waitFor();
@@ -74,7 +91,20 @@ try{
   await page.getByText(/下次重试.*16:40.*日报未更新/).waitFor();
   await view('perf');
   scheduledReport=report();
+  scheduledReport.modules.keywordTracking={version:3,currency:'CNY',excludedGroups:0,naturalRankStatus:'ok',rows:[
+    {from:'2026-11-30',to:'2026-12-03',searches:[{text:'converting product term',naturalRank:15,rankDate:'2026-12-03',abaRank:5015,orders:4,impressions:300,clicks:20,spend:10,sales:50}],
+      exact:[{text:'precise product target',orders:0,impressions:25,clicks:2,spend:1,sales:0}]},
+    {from:'2026-11-23',to:'2026-11-29',searches:[{text:'prior week term',orders:2,impressions:40,clicks:6,spend:2,sales:18}],exact:[],exactIncomplete:true}
+  ]};
+  scheduledReport.modules.keywordTracking.daily=scheduledReport.modules.daily.rows.slice(-14).map((row,index)=>{
+    const orders=index%4;row.nature_order_items=orders+1;row.bsr[0].rank=1100-orders*9;
+    return {from:row.date,to:row.date,searches:[{text:'converting product term',orders,impressions:30+index,clicks:7,
+      naturalRank:30-orders,rankDate:row.date,naturalRankSource:'xiyou'},
+      ...(index===13?[{text:'second converting term',orders:2,impressions:12,clicks:4,naturalRank:55,rankDate:row.date,naturalRankSource:'xiyou'}]:[])],
+      exact:index===13?[{text:'precise product target',orders:0,impressions:25,clicks:2}]:[]};
+  });
   scheduledReport.modules.daily.rows.forEach((row,index)=>{row.order_items=index<20?9:2;row.sessions_total=index<20?40:20;});
+  scheduledReport.modules.dailyCny={rows:scheduledReport.modules.daily.rows.map(({date})=>({date,amount:200,spend:-5,ad_sales_amount:60}))};
   scheduledReport.metrics.orders=scheduledReport.modules.daily.rows.reduce((total,row)=>total+row.order_items,0);
   scheduledReport.metrics.sessions=scheduledReport.modules.daily.rows.reduce((total,row)=>total+row.sessions_total,0);
   diagnosis={...summarizeTrackerCycle(scheduledReport,null,scheduledReport.syncedAt),model:{status:'unconfigured'}};
@@ -87,6 +117,93 @@ try{
   await board.locator('article.trend-p1').getByText('访客明显减少').waitFor();
   assert.equal(await board.locator('article.trend-p0').evaluate(e=>getComputedStyle(e).getPropertyValue('--priority').trim()),'#ff636f');
   assert.equal(modelReads.length,0);
+  const keywords=page.getByRole('region',{name:'关键词周期跟踪'});
+  assert.equal(await keywords.count(),0);
+  assert.deepEqual((await page.locator('nav[data-ui-tabs] button').allTextContents()).slice(-2),['经营数据','关键词跟踪']);
+  await view('keyword');
+  await keywords.getByRole('table',{name:'关键词周期概览'}).waitFor();
+  const keywordDaily=keywords.getByRole('table',{name:'关键词每日变化'});
+  await keywordDaily.waitFor();
+  assert.equal(await keywordDaily.locator('tbody tr').count(),14);
+  const termSelector=keywords.getByRole('combobox',{name:'跟踪关键词'});
+  const lastKeywordRow=keywordDaily.getByRole('row',{name:/^2026-12-03/});
+  const lastKeywordCells=()=>lastKeywordRow.getByRole('cell').allTextContents();
+  await keywords.getByRole('heading',{name:'关键词每日表现 · converting product term'}).waitFor();
+  assert.deepEqual((await lastKeywordCells()).slice(0,5),['43+1','7持平','1+1','14.29%+14.29 个百分点','29西柚前进 1 名']);
+  const recent=days=>keywords.getByRole('button',{name:`最近 ${days} 天`,exact:true});
+  for(const [days,first,count] of [[7,'2026-11-27',7],[14,'2026-11-20',14],[30,'2026-11-20',14]]){
+    await recent(days).click();
+    assert.equal(await recent(days).getAttribute('aria-pressed'),'true');
+    assert.equal(await keywordDaily.locator('tbody tr').count(),count);
+    assert.equal(await keywordDaily.getByRole('rowheader').last().textContent(),first);
+  }
+  await keywords.getByText('2026-11-04 至 2026-12-03 · 已同步 14 天，其余日期待同步',{exact:true}).waitFor();
+  await recent(7).click();
+  await keywords.getByRole('button',{name:'放大 SP 点击趋势'}).click();
+  const recentChart=page.getByRole('dialog',{name:'SP 点击趋势'});
+  assert.equal(await recentChart.getByRole('slider',{name:'查看日期'}).getAttribute('max'),'6');
+  await recentChart.getByRole('button',{name:'关闭',exact:true}).click();
+  await keywords.getByRole('button',{name:'全部已同步日'}).click();
+  assert.ok(await checkSortHeaders());
+  const naturalHeader=keywordDaily.getByRole('columnheader',{name:'关键词自然排名',exact:true});
+  const rankValues=()=>keywordDaily.locator('tbody tr td:nth-child(6)').evaluateAll(cells=>cells.map(cell=>cell.dataset.sortValue));
+  await header(keywordDaily,'关键词自然排名').click();
+  assert.equal(await naturalHeader.getAttribute('aria-sort'),'ascending');
+  assert.equal((await rankValues())[0],'27');
+  await header(keywordDaily,'关键词自然排名').press('Enter');
+  assert.equal(await naturalHeader.getAttribute('aria-sort'),'descending');
+  assert.equal((await rankValues())[0],'30');
+  const linkValues=(await lastKeywordCells()).slice(-3);
+  await termSelector.selectOption({label:'second converting term'});
+  assert.equal(await naturalHeader.getAttribute('aria-sort'),'descending');
+  assert.equal((await rankValues())[0],'55');
+  assert.equal((await rankValues()).at(-1),'');
+  assert.deepEqual((await lastKeywordCells()).slice(0,5),['12','4','2','50.00%','55西柚']);
+  assert.deepEqual((await lastKeywordCells()).slice(-3),linkValues);
+  assert.equal(await keywordDaily.getByRole('row',{name:/^2026-12-02/}).getByRole('cell').first().textContent(),'—');
+  await termSelector.selectOption({label:'全部出单搜索词汇总'});
+  assert.equal(await keywordDaily.getByRole('columnheader',{name:'关键词自然排名'}).count(),0);
+  assert.equal((await lastKeywordCells())[1],'11+4');
+  await keywords.getByRole('button',{name:'查看 precise product target 每日表现'}).click();
+  await keywords.getByRole('heading',{name:'关键词每日表现 · precise product target'}).waitFor();
+  assert.deepEqual((await lastKeywordCells()).slice(0,5),['25','2','0','0.00%','—']);
+  assert.deepEqual((await lastKeywordCells()).slice(-3),linkValues);
+  await keywords.getByRole('button',{name:'查看 converting product term 每日表现'}).click();
+  assert.equal(await termSelector.inputValue(),'converting product term');
+  await keywords.getByRole('img',{name:'关键词自然排名趋势'}).waitFor();
+  const zoom=keywords.getByRole('button',{name:'放大 SP 点击趋势'});
+  const compactWidth=(await keywords.getByRole('img',{name:'SP 点击趋势'}).boundingBox()).width;
+  await zoom.click();
+  const largeChart=page.getByRole('dialog',{name:'SP 点击趋势'});
+  await largeChart.waitFor();
+  assert.ok((await largeChart.getByRole('img').boundingBox()).width>compactWidth);
+  await largeChart.getByText(/converting product term/).waitFor();
+  const chartDate=largeChart.getByRole('slider',{name:'查看日期'});
+  assert.equal(await chartDate.getAttribute('aria-valuetext'),'2026-12-03 · 7');
+  await chartDate.press('Home');
+  assert.equal(await chartDate.getAttribute('aria-valuetext'),'2026-11-20 · 7');
+  await chartDate.press('Escape');
+  await largeChart.waitFor({state:'hidden'});
+  assert.ok(await zoom.evaluate(button=>button===document.activeElement));
+  await keywords.getByRole('button',{name:'生成 AI 判断'}).click();
+  await keywords.getByText('出单搜索词和类目排名同向变化',{exact:true}).waitFor();
+  assert.equal(keywordReads.length,1);
+  assert.deepEqual(await keywords.getByRole('table',{name:'出单搜索词明细'}).locator('tbody tr td').allTextContents(),['152026-12-03','5,015','300','20','4','20.00%','10.00','50.00']);
+  assert.deepEqual(await keywords.getByRole('table',{name:'精确投放词明细'}).locator('tbody tr td').allTextContents(),['—','—','25','2','0','0.00%','1.00','0.00']);
+  await keywords.getByRole('button',{name:'2026-11-23 至 2026-11-29'}).click();
+  assert.equal(await keywordDaily.locator('tbody tr').count(),7);
+  await zoom.press('Enter');
+  await largeChart.waitFor();
+  assert.equal(await chartDate.getAttribute('max'),'6');
+  await largeChart.getByRole('button',{name:'关闭',exact:true}).click();
+  await largeChart.waitFor({state:'hidden'});
+  assert.equal(await keywords.getByRole('table',{name:'出单搜索词明细'}).getByRole('rowheader',{name:'prior week term'}).count(),1);
+  assert.equal(await keywords.getByText('这期暂无可核对的数据。',{exact:true}).count(),1);
+  await keywords.getByRole('button',{name:'查看 prior week term 每日表现'}).click();
+  await keywords.getByText(/所选关键词在这段日期暂无逐日记录/).waitFor();
+  assert.equal(await keywordDaily.locator('tbody tr').count(),7);
+  assert.equal(reads.length,0);
+  await view('perf');
   await page.getByRole('heading',{name:'分时表现'}).waitFor();
   const hourTable=page.getByRole('table',{name:'分时表现',exact:true});
   await hourTable.waitFor();
@@ -96,6 +213,23 @@ try{
   assert.deepEqual(await hourTable.locator('tbody tr').nth(1).getByRole('cell').allTextContents(),['0','0','0.00']);
   assert.deepEqual(await hourTable.locator('tbody tr.hourly-peak th').allTextContents(),['08:00–09:00高峰','17:00–18:00高峰']);
   assert.equal(await hourTable.getByRole('rowheader',{name:'23:00–24:00'}).count(),1);
+  const perfHourZone=page.getByRole('region',{name:'经营分时表现'}).getByRole('combobox',{name:'时区',exact:true});
+  await perfHourZone.selectOption('shanghai');
+  const shanghaiPeak=hourTable.getByRole('row',{name:/^16:00–17:00/});
+  assert.deepEqual(await shanghaiPeak.getByRole('cell').allTextContents(),['2','3','20.00']);
+  assert.deepEqual(await hourTable.locator('tbody tr.hourly-peak th').allTextContents(),['01:00–02:00高峰','16:00–17:00高峰']);
+  await view('360');
+  const overviewZone=page.locator('.overview-toolbar').getByRole('combobox',{name:'时区',exact:true});
+  await overviewZone.selectOption('site');
+  await view('perf');
+  assert.equal(await perfHourZone.inputValue(),'site');
+  const hourlySales=()=>hourTable.locator('tbody tr td:last-child').allTextContents();
+  await header(hourTable,'销售额（$）').click();
+  assert.deepEqual((await hourlySales()).slice(0,4),['0.00','11.50','20.00','—']);
+  await header(hourTable,'销售额（$）').click();
+  assert.deepEqual((await hourlySales()).slice(0,4),['20.00','11.50','0.00','—']);
+  await header(hourTable,'时段').click();
+  assert.ok(await checkSortHeaders());
   const stickyHeader=await hourTable.evaluate(table=>{
     const box=table.parentElement;
     box.scrollTop=200;
@@ -103,6 +237,30 @@ try{
   });
   assert.ok(stickyHeader.offset<stickyHeader.box&&Math.abs(stickyHeader.head-stickyHeader.box)<2);
   const econ=key=>page.locator('[data-f="econ.'+key+'"]');
+  const perfDates=page.getByRole('group',{name:'经营数据日期范围'});
+  assert.deepEqual(await perfDates.getByRole('button').allTextContents(),['近 7 天','近 14 天','近 4 周','近 12 周','全部']);
+  assert.equal(await perfDates.getByRole('button').evaluateAll(buttons=>new Set(buttons.map(button=>button.getBoundingClientRect().top)).size),1);
+  const perfRows=page.getByRole('table',{name:'周期数据',exact:true}).locator('tbody tr');
+  const metricValue=label=>page.locator('[data-perf-kpis] .kpi').filter({has:page.getByText(label,{exact:true})}).locator('.v').textContent();
+  await page.getByRole('group',{name:'指标',exact:true}).getByRole('button',{name:'CVR',exact:true}).click();
+  for(const [days,from,orders] of [[7,'2026-11-27','14'],[14,'2026-11-20','70']]){
+    const button=perfDates.getByRole('button',{name:`近 ${days} 天`,exact:true});
+    await button.click();
+    assert.equal(await button.getAttribute('aria-pressed'),'true');
+    assert.equal(await perfDates.locator('[aria-pressed=true]').count(),1);
+    assert.equal(await page.locator('[data-perf-active-period]').textContent(),`${from} 至 2026-12-03 · 日报覆盖 ${days} / ${days} 天`);
+    assert.equal(await metricValue('订单数'),orders);
+    assert.equal(await econ('trialUnits').inputValue(),String(days*2));
+    assert.equal(await econ('trialAdSpend').inputValue(),String(days*5));
+    assert.equal(await perfRows.count(),days);
+    assert.equal(await perfRows.last().locator('td').first().textContent(),from);
+    assert.equal(await page.getByRole('img',{name:'CVR 趋势',exact:true}).locator('rect.hit').count(),days);
+    assert.equal(await hourTable.locator('tbody tr').count(),24);
+  }
+  await perfDates.getByRole('button',{name:'近 4 周',exact:true}).click();
+  assert.equal(await perfDates.getByRole('button',{name:'近 4 周',exact:true}).getAttribute('aria-pressed'),'true');
+  assert.equal(await econ('trialAdSpend').inputValue(),'123.46');
+  assert.equal(reads.length,0);
   assert.equal(await econ('price').inputValue(),'100');
   assert.equal(await econ('vatRate').inputValue(),'20');
   assert.match(await page.locator('[data-trial-vat]').innerText(),/销项 VAT ¥16\.67 · 未税收入 ¥83\.33/);
@@ -240,8 +398,10 @@ try{
   await page.getByRole('heading',{name:'自动周期总结'}).waitFor();
   await page.getByRole('button',{name:'指标证据',exact:true}).click();
   await page.getByRole('table',{name:'诊断引用指标',exact:true}).waitFor();
+  assert.ok(await checkSortHeaders());
   await page.getByRole('button',{name:'复盘与进化',exact:true}).click();
   await page.getByRole('table',{name:'周期记录',exact:true}).waitFor();
+  assert.ok(await checkSortHeaders());
   await view('overview');
   await page.evaluate(()=>localStorage.setItem('xp-ui-version','v1'));
   await page.reload();
@@ -270,7 +430,14 @@ try{
   await page.locator('[data-act=sync-link]').click();
   await page.getByText('已更新 1 / 1 款',{exact:true}).waitFor();
   assert.equal((await doc()).owner,'运营甲');
-  for(const v of ['overview','content','reviews','logistics','perf','promo','360'])await view(v);
+  for(const v of ['overview','content','reviews','logistics','perf','promo','360']){
+    await view(v);
+    assert.ok(await checkSortHeaders(),v);
+  }
+  for(const section of ['overview','orders','promo','logistics','profit','returns','reviews','content']){
+    await page.locator('[data-act=orbit-section][data-v='+section+']').click();
+    assert.ok(await checkSortHeaders(),'ASIN 360 '+section);
+  }
   await page.locator('[data-act=orbit-section][data-v=orders]').click();
   assert.deepEqual(await hourTable.locator('tbody tr.hourly-peak th').allTextContents(),['08:00–09:00高峰','17:00–18:00高峰']);
   await page.locator('[data-act=orbit-section][data-v=overview]').click();
@@ -278,8 +445,17 @@ try{
   const budget=page.locator('form[data-form=hour-budget]');
   await budget.locator('[name=h8]').fill('201');
   assert.equal(await budget.evaluate(f=>f.checkValidity()),false);
-  await budget.locator('[name=h8]').fill('150');await budget.locator('button').click();
+  await budget.locator('[name=h8]').fill('150');
+  const clock=page.getByRole('combobox',{name:'时区',exact:true});
+  await clock.selectOption({label:'上海时间'});
+  assert.equal(await budget.getByRole('spinbutton',{name:'上海 16:00预算百分比',exact:true}).inputValue(),'150');
+  assert.equal(await budget.locator('[data-site-hour="17"] [data-budget-orders]').textContent(),'2 单');
+  assert.match(await budget.locator('[data-site-hour="17"]').textContent(),/01:00 次日.*站点 17:00/);
+  assert.match(await page.getByRole('img',{name:'订单量按小时分布',exact:true}).locator('title').allTextContents().then(titles=>titles.join(' ')),/16:00/);
+  await budget.getByRole('button',{name:'保存本地草稿',exact:true}).click();
   assert.equal((await doc()).campaignBudgetDrafts['1/2'].percentages[8],150);
+  await clock.selectOption({label:'站点时间'});
+  assert.equal(await budget.getByRole('spinbutton',{name:'8 点预算百分比',exact:true}).inputValue(),'150');
   const trend=page.getByRole('button',{name:'AI 趋势分析',exact:true});
   assert.equal(await trend.evaluate(button=>button.previousElementSibling.textContent),'商品与日志');
   await trend.click();
@@ -299,6 +475,21 @@ try{
   await trend.click();
   await page.getByText('同类目排名前进',{exact:true}).waitFor();
   assert.equal(modelReads.length,1);
+  await view('reviews');
+  const reviewTable=page.getByRole('table',{name:'差评处理',exact:true});
+  const reviewForm=page.locator('form[data-list="reviews.bad"]');
+  for(const [date,text] of [['2025-12-20','较早评论'],['2026-01-05','较晚评论']]){
+    await reviewForm.locator('[name=date]').fill(date);
+    await reviewForm.locator('[name=issue]').fill(text);
+    await reviewForm.getByRole('button',{name:'登记差评'}).click();
+  }
+  await reviewTable.getByRole('row',{name:/较早评论/}).getByRole('textbox',{name:'处理动作'}).fill('保持该行编辑');
+  await header(reviewTable,'日期').click();
+  assert.equal(await reviewTable.getByRole('columnheader',{name:'日期',exact:true}).getAttribute('aria-sort'),'ascending');
+  assert.deepEqual(await reviewTable.locator('tbody tr td:nth-child(3)').allTextContents(),['较早评论','较晚评论']);
+  assert.equal((await doc()).reviews.bad.find(row=>row.issue==='较早评论').action,'保持该行编辑');
+  await header(reviewTable,'日期').click();
+  assert.deepEqual(await reviewTable.locator('tbody tr td:nth-child(3)').allTextContents(),['较晚评论','较早评论']);
   await view('promo');
   let form=page.locator('form[data-list="promo.actions"]');
   await form.locator('[name=text]').fill('测试阶段动作');await form.locator('button').click();
@@ -341,6 +532,9 @@ try{
   assert.equal(added.sku,'B098765432');
   assert.equal(added.byAsin,true);
   assert.ok(!added.productUrl);
+  await view('keyword');
+  await keywords.getByText(/B098765432/).waitFor();
+  assert.equal(await keywords.getByRole('table',{name:'关键词周期概览'}).count(),0);
 
   const published=await browser.newContext();
   const publishedReport={...report(),scope:JSON.stringify(['1','B012345678','QA']),range:'4w'};

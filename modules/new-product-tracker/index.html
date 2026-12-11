@@ -103,6 +103,7 @@ select.in{padding-right:4px}
 .mx{min-width:1120px;display:flex;flex-direction:column}
 .mx-row{display:grid;grid-template-columns:minmax(200px,1.3fr) repeat(6,minmax(124px,1fr)) 86px;gap:8px;align-items:stretch;padding:9px 0;border-top:1px solid var(--line2)}
 .mx-head{border-top:0;padding:2px 0 8px;font-size:12px;color:var(--muted)}
+.mx-row [role=cell]>.cell{width:100%;height:100%}
 .mx-name{display:flex;flex-direction:column;justify-content:center;gap:3px;min-width:0}
 .mx-name .sku{font-family:var(--mono);font-size:15px;font-weight:600}
 .mx-name .pn{font-size:13px;color:var(--fg2)}
@@ -220,6 +221,8 @@ select.in{padding-right:4px}
 .seg button{border:0;background:transparent;color:var(--muted);padding:6px 12px;border-radius:6px;font-size:12.5px}
 .seg button:hover{color:var(--fg)}
 .seg button.on{background:var(--raise);color:var(--fg);font-weight:500}
+.perf-range.seg{max-width:100%;flex-wrap:nowrap;overflow-x:auto}
+.perf-range.seg button{flex:none;white-space:nowrap;padding-inline:clamp(6px,1.1vw,12px)}
 .chart{position:relative}
 .chart svg{display:block;width:100%;height:auto;overflow:visible}
 .chart .ax{fill:var(--muted);font-size:11px;font-family:var(--mono)}
@@ -306,11 +309,22 @@ body.orbit{margin:0;padding:18px clamp(12px,2.2vw,40px) 48px}
 .card360,.o360 .panel{padding:clamp(14px,1.8vw,24px)}
 .o360 h3{font-size:16px;margin:10px 0}
 .card360 header,.o360 .sectionbar{display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap}
+.card360>.overview-toolbar{display:grid;grid-template-columns:minmax(0,1fr) auto minmax(0,1fr);gap:12px;align-items:center;margin-block-end:12px}
+.hourly-clock-select{display:flex;align-items:center;gap:10px;min-width:0;color:var(--muted);white-space:nowrap}
+.hourly-clock-select select{width:min(100%,168px);min-width:0}
+.overview-toolbar>.pills{flex-wrap:nowrap}
+.overview-budget-action{justify-self:end}
+@media(max-width:620px){
+  .card360>.overview-toolbar{grid-template-columns:minmax(0,1fr) auto}
+  .overview-toolbar>.pills{grid-area:2/1/3/3;justify-self:center}
+  .overview-budget-action{grid-area:1/2/2/3}
+}
 .hour-budget{margin-top:16px;border-top:1px solid var(--line);padding-top:12px}
 .hour-budget h4{margin:0}
 .hours-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(115px,1fr));gap:10px;margin:12px 0}
 .hours-grid label{display:grid;grid-template-columns:1fr auto;gap:4px}
 .hours-grid small{color:var(--fg2)}
+.hours-grid .hour-budget-origin{grid-column:1/-1;color:var(--muted)}
 .hours-grid input{grid-column:span 2;width:100%}
 .o360 .pills{display:flex;gap:4px;flex-wrap:wrap}
 .o360 .pills button{border:0;background:var(--panel2);color:var(--fg2);border-radius:7px;padding:6px 10px}
@@ -440,11 +454,78 @@ body.orbit{margin:0;padding:18px clamp(12px,2.2vw,40px) 48px}
 .hourly-table-scroll tbody .hourly-peak th{box-shadow:inset 3px 0 var(--accent)}
 .hourly-table-scroll .hourly-peak-label{display:inline-block;margin-inline-start:6px;color:var(--accent-fg);font:700 11px var(--sans)}
 .hourly-table-scroll .hourly-missing{color:var(--muted)}
+.tracker-sort{display:inline-flex;align-items:center;gap:4px;max-width:100%;border:0;padding:0;background:none;color:inherit;font:inherit;text-align:inherit}
+.tracker-sort::after{content:'';flex:none;width:6px;height:11px;background:currentColor;opacity:.45;clip-path:polygon(50% 0,100% 38%,0 38%,0 62%,100% 62%,50% 100%,0 62%,0 38%)}
+[aria-sort=ascending]>.tracker-sort::after{clip-path:polygon(50% 20%,100% 64%,0 64%)}
+[aria-sort=descending]>.tracker-sort::after{clip-path:polygon(0 36%,100% 36%,50% 80%)}
+[aria-sort]>.tracker-sort,.tracker-sort:hover{color:var(--accent-fg)}
+[aria-sort]>.tracker-sort::after{opacity:1}
+.tracker-sort:focus-visible{outline:2px solid var(--accent);outline-offset:2px;border-radius:2px}
+.keyword-periods table{min-width:27rem}
+.keyword-periods tbody .keyword-current>*{background:var(--accent-bg)}
+.keyword-terms+.keyword-terms{margin-top:20px}
+.keyword-terms table{min-width:58rem}
+.keyword-terms tbody th{font-family:var(--sans);white-space:normal;min-width:9rem;max-width:18rem;overflow-wrap:anywhere}
+.keyword-term-button{padding:0;border:0;background:none;color:var(--accent-fg);font:inherit;text-align:left;cursor:pointer}
+.keyword-term-button:hover,.keyword-term-button:focus-visible{text-decoration:underline}
+.keyword-terms .rank-day{display:block;font-size:11px}
+.keyword-terms h3{margin:0 0 8px}
+.keyword-workspace{display:grid;gap:14px;margin:12px 0 20px}
+.keyword-workspace .controls{align-items:end}
+.keyword-workspace label{display:grid;gap:5px}
+.keyword-bands{display:grid;grid-template-columns:repeat(auto-fit,minmax(145px,1fr));gap:10px}
+.keyword-bands article,.keyword-chart,.keyword-review{padding:12px;border:1px solid var(--line);border-radius:8px;background:var(--panel2)}
+.keyword-bands article strong{display:block;margin:4px 0;font-size:20px;font-variant-numeric:tabular-nums}
+.keyword-chart h3,.keyword-review h3{margin:0 0 8px}
+.keyword-chart{position:relative;min-width:0}
+.keyword-chart:has(.keyword-chart-open) h3{padding-inline-end:42px}
+.keyword-chart>svg{display:block;width:100%}
+.keyword-chart-open{appearance:none;position:absolute;inset:0;width:100%;background:transparent;border:1px solid transparent;border-radius:inherit;color:var(--accent-fg);cursor:zoom-in;font:inherit;text-align:end}
+.keyword-chart-open:hover,.keyword-chart-open:focus-visible{border-color:var(--accent)}
+.keyword-chart-open span{position:absolute;inset-block-start:12px;inset-inline-end:12px;font-size:12px}
+.keyword-chart-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,285px),1fr));gap:10px}
+.keyword-chart-dialog{box-sizing:border-box;width:min(1080px,calc(100% - 24px));max-height:calc(100% - 24px);padding:clamp(14px,3vw,28px);border:1px solid var(--line);border-radius:14px;background:var(--panel);color:var(--fg)}
+.keyword-chart-dialog::backdrop{background:rgb(0 0 0 / .66)}
+.keyword-chart-dialog header{display:flex;align-items:flex-start;justify-content:space-between;gap:16px}
+.keyword-chart-dialog h2{margin:0 0 6px}
+.keyword-chart-dialog header p{margin:0;overflow-wrap:anywhere}
+.keyword-chart-dialog header button{flex-shrink:0}
+.keyword-chart-reading{display:flex;flex-wrap:wrap;align-items:baseline;gap:8px 14px;margin:18px 0 10px;font-variant-numeric:tabular-nums}
+.keyword-chart-reading b{color:var(--accent-fg);font-size:24px}
+.keyword-chart-plot{overflow-x:auto}
+.keyword-chart-plot svg{display:block;width:100%;min-width:565px}
+.keyword-chart-plot [data-keyword-point]{cursor:crosshair}
+.keyword-chart-date{display:grid;grid-template-columns:auto 1fr;align-items:center;gap:12px;margin-top:12px}
+.keyword-chart-date input{width:100%;min-width:0;accent-color:var(--accent)}
+body:has(.keyword-chart-dialog[open]){overflow:hidden}
+.keyword-daily-panel{min-width:0;scroll-margin-top:16px}
+.keyword-daily-panel h3{margin:0;overflow-wrap:anywhere}
+.keyword-daily-panel .hint{margin:6px 0 10px}
+.keyword-daily table{min-width:61rem}
+.keyword-daily thead{position:sticky;top:0;z-index:2}
+.keyword-daily thead th{position:static}
+.keyword-daily thead th[scope=colgroup]{color:var(--accent-fg);text-align:center;background:var(--accent-bg)}
+.keyword-daily thead th[scope=col]:not(.keyword-day){text-align:right}
+.keyword-daily :is(th,td).keyword-link-start{border-inline-start:2px solid var(--line)}
+.keyword-daily tr>.keyword-day{position:sticky;inset-inline-start:0;background:var(--panel);z-index:1}
+.keyword-daily thead tr>.keyword-day{background:var(--raise)}
+.keyword-daily .rank-day{display:block;font-size:11px}
+.keyword-daily .rank-day.hint,.keyword-daily .keyword-day-change.hint,.keyword-daily .keyword-day .hint{margin:0}
+.keyword-day-change{display:block;font-size:11px;line-height:1.4}
+.keyword-up{color:var(--ok)}
+.keyword-down{color:var(--bad)}
 @media(max-width:530px){.hourly-table-scroll th,.hourly-table-scroll td{padding:8px 5px;font-size:12px}.hourly-table-scroll .hourly-peak-label{display:block;margin-inline-start:0}}
 </style>
 
 <div class="wrap" id="app"></div>
 <div class="toast" id="toast" role="status" hidden></div>
+<dialog id="keyword-chart-dialog" class="keyword-chart-dialog" aria-labelledby="keyword-chart-title" aria-describedby="keyword-chart-context">
+  <header><div><h2 id="keyword-chart-title"></h2><p class="hint" id="keyword-chart-context"></p></div>
+    <button class="btn" type="button" data-keyword-chart-close autofocus>关闭</button></header>
+  <output class="keyword-chart-reading" aria-live="polite"><span data-keyword-chart-day></span><b data-keyword-chart-value></b><small class="hint" data-keyword-chart-note></small></output>
+  <div class="keyword-chart-plot" data-keyword-chart-plot></div>
+  <label class="keyword-chart-date">查看日期 <input type="range" min="0" step="1" data-keyword-chart-date></label>
+</dialog>
 
 <script>
 (function(){
@@ -476,7 +557,7 @@ const PF_NAME={sessions:'访客',units:'销量（件）',sales:'销售额',adSpe
 const METRICS=[['net','净利润'],['tacos','TACoS vs 保本'],['cvr','CVR'],['ret','退货率'],['cpa','CPA']];
 const ECON=[['price','售价（无销售数据时用）'],['vatRate','VAT 税率 %'],['cogs','采购成本 / 件'],['head','头程 / 件'],['fba','FBA 配送费 / 件'],['commission','佣金 %'],['other','其它成本 / 件'],['unsellable','退货不可再售 %'],['targetMargin','目标净利率 %'],['trialAdSpend','试算广告花费（总额）'],['trialCPA','单个广告订单成本（CPA）'],['trialAdOrders','试算广告订单数'],['trialUnits','试算销售件数'],['trialReturnRate','试算退货率 %']];
 const ECON_PERCENT_FIELDS=['vatRate','commission','unsellable','targetMargin','trialReturnRate'];
-if(window.trackerSourceMode)VIEWS.splice(1,0,['360','ASIN 360']);
+if(window.trackerSourceMode){VIEWS.splice(1,0,['360','ASIN 360']);VIEWS.push(['keyword','关键词跟踪']);}
 const VIEW_NAME=Object.fromEntries(VIEWS);
 
 const pad=n=>String(n).padStart(2,'0');
@@ -613,6 +694,35 @@ function perfOf(id){const fresh=syncedReport(state.links.find(l=>l.id===id));
   if(window.trackerSourceMode)return (fresh?.modules?.weekly?.rows||[]).map(r=>({...r,id:'lingxing-week-'+id+'-'+r.from,linkId:id}));
   const p=productFor(state.links.find(l=>l.id===id));if(p && window.systemData.performance)return window.systemData.performance.filter(r=>r.linkId===p.id).sort((a,b)=>a.from.localeCompare(b.from));return state.perf.filter(r=>r.linkId===id).sort((a,b)=>String(a.from||'').localeCompare(String(b.from||'')));}
 function rangeRecs(recs,range){if(range==='all')return recs;const cut=addDays(window.systemData?.to||TODAY,range==='12w'?-84:-28);return recs.filter(r=>(r.to||r.from||'')>=cut);}
+const perfDayRanges=[[7,'近 7 天'],[14,'近 14 天']];
+const perfDaySelections=new Map();
+const perfDailyFields={orders:'order_items',sessions:'sessions_total',units:'volume',sales:'amount',profit:'gross_profit',
+  adSpend:'spend',adSales:'ad_sales_amount',adOrders:'ad_order_quantity',returns:'return_goods_count'};
+const perfDailyMoney=['sales','adSpend','adSales'];
+function perfDateWindow(link,report){
+  const length=window.trackerSourceMode&&report?perfDaySelections.get(syncScope(link)):0;
+  if(!length||!Number.isFinite(Date.parse(report.to)))return null;
+  const to=report.to,from=addDays(to,1-length);
+  const native=new Map((report.modules?.daily?.rows||[]).map(row=>[row.date,row]));
+  const currency=perfCurrencyCode(report.metrics?.report?.currency_code||report.metrics?.currency);
+  const cny=currency==='CNY'?native:new Map((report.modules?.dailyCny?.rows||[]).map(row=>[row.date,row]));
+  const value=(row,key)=>{
+    const field=row?.[perfDailyFields[key]];
+    return num(field)?key==='adSpend'?Math.abs(field):field:null;
+  };
+  const rows=Array.from({length},(_,i)=>{
+    const date=addDays(from,i),data=native.get(date);
+    return {from:date,to:date,...Object.fromEntries(Object.keys(perfDailyFields).map(key=>[key,value(data,key)]))};
+  });
+  const metrics={currency:report.metrics?.currency,...Object.fromEntries(Object.keys(perfDailyFields).map(key=>
+    [key,rows.every(row=>num(row[key]))?rows.reduce((sum,row)=>sum+row[key],0):null]))};
+  const records=rows.map(row=>({...row,...Object.fromEntries(perfDailyMoney.map(key=>[key,value(cny.get(row.from),key)]))}));
+  return {length,from,to,currency,metrics,records,coverage:rows.filter(row=>native.has(row.from)).length,
+    cnyCoverage:rows.filter(row=>cny.has(row.from)).length};
+}
+function perfPeriodRecords(link,selected,all=perfOf(link.id)){
+  return selected?.records??(window.trackerSourceMode?all:rangeRecs(all,state.range));
+}
 // Current standard rates from Your Europe and GOV.UK. Use the destination rate when the marketplace differs.
 const TRACKER_STANDARD_VAT=Object.freeze({UK:20,AT:20,BE:21,BG:20,CY:19,CZ:21,DE:19,DK:25,EE:24,EL:24,ES:21,FI:25.5,
   FR:20,HR:25,HU:27,IE:23,IT:22,LT:21,LU:17,LV:21,MT:18,NL:21,PL:23,PT:23,RO:21,SE:25,SI:22,SK:23});
@@ -902,6 +1012,93 @@ function getPath(obj,path){return path.split('.').reduce((o,k)=>o==null?o:o[k],o
 function strip(l){const c=clone(l);delete c.id;return c;}
 
 /* ---------- render ---------- */
+const trackerTableSorts=new Map();
+const trackerTextOrder=new Intl.Collator('zh-CN',{numeric:true,sensitivity:'base'});
+const sortAttribute=value=>' data-sort-value="'+esc(value)+'"';
+
+function trackerSortValue(cell){
+  if(!cell)return null;
+  const control=cell.querySelector('input:not([type=hidden]),select,textarea');
+  const value=(cell.dataset.sortValue??(control?.tagName==='SELECT'?control.selectedOptions[0]?.text:control?.value)??cell.textContent).trim();
+  if(!value||/^(?:—|–|-|待同步|时间未返回|N\/A)$/i.test(value))return null;
+  const numeric=value.replace(/−/g,'-').replace(/\s/g,'').replace(/^([+-]?)(?:[¥￥$£€]|USD|GBP|EUR|CNY|RMB|JPY|CAD|AUD)(?=[+-]?\d)/,'$1').replace(/[%★]$/,'');
+  if(/^[+-]?(?:\d+|\d{1,3}(?:,\d{3})+)(?:\.\d+)?(?:e[+-]?\d+)?$/i.test(numeric)){
+    const number=Number(numeric.replaceAll(',',''));
+    if(Number.isFinite(number))return number;
+  }
+  return value;
+}
+
+function trackerSortRows(parent,rows,sort){
+  const items=rows.map(row=>{
+    const cells=row.cells??row.children;
+    const fixed=row.hasAttribute('data-sort-fixed')||[...cells].some(cell=>cell.colSpan>1);
+    return {row,fixed,value:fixed?null:trackerSortValue(cells[sort.column])};
+  });
+  const movable=items.filter(item=>!item.fixed);
+  movable.sort(({value:a},{value:b})=>{
+    if(a==null||b==null)return Number(a==null)-Number(b==null);
+    const comparison=typeof a===typeof b?(typeof a==='number'?a-b:trackerTextOrder.compare(a,b)):Number(typeof a!=='number')-Number(typeof b!=='number');
+    return sort.direction==='ascending'?comparison:-comparison;
+  });
+  let index=0;
+  const ordered=items.map(item=>item.fixed?item.row:movable[index++].row);
+  if(ordered.some((row,i)=>row!==rows[i]))parent.append(...ordered);
+}
+
+function trackerSortHeaders(table){
+  if(table.classList.contains('mx'))return [...table.querySelector('.mx-head').children].map((cell,column)=>({cell,column}));
+  const occupied=[],headers=[];
+  for(const [rowIndex,row] of [...(table.tHead?.rows||[])].entries()){
+    let column=0;
+    for(const cell of row.cells){
+      while(occupied[column]>rowIndex)column++;
+      if(cell.colSpan===1&&cell.scope!=='colgroup'&&!cell.hasAttribute('data-sort-ignore')&&cell.textContent.trim())headers.push({cell,column});
+      for(let span=0;span<cell.colSpan;span++)occupied[column++]=rowIndex+cell.rowSpan;
+    }
+  }
+  return headers;
+}
+
+function applyTrackerTableSort(table,sort){
+  for(const button of table.querySelectorAll('.tracker-sort')){
+    const header=button.parentElement;
+    if(Number(button.dataset.sortColumn)===sort?.column)header.setAttribute('aria-sort',sort.direction);
+    else header.removeAttribute('aria-sort');
+  }
+  if(!sort)return;
+  if(table.classList.contains('mx'))trackerSortRows(table,[...table.querySelectorAll(':scope > .mx-row:not(.mx-head)')],sort);
+  else for(const body of table.tBodies)trackerSortRows(body,[...body.rows],sort);
+}
+
+function enableTrackerTableSorts(root){
+  for(const table of root.querySelectorAll('table[aria-label],.mx[role=table]')){
+    const key=JSON.stringify([state.view,state.view==='360'?orbitSection:'',table.dataset.sortTable||table.getAttribute('aria-label')]);
+    table.dataset.trackerSortKey=key;
+    for(const {cell,column} of trackerSortHeaders(table)){
+      const button=document.createElement('button');
+      button.type='button';button.className='tracker-sort';button.dataset.sortColumn=column;
+      button.title='点击切换升序或降序';button.append(...cell.childNodes);cell.append(button);
+    }
+    applyTrackerTableSort(table,trackerTableSorts.get(key));
+  }
+}
+
+function changeTrackerTableSort(button){
+  let table=button.closest('[data-tracker-sort-key]');
+  const key=table.dataset.trackerSortKey,column=Number(button.dataset.sortColumn);
+  const previous=trackerTableSorts.get(key);
+  const direction=previous?.column===column&&previous.direction==='ascending'?'descending':'ascending';
+  const sort={column,direction};
+  trackerTableSorts.set(key,sort);
+  // Commit an active edit first. Its save can rebuild the current table.
+  if(isEditing())document.activeElement.blur();
+  if(!table.isConnected)table=app.querySelector('[data-tracker-sort-key="'+CSS.escape(key)+'"]');
+  if(!table)return;
+  applyTrackerTableSort(table,sort);
+  table.querySelector('[data-sort-column="'+column+'"]')?.focus({preventScroll:true});
+}
+
 function isEditing(){const a=document.activeElement;return a&&document.getElementById('app').contains(a)&&/^(INPUT|TEXTAREA|SELECT)$/.test(a.tagName)&&a.type!=='checkbox';}
 function flushPendingRender(){if(pending)render();}
 function render(force){
@@ -947,6 +1144,7 @@ function render(force){
   }else{
     app.innerHTML=beforeForm+(state.adding?addForm():'')+afterForm;
   }
+  enableTrackerTableSorts(app);
   ensureNames();
 }
 function ensureNames(){
@@ -1024,6 +1222,7 @@ function reportIsCurrent(l,snap,selection){
   return closed||Date.now()-updated<300000;
 }
 function selectReport(l,selection){
+  perfDaySelections.delete(syncScope(l));
   reportSelections.set(syncScope(l),selection);
   syncLink(selection,false,l);
 }
@@ -1351,10 +1550,13 @@ function overview(L){
       `<div class="track-ops"><span>${esc(freight)}</span><span>可售 <strong>${sell} / ${n}</strong></span><span>待处理差评 <strong>${openReviews}</strong></span></div>${stages}`}</section>${dashboardAlertRail(D,portfolio)}</div>`;
     if(!live||samePeriod)h+=teamTrend(D);
   }
-  const rows=D.map(({l,s,p})=>`<div class="mx-row${l.id===state.sel?' is-focused':''}">
-    <div class="mx-name"><span><button class="sku" data-act="home-product" data-id="${esc(l.id)}" aria-pressed="${l.id===state.sel}">${esc(l.sku)}</button> <span class="pn">${esc(l.name)}</span></span><span class="ac">${esc(acct(l))}</span>${l.issue?`<span class="is">${esc(l.issue)}</span>`:''}</div>
-    ${[['logistics',s.ship],['logistics',s.port],['content',s.content],['promo',s.promo],['reviews',s.reviews],['perf',p]].map(([v,c])=>`<button class="cell t-${c.tone}" data-act="go" data-v="${v}" data-id="${esc(l.id)}"><span class="l"><span class="dot"></span>${esc(c.label)}</span>${c.sub?`<span class="s">${esc(c.sub)}</span>`:''}</button>`).join('')}
-    <div class="owner"><span>${esc(window.trackerSourceMode?ownerLabel(l):l.owner||'—')}</span><small>${l.updatedAt?short(l.updatedAt.slice(0,10))+' 记录变更':''}</small></div></div>`).join('');
+  const rows=D.map(({l,s,p})=>{
+    const owner=window.trackerSourceMode?ownerLabel(l):l.owner||'—';
+    return `<div role="row" class="mx-row${l.id===state.sel?' is-focused':''}">
+    <div role="cell" class="mx-name"${sortAttribute(l.sku+' '+acct(l))}><span><button class="sku" data-act="home-product" data-id="${esc(l.id)}" aria-pressed="${l.id===state.sel}">${esc(l.sku)}</button> <span class="pn">${esc(l.name)}</span></span><span class="ac">${esc(acct(l))}</span>${l.issue?`<span class="is">${esc(l.issue)}</span>`:''}</div>
+    ${[['logistics',s.ship],['logistics',s.port],['content',s.content],['promo',s.promo],['reviews',s.reviews],['perf',p]].map(([v,c])=>`<div role="cell"${sortAttribute(c.label)}><button class="cell t-${c.tone}" data-act="go" data-v="${v}" data-id="${esc(l.id)}"><span class="l"><span class="dot"></span>${esc(c.label)}</span>${c.sub?`<span class="s">${esc(c.sub)}</span>`:''}</button></div>`).join('')}
+    <div role="cell" class="owner"${sortAttribute(owner)}><span>${esc(owner)}</span><small>${l.updatedAt?short(l.updatedAt.slice(0,10))+' 记录变更':''}</small></div></div>`;
+  }).join('');
   const legend=[['done','已完成'],['doing','进行中'],['wait','未开始 / 等待'],['risk','有风险'],['block','阻塞 / 需处理']].map(([t,n])=>`<span class="t-${t}" style="background:none"><span class="dot"></span><span style="color:var(--fg2)">${n}</span></span>`).join('');
   const risks=[];
   D.forEach(({l,s,p})=>{
@@ -1384,7 +1586,7 @@ function overview(L){
   const up=nodes.filter(x=>x.d>=TODAY).sort((a,b)=>a.d.localeCompare(b.d)).slice(0,8);
   h+=`<section class="split">
    <div class="panel main track-matrix"><div class="ph"><h2>新品 × 阶段矩阵</h2><div class="legend">${legend}</div></div>
-    <div class="scrollx"><div class="mx"><div class="mx-row mx-head"><span>新品 / 帐号 · 店铺 · 站点</span><span>01 物流</span><span>02 到港交付</span><span>03 基础交付</span><span>04 推广方案</span><span>05 评论维护</span><span>${live?'经营 · Tab 同步周期':'经营 · 近 4 周'}</span><span>负责运营</span></div>${rows}</div></div>
+    <div class="scrollx"><div class="mx" role="table" aria-label="新品 × 阶段矩阵"><div class="mx-row mx-head" role="row">${['新品 / 帐号 · 店铺 · 站点','01 物流','02 到港交付','03 基础交付','04 推广方案','05 评论维护',live?'经营 · Tab 同步周期':'经营 · 近 4 周','负责运营'].map(label=>`<span role="columnheader">${label}</span>`).join('')}</div>${rows}</div></div>
     <p class="hint">点任一格子进入该链接在对应阶段的明细。</p></div>
    <aside class="rail">
     <div class="panel"><div class="ph"><h2>阶段风险</h2><span class="mono" style="color:${risks.length?'var(--bad)':'var(--muted)'}">${risks.length}</span></div>
@@ -1450,7 +1652,7 @@ function sourcePanel(l,view){
     let body;
     if(data?.error)body='<p role="status">'+esc('读取失败：'+data.error)+'</p>';
     else if(!data?.rows?.length)body='<p class="hint">'+esc(data?empty:'尚未同步')+'</p>';
-    else body='<div style="overflow-x:auto"><table><thead><tr>'+cols.map(c=>'<th>'+esc(c)+'</th>').join('')+'</tr></thead><tbody>'+data.rows.map(row=>'<tr>'+row.map(v=>'<td>'+esc(show(v))+'</td>').join('')+'</tr>').join('')+'</tbody></table></div>';
+    else body='<div style="overflow-x:auto"><table aria-label="'+esc(title)+'"><thead><tr>'+cols.map(c=>'<th scope="col">'+esc(c)+'</th>').join('')+'</tr></thead><tbody>'+data.rows.map(row=>'<tr>'+row.map(v=>'<td'+sortAttribute(v)+'>'+esc(show(v))+'</td>').join('')+'</tr>').join('')+'</tbody></table></div>';
     return '<h3>'+esc(title)+'</h3>'+body;
   }
   let h='<section class="panel"><div class="ph"><h2>'+esc(all?'领星 ASIN 360':trackerSections[view]?.[0]||'领星数据')+'</h2></div><p class="hint">'+esc([l.store,snap.metrics.asin,snap.metrics.resolvedSku,snap.from+' 至 '+snap.to,snap.metrics.currency].filter(Boolean).join(' · '))+'</p>';
@@ -1530,34 +1732,43 @@ function orbitBuckets(rows,period){
     return totals;
   });
 }
-function trend360(rows,field,label,ranking=false){
+function trend360(rows,field,label,ranking=false,expanded=false){
   const vals=rows.map(x=>x[field]).filter(Number.isFinite);
   if(!vals.length)return '<p class="hint">领星未返回该指标</p>';
   const lo=ranking?Math.min(...vals):Math.min(0,...vals),hi=Math.max(lo+1,...vals);
-  const x=i=>56+816*i/Math.max(1,rows.length-1),y=v=>ranking?25+125*(v-lo)/(hi-lo):150-125*(v-lo)/(hi-lo);
+  const left=expanded?72:56,right=872,top=25,bottom=expanded?270:150,space=(right-left)/Math.max(1,rows.length-1);
+  const x=i=>expanded&&rows.length===1?(left+right)/2:left+space*i;
+  const y=v=>top+(bottom-top)*(ranking?v-lo:hi-v)/(hi-lo);
   let path='',dots='',ticks='';
   rows.forEach((r,i)=>{
     if(Number.isFinite(r[field])){
       path+=(i&&Number.isFinite(rows[i-1][field])?'L':'M')+x(i)+' '+y(r[field])+' ';
-      dots+='<circle cx="'+x(i)+'" cy="'+y(r[field])+'" r="3" fill="var(--accent)"><title>'+esc(r.date+' · '+label+' '+r[field].toLocaleString('zh-CN',{maximumFractionDigits:2}))+'</title></circle>';
+      dots+='<circle cx="'+x(i)+'" cy="'+y(r[field])+'" r="'+(expanded?4:3)+'" fill="var(--accent)"><title>'+esc(r.date+' · '+label+' '+r[field].toLocaleString('zh-CN',{maximumFractionDigits:2}))+'</title></circle>';
     }
-    if(i===0||i===rows.length-1||i%Math.ceil(rows.length/5)===0)ticks+='<text x="'+x(i)+'" y="178" text-anchor="middle">'+esc(r.date.slice(5))+'</text>';
+    if(i===0||i===rows.length-1||i%Math.ceil(rows.length/5)===0)ticks+='<text x="'+x(i)+'" y="'+(bottom+28)+'" text-anchor="middle">'+esc(r.date.slice(5))+'</text>';
   });
-  return '<svg role="img" aria-label="'+esc(label)+'趋势" viewBox="0 0 930 188" fill="var(--muted)" font-size="12">'+[lo,(hi+lo)/2,hi].map(v=>'<path d="M56 '+y(v)+'H872" stroke="var(--line)"/><text x="49" y="'+(y(v)+4)+'" text-anchor="end">'+v.toLocaleString('zh-CN',{maximumFractionDigits:1})+'</text>').join('')+ticks+'<path d="'+path+'" fill="none" stroke="var(--accent)" stroke-width="2.5"/>'+dots+'</svg>';
+  const pointer=expanded?'<g aria-hidden="true"><line y1="'+top+'" y2="'+bottom+'" stroke="var(--fg2)" stroke-dasharray="4 4" data-keyword-guide visibility="hidden"/><circle r="6" fill="var(--accent)" stroke="var(--fg)" stroke-width="2" data-keyword-marker visibility="hidden"/>'+rows.map((row,i)=>{
+    const start=Math.max(left,x(i)-space/2),end=Math.min(right,x(i)+space/2);
+    return '<rect x="'+start+'" y="'+top+'" width="'+(end-start)+'" height="'+(bottom-top)+'" fill="transparent" data-keyword-point="'+i+'" data-x="'+x(i)+'"'+
+      (num(row[field])?' data-y="'+y(row[field])+'"':'')+'/>';
+  }).join('')+'</g>':'';
+  return '<svg role="img" aria-label="'+esc(label)+'趋势" viewBox="0 0 930 '+(expanded?320:188)+'" fill="var(--muted)" font-size="'+(expanded?16:12)+'">'+
+    [lo,(hi+lo)/2,hi].map(v=>'<path d="M'+left+' '+y(v)+'H'+right+'" stroke="var(--line)"/><text x="'+(left-9)+'" y="'+(y(v)+5)+'" text-anchor="end">'+v.toLocaleString('zh-CN',{maximumFractionDigits:1})+'</text>').join('')+
+    ticks+'<path d="'+path+'" fill="none" stroke="var(--accent)" stroke-width="'+(expanded?3:2.5)+'"/>'+dots+pointer+'</svg>';
 }
 function orbitDetail(title,head,data){
-  const table=data?.rows?.length?'<div style="overflow:auto;max-height:25rem"><table><thead><tr>'+head.map(x=>'<th>'+esc(x)+'</th>').join('')+'</tr></thead><tbody>'+data.rows.map(row=>'<tr>'+row.map(v=>'<td>'+esc(v==null?'—':typeof v==='number'?v.toLocaleString('zh-CN',{maximumFractionDigits:2}):v)+'</td>').join('')+'</tr>').join('')+'</tbody></table></div>':'<p class="hint">'+esc(data?.error||(data?'所选商品没有匹配记录':'请更新领星数据'))+'</p>';
+  const table=data?.rows?.length?'<div style="overflow:auto;max-height:25rem"><table aria-label="'+esc(title)+'" data-sort-table="'+esc(title.split(' · ')[0])+'"><thead><tr>'+head.map(x=>'<th scope="col">'+esc(x)+'</th>').join('')+'</tr></thead><tbody>'+data.rows.map(row=>'<tr>'+row.map(v=>'<td'+sortAttribute(v)+'>'+esc(v==null?'—':typeof v==='number'?v.toLocaleString('zh-CN',{maximumFractionDigits:2}):v)+'</td>').join('')+'</tr>').join('')+'</tbody></table></div>':'<p class="hint">'+esc(data?.error||(data?'所选商品没有匹配记录':'请更新领星数据'))+'</p>';
   return '<section class="card360"><h3>'+esc(title)+'</h3>'+table+'</section>';
 }
-function chart360(rows,metric,label){
+function chart360(rows,metric,label,clock=hourlyClock){
   const points=rows.map(row=>({x:Number(row.hour),y:row[metric]==null||row[metric]===''?NaN:Number(row[metric])})).filter(p=>Number.isInteger(p.x)&&p.x>=0&&p.x<24&&Number.isFinite(p.y)).sort((a,b)=>a.x-b.x);
   if(!points.length)return '<p class="hint">领星未返回该指标的小时数据。</p>';
   const max=Math.max(1,...points.map(p=>p.y)),px=h=>58+h*818/23,py=n=>177-n*142/max;
   const path=points.map((p,i)=>(i&&p.x===points[i-1].x+1?'L':'M')+px(p.x)+' '+py(p.y)).join(' ');
   let grid='';
   for(const t of [0,.5,1])grid+='<path d="M58 '+py(t*max)+'H876" stroke="var(--line)" stroke-dasharray="3 5"/><text x="48" y="'+(py(t*max)+4)+'" text-anchor="end">'+(max*t).toLocaleString('zh-CN',{maximumFractionDigits:1})+'</text>';
-  for(const h of [0,4,8,12,16,20,23])grid+='<text x="'+px(h)+'" y="205" text-anchor="middle">'+String(h).padStart(2,'0')+':00</text>';
-  return '<svg role="img" aria-label="'+esc(label)+'按小时分布" viewBox="0 0 905 216" font-size="12" fill="var(--muted)">'+grid+'<path d="'+path+'" fill="none" stroke="var(--accent)" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"/>'+points.map(p=>'<circle cx="'+px(p.x)+'" cy="'+py(p.y)+'" r="3.8" fill="var(--panel)" stroke="var(--accent)" stroke-width="2"><title>'+p.x+':00 · '+esc(label)+' '+p.y+'</title></circle>').join('')+'</svg>';
+  for(const h of [0,4,8,12,16,20,23])grid+='<text x="'+px(h)+'" y="205" text-anchor="middle">'+esc(clock(h))+'</text>';
+  return '<svg role="img" aria-label="'+esc(label)+'按小时分布" viewBox="0 0 905 216" font-size="12" fill="var(--muted)">'+grid+'<path d="'+path+'" fill="none" stroke="var(--accent)" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"/>'+points.map(p=>'<circle cx="'+px(p.x)+'" cy="'+py(p.y)+'" r="3.8" fill="var(--panel)" stroke="var(--accent)" stroke-width="2"><title>'+esc(clock(p.x)+' · '+label+' '+p.y)+'</title></circle>').join('')+'</svg>';
 }
 function hourlyRowsByTime(hours){
   const rows=new Map();
@@ -1575,21 +1786,27 @@ function hourlyMetric(value){
 function hourlyOrderCounts(rows){
   return new Map([...rows].map(([hour,row])=>[hour,hourlyMetric(row.orders)]).filter(([,orders])=>Number.isInteger(orders)&&orders>=0));
 }
-const hourlyClock=hour=>String(hour).padStart(2,'0')+':00';
-function hourlyPerformanceTable(report){
+const hourlyMinute=minute=>pad(Math.floor(minute/60))+':'+pad(minute%60);
+const hourlyClock=hour=>hourlyMinute(hour*60);
+function hourlyReportContext(report,display){
+  return '站点日期 '+report.from+' 至 '+report.to+' · '+(display?.orderZone||'站点时间')+' · 按领星报表小时累计'+
+    (display?.mixedOffsets?' · 统计区间内时差有变化，按站点时间显示':'');
+}
+function hourlyPerformanceTable(report,display){
   const rows=hourlyRowsByTime(report?.hours);
   if(!rows.size)return '<p class="hint" role="status">'+esc(report?.warning||(report?'所选时段没有分时数据':'等待同步领星分时数据'))+'</p>';
   const orders=hourlyOrderCounts(rows),peak=Math.max(0,...orders.values());
   const number=new Intl.NumberFormat('zh-CN',{maximumFractionDigits:2});
   const money=new Intl.NumberFormat('zh-CN',{minimumFractionDigits:2,maximumFractionDigits:2});
-  const cell=(value,format)=>value==null?'<td class="hourly-missing">—</td>':'<td>'+format.format(value)+'</td>';
+  const cell=(value,format)=>value==null?'<td class="hourly-missing">—</td>':'<td'+sortAttribute(value)+'>'+format.format(value)+'</td>';
   const currency=report.currency||report.metrics?.currency;
-  const body=Array.from({length:24},(_,hour)=>{
+  const body=(display?.orderSlots||budgetHourSlots()).map(({hour,minute,label})=>{
     const row=rows.get(hour),isPeak=peak>0&&orders.get(hour)===peak;
-    return `<tr${isPeak?' class="hourly-peak"':''}><th scope="row">${hourlyClock(hour)}–${hourlyClock(hour+1)}${isPeak?'<span class="hourly-peak-label">高峰</span>':''}</th>
+    const end=minute+60,rangeEnd=end>1440?'次日 '+hourlyMinute(end-1440):hourlyMinute(end);
+    return `<tr${isPeak?' class="hourly-peak"':''}><th scope="row"${sortAttribute(minute)}>${label}–${rangeEnd}${isPeak?'<span class="hourly-peak-label">高峰</span>':''}</th>
       ${cell(hourlyMetric(row?.orders),number)}${cell(hourlyMetric(row?.units),number)}${cell(hourlyMetric(row?.sales),money)}</tr>`;
   }).join('');
-  return `<p class="hint hourly-table-note">${esc(report.from+' 至 '+report.to)} · 按领星报表小时累计 · — 未返回 · 0 实际为零</p>
+  return `<p class="hint hourly-table-note">${esc(hourlyReportContext(report,display))} · — 未返回 · 0 实际为零</p>
     <div class="hourly-table-scroll" role="region" aria-label="分时表格，可滚动" tabindex="0">
       <table data-perf-hours aria-label="分时表现">
         <colgroup><col class="hourly-time-col"><col><col><col class="hourly-sales-col"></colgroup>
@@ -1598,22 +1815,81 @@ function hourlyPerformanceTable(report){
     </div>`;
 }
 let budgetEditorFor='';
-function hourlyOverview(l,snap){
+const budgetClockPreferences=new Map();
+const budgetSiteZones={US:'America/Los_Angeles',UK:'Europe/London',GB:'Europe/London',
+  DE:'Europe/Berlin',FR:'Europe/Paris',IT:'Europe/Rome',ES:'Europe/Madrid',NL:'Europe/Amsterdam',BE:'Europe/Brussels',
+  IE:'Europe/Dublin',SE:'Europe/Stockholm',PL:'Europe/Warsaw',JP:'Asia/Tokyo',IN:'Asia/Kolkata',
+  SG:'Asia/Singapore',AU:'Australia/Sydney',MX:'America/Mexico_City',BR:'America/Sao_Paulo',
+  AE:'Asia/Dubai',SA:'Asia/Riyadh',TR:'Europe/Istanbul',EG:'Africa/Cairo',ZA:'Africa/Johannesburg'};
+function budgetSiteZone(link){
+  const shop=shopFor(link),site=String(shop?.site||link.site||'').toUpperCase();
+  return site==='US'?budgetSiteZones.US:shop?.timezone||budgetSiteZones[site];
+}
+function budgetHourSlots(shift=0){
+  return Array.from({length:24},(_,hour)=>{
+    const shifted=hour*60+shift,day=Math.floor(shifted/1440),minute=shifted-day*1440;
+    return {hour,day,minute,label:hourlyMinute(minute)};
+  }).sort((a,b)=>a.minute-b.minute);
+}
+function budgetHourDisplay(zone,from,to,mode){
+  const siteSlots=budgetHourSlots();
+  const base={slots:siteSlots,orderSlots:siteSlots,available:false,mode:'site',orderZone:'站点时间'};
+  const end=Date.parse(to+'T00:00:00Z'),start=Date.parse(from+'T00:00:00Z');
+  if(!zone||!Number.isFinite(end))return base;
+  let format;
+  try{format=new Intl.DateTimeFormat('en-US',{timeZone:zone,timeZoneName:'shortOffset'});}catch{return base;}
+  const offset=instant=>{
+    const name=format.formatToParts(instant).find(part=>part.type==='timeZoneName')?.value;
+    if(name==='GMT')return 0;
+    const match=name?.match(/^GMT([+-])(\d{1,2})(?::(\d{2}))?$/);
+    return match?(match[1]==='-'?-1:1)*(Number(match[2])*60+Number(match[3]||0)):null;
+  };
+  const wallOffset=wall=>{
+    const guess=offset(wall);
+    return guess==null?null:offset(wall-guess*60000);
+  };
+  const reference=wallOffset(end+43200000);
+  if(reference==null)return base;
+  if(mode!=='shanghai')return {...base,available:true};
+  const slots=budgetHourSlots(480-reference);
+  let uniform=Number.isFinite(start)&&start<=end&&end-start<=91*86400000;
+  for(let day=start;uniform&&day<=end;day+=86400000){
+    uniform=[0,43200000,86340000].every(time=>wallOffset(day+time)===reference);
+  }
+  return {slots,orderSlots:uniform?slots:siteSlots,available:true,mode,
+    orderZone:uniform?'上海时间':'站点时间',mixedOffsets:!uniform};
+}
+function hourlyTimeZoneView(link,report){
+  return budgetHourDisplay(budgetSiteZone(link),report.from,report.to,budgetClockPreferences.get(syncScope(link)));
+}
+function hourlyTimeZonePicker(display){
+  return '<label class="hourly-clock-select">时区 <select class="in" data-hour-timezone'+
+    (display.available?'':' title="当前站点时区待确认"')+'><option value="site">站点时间</option><option value="shanghai"'+
+    (display.mode==='shanghai'?' selected':'')+(display.available?'':' disabled')+'>上海时间</option></select></label>';
+}
+function hourlyOverview(snap,display){
   const counts=hourlyOrderCounts(hourlyRowsByTime(snap.hours));
   const peak=Math.max(0,...counts.values());
-  const top=[...counts].filter(([,v])=>v===peak).sort((a,b)=>a[0]-b[0]).map(([h])=>hourlyClock(h));
+  const slots=display.orderSlots;
+  const top=slots.filter(slot=>counts.get(slot.hour)===peak).map(slot=>slot.label);
   const note=peak?'出单最多：'+top.join('、')+'（每个时段 '+peak+' 单）':counts.size?'已返回时段均为 0 单':'领星尚未返回小时订单';
-  return '<p>'+esc(note)+'</p><span class="hint">'+esc(snap.from+' 至 '+snap.to)+' · 按领星报表小时累计</span>'+chart360([...counts].map(([hour,orders])=>({hour,orders})),'orders','订单量');
+  return '<p>'+esc(note)+'</p><span class="hint">'+esc(hourlyReportContext(snap,display))+'</span>'+
+    chart360(slots.map((slot,hour)=>({hour,orders:counts.get(slot.hour)})),'orders','订单量',index=>slots[index].label);
 }
 let selectedBudgetCampaign='';
-function hourlyBudgetForm(l,snap){
+function hourlyBudgetForm(l,snap,display){
   const source=snap.modules?.campaignBudgets,items=source?.rows||[];
   if(!items.length)return '<p class="hint">'+esc(source?.error||(source?'当前商品没有可设置的每日预算活动':'请点击顶部「更新领星数据」读取活动预算'))+'</p>';
   const item=items.find(x=>x.key===selectedBudgetCampaign)||items[0];
   const draft=l.campaignBudgetDrafts?.[item.key],saved=draft?.percentages||[];
-  const byHour=new Map((snap.hours||[]).map(r=>[Number(r.hour),r.orders]));
-  return '<form data-form="hour-budget" data-id="'+esc(l.id)+'" class="hour-budget"><h4>分时预算草稿</h4><p>此处仅记录计划比例。保存草稿不会更改领星或 Amazon 广告预算。</p><label>广告活动 <select class="in" name="campaign" data-budget-campaign>'+items.map(x=>'<option value="'+esc(x.key)+'" '+(x.key===item.key?'selected':'')+'>'+esc(x.name)+'</option>').join('')+'</select></label><p>活动基础日预算 '+esc(snap.metrics.currency||'')+esc(item.base)+' · 100% 为基础预算，200% 为两倍</p><p class="hint">小时旁为商品订单量。要执行此方案，请在领星「广告 → 工具 → 分时策略」创建并应用到该活动。<a href="https://www.lingxing.com/help/article/timingTactics-1" target="_blank" rel="noopener noreferrer">领星操作说明</a></p><div class="hours-grid">'+
-    Array.from({length:24},(_,h)=>'<label>'+String(h).padStart(2,'0')+':00 <small>'+esc(byHour.get(h)??'—')+' 单</small><input type="number" min="1" max="200" step="any" placeholder="1–200%" class="in" name="h'+h+'" value="'+esc(saved[h]??'')+'" aria-label="'+h+' 点预算百分比"></label>').join('')+
+  const byHour=hourlyOrderCounts(hourlyRowsByTime(snap.hours)),shanghai=display.mode==='shanghai';
+  const clockNote=!display.available?'当前站点时区待确认。':shanghai?'按站点日期 '+snap.to+' 的时差换算，草稿按站点小时保存。'+
+    (display.mixedOffsets?'统计区间内时差有变化，小时订单保留站点时间。':''):'';
+  return '<form data-form="hour-budget" data-id="'+esc(l.id)+'" class="hour-budget"><h4>分时预算草稿</h4>'+(clockNote?'<p class="hint" role="status">'+esc(clockNote)+'</p>':'')+
+    '<p>此处仅记录计划比例。保存草稿不会更改领星或 Amazon 广告预算。</p><label>广告活动 <select class="in" name="campaign" data-budget-campaign>'+items.map(x=>'<option value="'+esc(x.key)+'" '+(x.key===item.key?'selected':'')+'>'+esc(x.name)+'</option>').join('')+'</select></label><p>活动基础日预算 '+esc(snap.metrics.currency||'')+esc(item.base)+' · 100% 为基础预算，200% 为两倍</p><p class="hint">小时旁为商品订单量。要执行此方案，请在领星「广告 → 工具 → 分时策略」创建并应用到该活动。<a href="https://www.lingxing.com/help/article/timingTactics-1" target="_blank" rel="noopener noreferrer">领星操作说明</a></p><div class="hours-grid">'+
+    display.slots.map(({hour,label,day})=>'<label data-site-hour="'+hour+'"><span>'+esc(label)+(day?' <small>'+(day>0?'次日':'前一日')+'</small>':'')+'</span> <small data-budget-orders>'+esc(byHour.get(hour)??'—')+' 单</small>'+
+      (shanghai?'<small class="hour-budget-origin">站点 '+hourlyClock(hour)+'</small>':'')+
+      '<input type="number" min="1" max="200" step="any" placeholder="1–200%" class="in" name="h'+hour+'" value="'+esc(saved[hour]??'')+'" aria-label="'+(shanghai?'上海 '+label:hour+' 点')+'预算百分比"></label>').join('')+
     '</div><button class="btn primary">保存本地草稿</button></form>';
 }
 let trackerTrendModule,trackerTrendLoading=false,trackerTrendError='';
@@ -1688,7 +1964,7 @@ function cycleEvidence(cycle,snap){
     <div><b>对比窗口</b><span class="hint">前段 ${esc(trendPeriod(cycle.comparison?.previous))}<br>最近 ${esc(trendPeriod(cycle.comparison?.recent))}</span></div>
     <div><b>判断口径</b><span class="hint">使用已结束自然日。零值保留，缺值留空，BSR 在同类目内比较。</span></div>
   </div>${evidence.size?`<div class="track-table"><table aria-label="诊断引用指标"><thead><tr><th>指标</th><th>前段</th><th>最近</th><th>变化与覆盖</th></tr></thead>
-    <tbody>${[...evidence.values()].map(f=>`<tr><th scope="row">${esc(f.label)}</th><td>${esc(trendFactValue(f,f.baseline))}</td><td>${esc(trendFactValue(f,f.value))}</td><td>${esc(trendFactText(f))}</td></tr>`).join('')}</tbody></table></div>`:
+    <tbody>${[...evidence.values()].map(f=>`<tr><th scope="row">${esc(f.label)}</th><td${sortAttribute(f.baseline)}>${esc(trendFactValue(f,f.baseline))}</td><td${sortAttribute(f.value)}>${esc(trendFactValue(f,f.value))}</td><td${sortAttribute(f.change)}>${esc(trendFactText(f))}</td></tr>`).join('')}</tbody></table></div>`:
     '<p class="hint">本周期暂无足够的已匹配指标供引用。</p>'}`;
 }
 function cycleHistory(cycle,saved){
@@ -1696,7 +1972,7 @@ function cycleHistory(cycle,saved){
   const decision={promoted:'已晋级',held:'本轮未晋级',collecting:'积累样本'};
   const scores=value=>[value.hits,value.falseAlarms,value.misses,value.quiet].join(' / ');
   const versions=evolution.history.map(h=>`<li>v${h.version} · ${Math.round(h.from*100)}% → ${Math.round(h.to*100)}% · 验证至 ${esc(h.through)}</li>`).join('');
-  const records=saved?cycle.cycles.map(c=>`<tr><td>${esc(c.through)}</td><td>${c.p0}</td><td>${c.p1}</td><td>v${c.version}</td><td>${esc(c.titles?.join('、')||c.summary||'—')}</td></tr>`).join(''):'';
+  const records=saved?cycle.cycles.map(c=>`<tr><td>${esc(c.through)}</td><td>${c.p0}</td><td>${c.p1}</td><td${sortAttribute(c.version)}>v${c.version}</td><td>${esc(c.titles?.join('、')||c.summary||'—')}</td></tr>`).join(''):'';
   return `<div class="track-diagnostics"><p><strong>规则 v${evolution.version}</strong> · 订单 P1 阈值 ${Math.round(evolution.threshold*100)}% · 已复盘 ${evolution.samples} 周</p>
     <p class="hint">至少 10 个有结果的周样本后，使用独立留出周验证候选。准确判断增加且误报、漏报均未增加，才晋级。</p>
     <p>${decision[v.decision]||'等待验证'}${v.count?' · 留出 '+v.count+' 周 · '+esc(v.from+' 至 '+v.to):''}</p>
@@ -1776,15 +2052,21 @@ function dashboard360(l){
   const readOnly=trackerReadOnly(l);
   const budgetButton=overview?(readOnly?'<a class="btn" href="https://www.lingxing.com/help/article/timingTactics-1" target="_blank" rel="noopener noreferrer">领星分时策略说明</a>':
     '<button class="btn" data-act="orbit-budget" aria-expanded="'+(budgetEditorFor===l.id)+'">分时预算草稿（仅本地）</button>'):'';
-  const budgetForm=overview&&!readOnly&&budgetEditorFor===l.id?hourlyBudgetForm(l,snap):'';
+  const budgetOpen=overview&&!readOnly&&budgetEditorFor===l.id;
+  const hourView=overview?hourlyTimeZoneView(l,snap):null;
+  const periodButtons=buttons('orbit-period',periods,period);
+  const trendHeader=overview?'<header class="overview-toolbar">'+hourlyTimeZonePicker(hourView)+
+    periodButtons+'<div class="overview-budget-action">'+budgetButton+'</div></header>':
+    '<header><h3>'+orbitTabs[orbitSection]+'趋势</h3>'+periodButtons+'</header>';
+  const budgetForm=budgetOpen?hourlyBudgetForm(l,snap,hourView):'';
   if(view.narrow)detail+='<p class="hint">指标和日趋势按所选日期统计。分时、库存及已发布复盘等明细采用原快照 '+esc(snap.from+' 至 '+snap.to)+'。</p>';
   if(overview&&period==='hour'){
-    detail+='<section class="card360"><header><h3>概览趋势 · 小时订单</h3>'+buttons('orbit-period',periods,period)+budgetButton+'</header>'+hourlyOverview(l,snap)+budgetForm+'</section>';
+    detail+='<section class="card360" aria-label="概览趋势">'+trendHeader+hourlyOverview(snap,hourView)+budgetForm+'</section>';
   }else if(fields){
     const daily=view.daily,rows=orbitBuckets(daily?.rows||[],period);
     const field=Object.hasOwn(fields,orbitField)?orbitField:Object.keys(fields)[0];
     const orderNote=orbitSection==='orders'&&daily?.rows?.some(row=>row.nature_order_items<0)?'<p class="hint">广告订单按领星广告归因口径展示。领星返回为负数的自然订单按缺失处理，涉及的汇总周期也留空。</p>':'';
-    detail+='<section class="card360"><header><h3>'+orbitTabs[orbitSection]+'趋势</h3>'+buttons('orbit-period',periods,period)+budgetButton+'</header>'+buttons('orbit-field',fields,field)+orderNote+(rows.length?trend360(rows,field,fields[field]):'')+budgetForm+'</section>'+orbitDetail('期间明细 · '+(m.currency||''),['期间',...Object.values(fields)],daily?.rows?{rows:[...rows].reverse().map(x=>[x.date,...Object.keys(fields).map(k=>x[k])])}:daily);
+    detail+='<section class="card360"'+(overview?' aria-label="概览趋势"':'')+'>'+trendHeader+buttons('orbit-field',fields,field)+orderNote+(rows.length?trend360(rows,field,fields[field]):'')+budgetForm+'</section>'+orbitDetail('期间明细 · '+(m.currency||''),['期间',...Object.values(fields)],daily?.rows?{rows:[...rows].reverse().map(x=>[x.date,...Object.keys(fields).map(k=>x[k])])}:daily);
   }
   if(orbitSection==='orders')detail+=chart;
   if(orbitSection==='overview' && modules.daily?.rows?.length){
@@ -1820,6 +2102,7 @@ function stageView(L){
   if(!L.length)return state.links.some(link=>!window.trackerSourceMode||specifiedAsin(link))?emptyBox('没有符合筛选的链接','换一个运营或站点试试。'):emptyBox('暂无指定新品','运营选定店铺并录入 ASIN 后，该商品才会加入跟踪。',!window.publishedSnapshotReadonly);
   const l=current(L);const s=derive(l);const v=state.view;
   if(v==='360')return dashboard360(l);
+  if(v==='keyword')return `<section class="detail" aria-label="关键词跟踪">${keywordTrackingView(l,syncedReport(l))}</section>`;
   const body=v==='logistics'?(window.trackerSourceMode?liveFreightView(l,s):logisticsView(l,s)):v==='content'?content(l,s):v==='promo'?promo(l,s):v==='perf'?perfView(l):reviews(l,s);
   const detail=detailHead(l,v==='perf'?perfHealth(l):stageOf(v,s))+(v==='perf'||v==='logistics'?'':sourcePanel(l,v))+body;
   return `<section class="detail" aria-label="${esc(VIEW_NAME[v])}">${detail}</section>`;
@@ -1966,10 +2249,10 @@ function logisticsView(l,s){
   }
   h+=`<div class="panel"><div class="ph"><h2>货件时间线</h2><span class="hint">点任一行打开这票货件</span></div>${gantt(all)}</div>`;
   h+=`<div class="panel"><div class="ph"><h2>货件列表</h2><div class="seg" role="group" aria-label="筛选货件">${Object.entries(F).map(([k,[n,a]])=>`<button data-act="ship-filter" data-v="${k}" class="${fk===k?'on':''}" aria-pressed="${fk===k}">${n} ${a.length}</button>`).join('')}</div></div>
-   <div class="scrollx"><table class="tbl" style="min-width:980px"><thead><tr><th>批次</th><th>货件号</th><th>方式</th><th>数量</th><th>线路</th><th>当前节点</th><th>发货</th><th>到港 / ETA</th><th>可售</th><th>头程</th><th></th></tr></thead><tbody>
+   <div class="scrollx"><table class="tbl" style="min-width:980px" aria-label="手动登记货件列表"><thead><tr><th>批次</th><th>货件号</th><th>方式</th><th>数量</th><th>线路</th><th>当前节点</th><th>发货</th><th>到港 / ETA</th><th>可售</th><th>头程</th><th data-sort-ignore></th></tr></thead><tbody>
    ${list.length?list.map(({sh,st})=>{const d=shipDates(sh);const on=sh.id===state.shipSel;
      return `<tr${on?' style="background:var(--raise)"':''}><td style="font-weight:500">${esc(sh.no||'—')}</td><td class="mono" style="font-size:12px;color:var(--fg2)">${esc(sh.shipment||'—')}</td><td>${esc(sh.mode||'—')}</td><td class="mono">${num(sh.qty)?sh.qty:'—'}</td><td style="color:var(--fg2)">${esc(sh.route||'—')}</td>
-      <td>${chip(st.tone,st.label)}</td><td class="d">${short(d.s0)||'—'}</td><td class="d">${short(d.arr)||'—'}${st.delay>0?` <span class="neg" style="font-family:var(--sans);font-size:11.5px">+${st.delay}天</span>`:''}</td><td class="d">${sh.steps[6].date?short(sh.steps[6].date):'—'}</td><td class="mono">${num(sh.headFreight)?moneyS(sh.headFreight):'—'}</td>
+      <td>${chip(st.tone,st.label)}</td><td class="d"${sortAttribute(d.s0)}>${short(d.s0)||'—'}</td><td class="d"${sortAttribute(d.arr)}>${short(d.arr)||'—'}${st.delay>0?` <span class="neg" style="font-family:var(--sans);font-size:11.5px">+${st.delay}天</span>`:''}</td><td class="d"${sortAttribute(sh.steps[6].date)}>${sh.steps[6].date?short(sh.steps[6].date):'—'}</td><td class="mono"${sortAttribute(sh.headFreight)}>${num(sh.headFreight)?moneyS(sh.headFreight):'—'}</td>
       <td><button class="btn" data-act="ship-sel" data-id="${esc(sh.id)}" aria-expanded="${on}">${on?'收起':'明细'}</button></td></tr>`;}).join(''):`<tr><td colspan="11" class="hint">${all.length?'这个筛选下没有货件':'当前没有手动登记的货件。'}</td></tr>`}
    </tbody></table></div></div>`;
   const cur=all.find(x=>x.sh.id===state.shipSel);
@@ -2079,8 +2362,8 @@ function promo(l,s){
     ${fact('核心词自然位',inp(l,'promo.rank',{ph:'如 第 2 页'}))}
     ${fact('Vine',inp(l,'promo.vine',{ph:'如 30 件'}))}
   </div>
-  <div class="promo-actions"><h3>执行动作</h3><div class="scrollx"><table class="tbl"><thead><tr><th style="width:64px">日期</th><th>动作</th><th style="width:90px">执行人</th><th style="width:120px">状态</th>${readonly?'':'<th style="width:40px"><span hidden>删除</span></th>'}</tr></thead><tbody>
-    ${acts.length?acts.map(({x,i})=>`<tr><td class="d">${short(x.date)}</td><td>${esc(x.text)}${x.originalPhase?'<small>'+esc(x.originalPhase)+'</small>':''}</td><td style="color:var(--fg2)">${esc(x.who)}</td><td>${sel(l,'promo.actions.'+i+'.status',ent(ACT_ST),'动作状态')}</td>${readonly?'':`<td><button class="x" data-act="row-del" data-list="promo.actions" data-i="${i}" aria-label="删除这条动作">×</button></td>`}</tr>`).join(''):`<tr><td colspan="${readonly?4:5}" class="hint">还没有动作</td></tr>`}
+  <div class="promo-actions"><h3>执行动作</h3><div class="scrollx"><table class="tbl" aria-label="执行动作"><thead><tr><th style="width:64px">日期</th><th>动作</th><th style="width:90px">执行人</th><th style="width:120px">状态</th>${readonly?'':'<th data-sort-ignore style="width:40px"><span hidden>删除</span></th>'}</tr></thead><tbody>
+    ${acts.length?acts.map(({x,i})=>`<tr><td class="d"${sortAttribute(x.date)}>${short(x.date)}</td><td${sortAttribute(x.text)}>${esc(x.text)}${x.originalPhase?'<small>'+esc(x.originalPhase)+'</small>':''}</td><td style="color:var(--fg2)">${esc(x.who)}</td><td>${sel(l,'promo.actions.'+i+'.status',ent(ACT_ST),'动作状态')}</td>${readonly?'':`<td><button class="x" data-act="row-del" data-list="promo.actions" data-i="${i}" aria-label="删除这条动作">×</button></td>`}</tr>`).join(''):`<tr><td colspan="${readonly?4:5}" class="hint">还没有动作</td></tr>`}
   </tbody></table></div>
   ${readonly?'':rowForm('promo.actions',dateIn('date')+'<input class="in" name="text" placeholder="例如：开启 SP 自动，日预算 300" required aria-label="动作"><input class="in w-s" name="who" placeholder="执行人" aria-label="执行人">')}</div></section>
   ${p.history.length||p.legacy?.length?`<section class="panel"><h2>方案记录</h2>${p.history.map((v,i)=>archived(v,'第 '+(i+1)+' 阶段'+(v.name?' · '+v.name:''))).reverse().join('')}${(p.legacy||[]).map(v=>archived(v,'原阶段方案 · '+v.name)).join('')}</section>`:''}`;
@@ -2106,8 +2389,8 @@ function reviews(l,s){
     ${readonly?'':rowForm('reviews.plan',dateIn('date')+'<input class="in" name="text" placeholder="例如：上架当天提交 Vine 30 件" required aria-label="计划内容">')}</div>
   </div>
   <div class="panel"><div class="ph"><h2>差评处理</h2><span class="hint">${s.open?s.open+' 条未解决':'没有未解决的差评'}</span></div>
-   <div class="scrollx"><table class="tbl"><thead><tr><th style="width:52px">星级</th><th style="width:64px">日期</th><th>问题</th><th>处理动作</th><th style="width:110px">状态</th>${readonly?'':'<th style="width:40px"><span hidden>删除</span></th>'}</tr></thead><tbody>
-    ${bad.length?bad.map(({x,i})=>`<tr><td class="star">${esc(x.star)}★</td><td class="d">${short(x.date)}</td><td>${esc(x.issue)}</td><td>${inp(l,'reviews.bad.'+i+'.action',{ph:'回复 / 联系买家 / 反馈工厂',label:'处理动作'})}</td><td>${sel(l,'reviews.bad.'+i+'.status',ent(BAD_ST),'处理状态')}</td>${readonly?'':`<td><button class="x" data-act="row-del" data-list="reviews.bad" data-i="${i}" aria-label="删除这条差评">×</button></td>`}</tr>`).join(''):`<tr><td colspan="${readonly?5:6}" class="hint">暂无差评</td></tr>`}
+   <div class="scrollx"><table class="tbl" aria-label="差评处理"><thead><tr><th style="width:52px">星级</th><th style="width:64px">日期</th><th>问题</th><th>处理动作</th><th style="width:110px">状态</th>${readonly?'':'<th data-sort-ignore style="width:40px"><span hidden>删除</span></th>'}</tr></thead><tbody>
+    ${bad.length?bad.map(({x,i})=>`<tr><td class="star">${esc(x.star)}★</td><td class="d"${sortAttribute(x.date)}>${short(x.date)}</td><td>${esc(x.issue)}</td><td>${inp(l,'reviews.bad.'+i+'.action',{ph:'回复 / 联系买家 / 反馈工厂',label:'处理动作'})}</td><td>${sel(l,'reviews.bad.'+i+'.status',ent(BAD_ST),'处理状态')}</td>${readonly?'':`<td><button class="x" data-act="row-del" data-list="reviews.bad" data-i="${i}" aria-label="删除这条差评">×</button></td>`}</tr>`).join(''):`<tr><td colspan="${readonly?5:6}" class="hint">暂无差评</td></tr>`}
    </tbody></table></div>
    ${readonly?'':rowForm('reviews.bad','<select class="in w-s" name="star" aria-label="星级"><option>1</option><option>2</option><option>3</option></select>'+dateIn('date')+'<input class="in" name="issue" placeholder="买家反映的问题" required aria-label="问题"><input class="in" name="action" placeholder="处理动作" aria-label="处理动作">','登记差评')}</div>`;
 }
@@ -2131,24 +2414,30 @@ function perfPreviewEcon(e,baseline={}){
     const old=baseline[key];out[key]=num(old)&&!perfFieldIssue(key,old)?old:ECON_PERCENT_FIELDS.includes(key)?(num(e[key])?Math.max(0,Math.min(100,e[key])):0):key==='price'?null:0;
   }return out;
 }
-function perfTrialContext(l,c,recs){
+function perfCurrencyCode(value){
+  const code=String(value??'').trim().toUpperCase();
+  return ({RMB:'CNY','¥':'CNY','￥':'CNY','CN¥':'CNY','£':'GBP','￡':'GBP','€':'EUR'})[code]||(/^[A-Z]{3}$/.test(code)?code:null);
+}
+function perfTrialContext(l,c,recs,selected=null){
   const e=l.econ,complete=k=>recs.length>0&&recs.every(r=>num(r[k])&&r[k]>=0);
-  const currencyCode=value=>{
-    const code=String(value??'').trim().toUpperCase();
-    return ({RMB:'CNY','¥':'CNY','￥':'CNY','CN¥':'CNY','£':'GBP','￡':'GBP','€':'EUR'})[code]||(/^[A-Z]{3}$/.test(code)?code:null);
-  };
-  const currency=currencyCode(productFor(l)?.currency||'CNY');
+  const currency=perfCurrencyCode(productFor(l)?.currency||'CNY');
   const report=syncedReport(l);
   const candidates=[report?.trialMetrics,report?.metrics];
-  const metrics=currency&&candidates.find(m=>currencyCode(m?.report?.currency_code||m?.currency)===currency);
+  const sameRange=!selected||selected.from===report?.from&&selected.to===report?.to;
+  const metrics=sameRange&&currency&&candidates.find(m=>perfCurrencyCode(m?.report?.currency_code||m?.currency)===currency);
   const useWeeklyMoney=!window.trackerSourceMode||currency==='CNY';
-  const periodValue=(k,money=false)=>complete(k)&&(!money||useWeeklyMoney)?c.S[k]:metrics?.[k];
+  const periodValue=(k,money=false)=>{
+    if(complete(k)&&(!money||useWeeklyMoney))return c.S[k];
+    if(selected&&money&&currency&&currency===selected.currency&&num(selected.metrics[k]))return selected.metrics[k];
+    return metrics?.[k];
+  };
   const summaryRatio=key=>num(metrics?.[key])&&metrics.units>0?metrics[key]/metrics.units:null;
   const summaryReturnRate=summaryRatio('returns');
   const orderCosts=Object.fromEntries((report?.modules?.trialCosts?.rows||[]).filter(([, ,code])=>code===currency).map(([key,amount,,units,total])=>[key,{amount,units,total}]));
   const recordedHead=shipAvgHead(l.id);
   const referencePrice=productReferencePrice(l);
-  const periodPrice=useWeeklyMoney&&complete('sales')&&complete('units')&&c.S.units>0?c.S.sales/c.S.units:summaryRatio('sales');
+  const sales=periodValue('sales',true),units=periodValue('units');
+  const periodPrice=selected?(num(sales)&&units>0?sales/units:null):useWeeklyMoney&&complete('sales')&&complete('units')&&c.S.units>0?c.S.sales/c.S.units:summaryRatio('sales');
   const defaults={
     price:referencePrice??periodPrice,
     cogs:orderCosts.cogs?.amount,head:recordedHead??orderCosts.head?.amount,fba:orderCosts.fba?.amount,
@@ -2316,6 +2605,202 @@ function perfPreviewPeriodInput(input){
   perfRefreshLatest(link,rows);
 }
 
+const keywordPeriodByProduct=new Map();
+const keywordDayRanges=[7,14,30];
+const keywordPreferences=new Map(),keywordReviewRuns=new Map(),keywordTrendCache=new WeakMap();
+const keywordNumber=value=>num(value)?value.toLocaleString('zh-CN',{maximumFractionDigits:2}):'—';
+const keywordNaturalRankLabel=source=>({xiyou:'西柚',sellersprite:'卖家精灵',lingxing:'领星'})[source]||'';
+let keywordCharts=new Map(),openKeywordChartState;
+function keywordOptions(link){
+  const scope=syncScope(link);
+  if(!keywordPreferences.has(scope))keywordPreferences.set(scope,{kind:null,term:null,category:''});
+  return keywordPreferences.get(scope);
+}
+function keywordFacts(report,category){
+  let entries=keywordTrendCache.get(report);
+  if(!entries){entries=new Map();keywordTrendCache.set(report,entries);}
+  if(!entries.has(category))entries.set(category,trackerTrendModule.trackerKeywordTrend(report,category));
+  return entries.get(category);
+}
+function keywordEvidenceText(row){
+  const relation=row.r==null?'样本不足或变化持平':row.r===0?'无明显同向变化':(row.r>0?'同向':'反向')+'（r '+row.r.toFixed(2)+'）';
+  return row.label+' · '+(row.lag?'滞后 '+row.lag+' 天':'同日')+' · '+relation+' · '+row.n+' 对';
+}
+const keywordReviewKey=(link,report,category)=>JSON.stringify([trendRunKey(link,report),category,report.modules?.keywordTracking?.xiyouUpdatedAt]);
+async function generateKeywordReview(){
+  const link=current(filtered()),report=syncedReport(link);
+  if(!report||!trackerTrendModule)return;
+  const data=keywordFacts(report,keywordOptions(link).category),key=keywordReviewKey(link,report,data.category);
+  const prompt=trackerTrendModule.keywordReviewPrompt(data);
+  if(!prompt||keywordReviewRuns.get(key)?.pending)return;
+  if(keywordReviewRuns.size>=12)keywordReviewRuns.delete(keywordReviewRuns.keys().next().value);
+  keywordReviewRuns.set(key,{pending:true});render(true);
+  try{
+    const response=await fetch('/api/llm/responses',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({input:prompt.input})});
+    const result=await response.json();
+    if(!response.ok)throw Error(result.error||'模型服务暂不可用');
+    keywordReviewRuns.set(key,{findings:trackerTrendModule.parseKeywordReview(result.text,prompt.facts)});
+  }catch(error){keywordReviewRuns.set(key,{error:error.message||'AI 判断未生成'});}
+  finally{render();}
+}
+function keywordTrendView(link,report,period,rangeDays){
+  if(report.modules.keywordTracking.version!==3)return '<p class="hint">更新本款快照后可查看关键词每日变化与 AI 影响判断。</p>';
+  if(!trackerTrendModule){
+    if(!trackerTrendLoading&&!trackerTrendError)queueMicrotask(loadTrendModule);
+    return '<p class="hint">'+esc(trackerTrendError||'正在读取每日趋势。')+'</p>';
+  }
+  const pref=keywordOptions(link),data=keywordFacts(report,pref.category);
+  const searchDays=data.days.some(row=>row.searches.size);
+  const kind=pref.kind??(searchDays||!data.days.some(row=>row.exact.size)?'searches':'exact');
+  const terms=data.options[kind];
+  const firstDailyTerm=[...terms.keys()].find(key=>data.days.some(row=>row[kind].has(key)));
+  const term=pref.term===''?'':terms.has(pref.term)?pref.term:firstDailyTerm??'';
+  const allTerms='全部'+(kind==='exact'?'精确投放词':'出单搜索词');
+  const series=data.series(kind,term);
+  const range=rangeDays?{from:addDays(report.to,1-rangeDays),to:report.to}:period;
+  const rows=range?series.filter(row=>row.date>=range.from&&row.date<=range.to):series;
+  const select=(key,label,items,value)=>'<label>'+label+'<select class="in" aria-label="'+label+'" data-keyword-filter="'+key+'">'+items.map(([id,text])=>
+    '<option value="'+esc(id)+'" '+(id===value?'selected':'')+'>'+esc(text)+'</option>').join('')+'</select></label>';
+  const control='<div class="controls">'+select('kind','关键词口径',[['searches','出单搜索词'],['exact','精确投放词']],kind)+
+    select('term','跟踪关键词',[['',allTerms+'汇总'],...terms],term)+
+    select('category','BSR 类目',data.ranks.length?data.ranks.map(row=>[row.label,row.label]):[['','暂无同类目 BSR 样本']],data.category||'')+
+    '<div class="pills" role="group" aria-label="关键词日期范围">'+keywordDayRanges.map(days=>
+      '<button type="button" data-act="keyword-period" data-v="'+days+'" aria-pressed="'+(rangeDays===days)+'">最近 '+days+' 天</button>').join('')+
+      '<button type="button" data-act="keyword-period" data-v="all" aria-pressed="'+!range+'">全部已同步日</button></div></div>';
+  const fmt=(value,metric)=>metric==='cvr'&&num(value)?value.toFixed(2)+'%':keywordNumber(value);
+  const trend=(value,prior,metric)=>{
+    if(!num(value)||!num(prior))return '';
+    const delta=metric==='cvr'?Math.round((value-prior)*100)/100:value-prior,ranked=['rank','bsr'].includes(metric);
+    if(!delta)return '<small class="keyword-day-change hint">持平</small>';
+    const change=ranked?(delta<0?'前进 ':'后退 ')+keywordNumber(Math.abs(delta))+' 名':(delta>0?'+':'−')+keywordNumber(Math.abs(delta))+(metric==='cvr'?' 个百分点':'');
+    const up=ranked?delta<0:delta>0;
+    return '<small class="keyword-day-change '+(up?'keyword-up':'keyword-down')+'">'+change+'</small>';
+  };
+  const keywordFields=[['impressions','SP 曝光'],['clicks','SP 点击'],['orders','关键词直接广告订单'],['cvr','广告转化率'],
+    ...(term?[['rank','关键词自然排名']]:[])];
+  const linkFields=[['bsr','类目 BSR'],['organic','链接自然单'],['sessions','链接访客']];
+  const fields=[...keywordFields,...linkFields];
+  const chartFields=fields.filter(([field])=>['clicks','orders','bsr','organic'].includes(field)||field==='rank'&&term);
+  const termLabel=term?terms.get(term):allTerms;
+  keywordCharts=new Map();
+  const cards=chartFields.map(([field,label])=>{
+    const last=rows.findLastIndex(row=>num(row[field])),latest=rows[last],ranking=field==='rank'||field==='bsr';
+    if(latest)keywordCharts.set(field,{field,label,ranking,rows,last,context:[link.sku,termLabel,field==='bsr'?data.category:null,
+      rows[0].date+' 至 '+rows.at(-1).date].filter(Boolean).join(' · ')});
+    return '<article class="keyword-chart"><h3>'+label+'</h3><p class="hint">'+(latest?esc(latest.date+' · '+fmt(latest[field],field)):'该范围暂无数据')+'</p>'+
+      trend360(rows,field,label,ranking)+(latest?'<button class="keyword-chart-open" type="button" data-act="keyword-chart" data-v="'+field+'" aria-haspopup="dialog" aria-label="放大 '+label+'趋势"><span>放大</span></button>':'')+'</article>';
+  }).join('');
+  const byDate=new Map(series.map(row=>[row.date,row]));
+  const linkDivider=field=>field==='bsr'?' class="keyword-link-start"':'';
+  const dailyTable=rows.length?'<div class="hourly-table-scroll keyword-daily" role="region" aria-label="关键词每日变化表格" tabindex="0"><table aria-label="关键词每日变化">'+
+    '<colgroup span="1"></colgroup><colgroup span="'+keywordFields.length+'"></colgroup><colgroup span="'+linkFields.length+'"></colgroup>'+
+    '<thead><tr><th class="keyword-day" scope="col" rowspan="2">日期</th><th scope="colgroup" colspan="'+keywordFields.length+'">'+(term?'关键词表现':'关键词汇总')+
+    '</th><th class="keyword-link-start" scope="colgroup" colspan="'+linkFields.length+'">链接对照</th></tr><tr>'+
+    fields.map(([field,label])=>'<th scope="col"'+linkDivider(field)+'>'+label+'</th>').join('')+'</tr></thead><tbody>'+[...rows].reverse().map(row=>{
+      const prior=byDate.get(addDays(row.date,-1));
+      return '<tr><th class="keyword-day" scope="row"'+sortAttribute(row.date)+'>'+esc(row.date)+(row.open?' <small class="hint">未结日</small>':'')+(row.incomplete?' <small class="hint">广告部分</small>':'')+'</th>'+
+        fields.map(([field])=>{
+          const comparable=!row.open&&!prior?.open&&(field==='rank'?row.rankSource===prior?.rankSource:
+            linkFields.some(([key])=>key===field)||!row.incomplete&&!prior?.incomplete);
+          const source=field==='rank'?keywordNaturalRankLabel(row.rankSource):'';
+          return '<td'+linkDivider(field)+sortAttribute(row[field])+'>'+fmt(row[field],field)+(source?'<small class="rank-day hint">'+source+'</small>':'')+
+            (comparable?trend(row[field],prior?.[field],field):'')+'</td>';
+        }).join('')+'</tr>';
+    }).join('')+'</tbody></table></div>':'<p class="hint">所选日期暂无逐日数据。</p>';
+  const rangeNote=range?'<p class="hint" role="status">'+esc(range.from+' 至 '+range.to+' · 已同步 '+rows.length+' 天'+
+    (rangeDays&&rows.length<rangeDays?'，其余日期待同步':''))+'</p>':'';
+  const dailyPanel='<section class="keyword-daily-panel" aria-labelledby="keyword-daily-heading"><h3 id="keyword-daily-heading" tabindex="-1">'+
+    (term?'关键词每日表现 · ':'关键词每日汇总 · ')+esc(termLabel)+'</h3><p class="hint">'+
+    (term&&!rows.some(row=>keywordFields.some(([field])=>num(row[field])))&&rows.length?'所选关键词在这段日期暂无逐日记录。':'数值下方显示较前一自然日的变化。')+
+    ' — 表示暂无数据。BSR、自然单和访客为该 ASIN 的链接数据。'+(data.category?' BSR 类目 '+esc(data.category)+'。':'')+'</p>'+rangeNote+dailyTable+'</section>';
+  const result=keywordReviewRuns.get(keywordReviewKey(link,report,data.category));
+  const scheduled=scheduledDiagnosis(link,report)?.model?.keywordReview;
+  const rankVersion=report.modules.keywordTracking.xiyouUpdatedAt??null;
+  const findings=result?.findings||(scheduled?.category===data.category&&(scheduled.rankUpdatedAt??null)===rankVersion?scheduled.findings:[]);
+  const evidence=new Map(data.facts.map(row=>[row.id,row]));
+  const evidenceTable=(key,label)=>{
+    const test=data.facts.filter(row=>row.topic===key),ready=test.filter(row=>row.r!=null);
+    const details=(ready.length?ready:test).slice(0,12);
+    return '<article><h4>'+esc(label)+'</h4><p>'+esc(ready.length?'可比关系 '+ready.length+' 项':'可比样本不足，暂无法判断方向')+'</p>'+
+      (details.length?'<details><summary>查看证据</summary><ul>'+details.map(row=>'<li>'+esc(keywordEvidenceText(row))+'</li>').join('')+'</ul></details>':'')+'</article>';
+  };
+  const usable=Boolean(trackerTrendModule.keywordReviewPrompt(data));
+  const review='<section class="keyword-review"><div class="ph"><div><h3>AI 判断 · 关键词、BSR 与自然单</h3><p class="hint">按本次快照的完整逐日区间分析 · 已结束 '+data.closedDays+' 天 · 有直接订单的搜索词 '+data.scored.length+' 个</p></div>'+
+    (window.publishedSnapshotReadonly?'':'<button class="btn" data-act="keyword-ai" '+(!usable||result?.pending?'disabled':'')+'>'+(result?.pending?'正在分析…':'生成 AI 判断')+'</button>')+'</div>'+
+    '<p class="hint">按连续自然日变化比较同日和滞后 2 天的关系；至少 7 对有效样本才计算相关性。排名数字越小越靠前。结论用于复核，相关性无法确认归因。</p>'+
+    (result?.error?'<p role="status">'+esc(result.error)+'</p>':'')+'<div class="trend360-findings">'+Object.entries(trackerTrendModule.keywordTopics).map(([key,title])=>{
+      const item=findings?.find(row=>row.topic===key);
+      return item?'<article><h4>'+esc(title)+'</h4><p>'+esc(item.insight)+'</p><p><strong>复核动作</strong> '+esc(item.action)+'</p><ul>'+item.evidence.map(id=>evidence.get(id)).filter(Boolean).map(row=>'<li>'+esc(keywordEvidenceText(row))+'</li>').join('')+'</ul></article>':evidenceTable(key,title);
+    }).join('')+'</div></section>';
+  const headline=rows.length?'<div class="keyword-bands">'+[['每日数据',rows[0].date+' 至 '+rows.at(-1).date,rows.length+' 天'],
+    ['参与跟踪的关键词',terms.size,'按所选关键词口径'],['链接自然单',fmt(rows.at(-1).organic,'organic'),'末日 · 领星日报'],
+    ['类目 BSR',fmt(rows.at(-1).bsr,'bsr'),data.category||'暂无排名']].map(([label,value,note])=>
+    '<article><span class="hint">'+label+'</span><strong>'+esc(value)+'</strong><small class="hint">'+esc(note)+'</small></article>').join('')+'</div>':'';
+  return '<div class="keyword-workspace">'+control+dailyPanel+headline+'<div class="keyword-chart-grid">'+(rows.length?cards:'')+'</div>'+review+'</div>';
+}
+function keywordTrackingView(link,report){
+  const reportAsin=String(report?.metrics?.asin||'').trim().toUpperCase();
+  const data=reportAsin&&reportAsin!==String(link.asin).trim().toUpperCase()?null:report?.modules?.keywordTracking;
+  const periods=[2,3].includes(data?.version)&&Array.isArray(data.rows)?data.rows:[];
+  const schedule=scheduleStatus.get(link.id);
+  const marketStatus=schedule?.market?'<p class="hint" role="status">'+esc([schedule.market+' 站 · 每日 16:30（北京时间）',
+    schedule.closedThrough?'已更新至站点 '+schedule.closedThrough:'等待首轮站点日报',schedule.running?'正在同步':schedule.error,schedule.next?'下一次 '+beijingTime(schedule.next):''].filter(Boolean).join(' · '))+'</p>':'';
+  const button=window.publishedSnapshotReadonly||link.sharedRoster?'':'<button class="btn" data-act="keyword-refresh" '+(syncPending.has(link.id)?'disabled':'')+'>'+(syncPending.has(link.id)?'正在同步…':'更新本款领星数据')+'</button>';
+  const header='<section class="panel" aria-label="关键词周期跟踪"><div class="ph"><div><h2>关键词周期跟踪</h2><span class="hint">'+
+    esc([shopFor(link)?.name||link.store,link.sku,link.asin].filter(Boolean).join(' · '))+'</span></div><div class="controls">'+reportTime(report?.syncedAt)+button+'</div></div>'+
+    marketStatus+(syncErrors.has(link.id)?'<p class="hint" role="status">'+esc(syncErrors.get(link.id))+'</p>':'');
+  const unavailable={range:'请选择 92 天以内的周期。',unavailable:'领星广告账户暂不可用，等待关键词同步。',unlinked:'该店铺尚未关联领星广告账户。'};
+  if(!periods.length)return header+'<p class="hint" role="status">'+(unavailable[data?.status]||(data?'当前快照等待新版关键词数据同步。':'等待本款领星关键词数据同步。'))+'</p></section>';
+  const dateSelection=keywordPeriodByProduct.get(syncScope(link));
+  const rangeDays=keywordDayRanges.find(days=>String(days)===dateSelection);
+  const active=periods.find(period=>period.from===dateSelection);
+  const selected=active||periods[0];
+  const rankFallback={ok:'卖家精灵已补回可匹配的自然排名，按返回的数据日期入表。',empty:'卖家精灵没有返回可匹配的日期和排名。',
+    unavailable:'卖家精灵补源暂不可用。',quota:'卖家精灵额度不足，暂无法补排名。',unsupported:'当前卖家精灵 MCP 未开放 ASIN 关键词自然排名工具。'};
+  const xiyouStatus=data.xiyouRankThrough?'西柚自然位已记录至 '+data.xiyouRankThrough+(data.xiyouRankStatus==='partial'?'，部分词或日期待补齐。':'。'):
+    ({empty:'西柚暂未返回这些词的自然位。',waiting:'西柚所选日期的数据尚未齐备。',unavailable:'西柚自然排名暂未成功取回。'})[data.xiyouRankStatus];
+  const warnings=[data.excludedGroups?data.excludedGroups+' 个广告组含其他商品或归属无法确认，已略过。':'',
+    data.unavailableProfiles?'部分广告账户的商品归属尚未核对。':'',
+    data.naturalRankStatus==='empty'?'领星暂无该 ASIN 在所选周期的自然排名记录。':data.naturalRankStatus==='unavailable'?'领星自然排名接口暂未返回数据。':'',
+    xiyouStatus||rankFallback[data.rankSupplement]].filter(Boolean);
+  const incomplete=(period,kind)=>Boolean(data.excludedGroups||data.unavailableProfiles||period[kind==='searches'?'searchIncomplete':'exactIncomplete']);
+  const amount=(value,monetary)=>!num(value)||monetary&&!data.currency?'—':monetary?value.toLocaleString('zh-CN',{minimumFractionDigits:2,maximumFractionDigits:2}):value.toLocaleString('zh-CN');
+  const cvr=row=>num(row.orders)&&num(row.clicks)&&row.clicks>0?(100*row.orders/row.clicks).toFixed(2)+'%':'—';
+  const summary=(period,kind)=>{
+    const rows=period[kind],partial=incomplete(period,kind);
+    if(!rows.length&&partial)return '<td>—</td><td>—</td>';
+    const orders=rows.every(row=>num(row.orders))?rows.reduce((n,row)=>n+row.orders,0):null;
+    const flag=partial?' <small class="hint">部分</small>':'';
+    return '<td'+sortAttribute(rows.length)+'>'+rows.length+flag+'</td><td'+sortAttribute(orders)+'>'+amount(orders)+(orders!=null?flag:'')+'</td>';
+  };
+  const moneyLabel=data.currency?'（'+esc(data.currency)+'）':'';
+  const details=(kind,title,first,empty)=>{
+    const rows=selected[kind];
+    return '<section class="keyword-terms" aria-label="'+title+'"><h3>'+title+'</h3>'+(rows.length?
+      '<div class="hourly-table-scroll" role="region" aria-label="'+title+'明细表格" tabindex="0"><table aria-label="'+title+'明细"><thead><tr><th scope="col">'+first+
+      '</th><th scope="col">本周 ASIN 自然排名</th><th scope="col">最新 ABA 搜索排名</th><th scope="col">SP 曝光</th><th scope="col">SP 商品点击</th><th scope="col">直接广告订单</th><th scope="col">直接广告转化率</th><th scope="col">广告花费'+moneyLabel+'</th><th scope="col">直接广告销售额'+moneyLabel+'</th></tr></thead><tbody>'+
+      rows.map(row=>'<tr><th scope="row">'+(data.version===3?'<button class="keyword-term-button" type="button" data-act="keyword-term" data-kind="'+kind+'" data-v="'+esc(row.text.trim().toLowerCase())+'" aria-label="查看 '+esc(row.text)+' 每日表现">'+esc(row.text)+'</button>':esc(row.text))+
+        '</th><td'+sortAttribute(row.naturalRank)+'>'+amount(row.naturalRank)+(row.rankDate?'<small class="rank-day hint">'+esc([row.rankDate,keywordNaturalRankLabel(row.naturalRankSource)].filter(Boolean).join(' · '))+'</small>':'')+'</td><td>'+amount(row.abaRank)+'</td><td>'+amount(row.impressions)+'</td><td>'+amount(row.clicks)+'</td><td>'+amount(row.orders)+'</td><td>'+cvr(row)+'</td><td>'+amount(row.spend,true)+'</td><td>'+amount(row.sales,true)+'</td></tr>').join('')+
+      '</tbody></table></div>':'<p class="hint">'+(incomplete(selected,kind)?'这期暂无可核对的数据。':empty)+'</p>')+
+      (incomplete(selected,kind)&&rows.length?'<p class="hint">本期仅显示已核对的广告数据。</p>':'')+'</section>';
+  };
+  const context=data.version===3&&trackerTrendModule?keywordFacts(report,keywordOptions(link).category):null;
+  const periodContext=period=>{
+    const values=context?.weekly(period.from,period.to);
+    const bsr=values?.rankSamples>1?keywordNumber(values.rankStart)+' → '+keywordNumber(values.rankEnd):keywordNumber(values?.rankEnd);
+    return '<td'+sortAttribute(values?.rankEnd)+'>'+bsr+'</td><td>'+keywordNumber(values?.organic)+'</td>';
+  };
+  return header+keywordTrendView(link,report,active,rangeDays)+'<h3>每周关键词汇总</h3><p class="hint">周一至周日。点击周区间可缩小上方每日范围。'+(context?.category?'BSR 类目 '+esc(context.category)+'。':'')+'ABA 搜索排名为站点最新热度。点击和转化采用 SP 口径。</p>'+
+    (warnings.length?'<p class="hint" role="status">'+esc(warnings.join(' '))+'</p>':'')+
+    '<div class="hourly-table-scroll keyword-periods" role="region" aria-label="关键词周期表格" tabindex="0"><table aria-label="关键词周期概览"><thead><tr><th scope="col">周期</th><th scope="col">出单搜索词数</th><th scope="col">搜索词直接订单</th><th scope="col">精确投放词数</th><th scope="col">精确投放直接订单</th><th scope="col">同类目 BSR（首→末）</th><th scope="col">链接自然单</th></tr></thead><tbody>'+
+    periods.map(period=>{
+      const focused=period===(data.version===3?active:selected);
+      return '<tr'+(focused?' class="keyword-current"':'')+'><th scope="row"'+sortAttribute(period.from)+'><button type="button" class="btn" data-act="keyword-period" data-v="'+esc(period.from)+'" aria-pressed="'+focused+'">'+esc(period.from+' 至 '+period.to)+'</button></th>'+summary(period,'searches')+summary(period,'exact')+periodContext(period)+'</tr>';
+    }).join('')+
+    '</tbody></table></div><p class="hint">当前明细 · '+esc(selected.from+' 至 '+selected.to)+'</p>'+
+    details('searches','出单搜索词','客户搜索词','本期没有带来直接广告订单的搜索词。')+details('exact','精确投放词','投放关键词','本期暂无精确匹配投放记录。')+'</section>';
+}
+
 const publishedTrialInputs=new Map();
 function withPublishedTrial(l){
   return window.publishedSnapshotReadonly&&publishedTrialInputs.has(l.id)?{...l,econ:publishedTrialInputs.get(l.id)}:l;
@@ -2323,8 +2808,9 @@ function withPublishedTrial(l){
 function perfView(l,editorsOnly=false,previewOnly=false){
   if(!previewOnly)l=withPublishedTrial(l);
   const readonly=window.publishedSnapshotReadonly||l.sharedRoster;
-  const all=perfOf(l.id);const recs=window.trackerSourceMode?all:rangeRecs(all,state.range);const c=perfCalc(l,recs);const S=c.S;const ue=c.ue;const e=l.econ;
-  const seg=(items,cur,act,label)=>`<div class="seg" role="group" aria-label="${label}">${items.map(([k,t])=>`<button data-act="${act}" data-v="${k}" class="${cur===k?'on':''}" aria-pressed="${cur===k}">${t}</button>`).join('')}</div>`;
+  const report=syncedReport(l),selected=perfDateWindow(l,report);
+  const all=perfOf(l.id),recs=perfPeriodRecords(l,selected,all),c=perfCalc(l,recs),S=c.S,ue=c.ue,e=l.econ;
+  const seg=(items,cur,act,label,cls='')=>`<div class="seg${cls?' '+cls:''}" role="group" aria-label="${label}">${items.map(([k,t,action=act])=>`<button type="button" data-act="${action}" data-v="${k}" class="${cur===k?'on':''}" aria-pressed="${cur===k}">${t}</button>`).join('')}</div>`;
   const kpi=(k,v,nt,cls,vcls)=>`<div class="kpi"><span class="k">${k}</span><span class="v ${vcls||''}">${v}</span><span class="n ${cls||''}">${nt}</span></div>`;
   const tacosCls=num(c.tacos)&&num(c.beTacos)?(c.tacos>c.beTacos?'bad':c.tacos>c.beTacos*0.8?'warn':'ok'):'';
   const master=window.systemData;
@@ -2340,16 +2826,25 @@ function perfView(l,editorsOnly=false,previewOnly=false){
     const currencies=new Set(orders.map(r=>r.orderCurrency));
     return currencies.size===1 && orders[0].orderCurrency?orders[0].orderCurrency+' '+orders.reduce((n,r)=>n+Number(r[key]),0).toFixed(2):'—';
   };
-  const report=syncedReport(l),selection=window.trackerSourceMode?reportSelection(l):{range:state.range};
+  const selection=window.trackerSourceMode?reportSelection(l):{range:state.range};
   const matched=report&&reportKey(l,report)===reportKey(l,selection);
   const dates=selection.range==='custom'?selection:report;
   const dateForm=window.trackerSourceMode&&!readonly?'<form class="controls" data-ui-fields data-report-dates><label>开始日期 <input class="in" type="date" name="from" value="'+esc(dates?.from||addDays(TODAY,-27))+'" required></label><label>结束日期 <input class="in" type="date" name="to" value="'+esc(dates?.to||TODAY)+'" required></label><button class="btn" '+(syncPending.has(l.id)?'disabled':'')+'>应用自定义日期</button></form>':'';
   const period=report?`<span class="hint">${esc(report.from+' 至 '+report.to)} · ${reportTime(report.syncedAt)}</span>`:'';
-  let h=`<div class="panel"><div class="ph"><h2>经营数据</h2>${readonly?period:seg([['4w','近 4 周'],['12w','近 12 周'],['all','全部']],selection.range,'range','时间范围')}</div>${dateForm}
+  const businessPeriod=selected||report,businessMetrics=selected?.metrics||report?.metrics;
+  const snapshotOnly=readonly||selection.range==='custom';
+  const periodOptions=[...(window.trackerSourceMode&&report?perfDayRanges.map(([key,label])=>[key,label,'perf-days']):[]),
+    ...(readonly?[]:[['4w','近 4 周'],['12w','近 12 周'],['all','全部']]),
+    ...(snapshotOnly&&report?[[0,'完整快照','perf-days']]:[])];
+  const rangeControls=periodOptions.length?seg(periodOptions,selected?.length??(snapshotOnly?0:selection.range),'range','经营数据日期范围','perf-range'):'';
+  const coverage=selected?`<p class="hint" role="status" data-perf-active-period>${esc(selected.from+' 至 '+selected.to)} · 日报覆盖 ${selected.coverage} / ${selected.length} 天</p>`:'';
+  let h=`<div class="panel"><div class="ph"><h2>经营数据</h2>${rangeControls}</div>${readonly?period:dateForm}
+   ${coverage}
    ${!readonly&&!matched&&window.trackerSourceMode?`<p class="hint" role="status">${syncErrors.has(l.id)?'所选范围同步失败': '正在读取所选范围的领星数据…'}${report?' · 下方保留上次同步结果':''}</p>`:''}
    ${report?`<div class="kpis" data-perf-kpis>${[['orders','订单数'],['units','销售件数'],['sales','销售额'],['profit','领星毛利'],['sessions','访客'],['adSpend','广告花费'],['adSales','广告销售额'],['adOrders','广告订单'],['returns','退货件数']].map(([key,label])=>{
-      const v=report.metrics[key],money=['sales','profit','adSpend','adSales'].includes(key);
-      return kpi(label,v==null?'—':esc((money?report.metrics.currency:'')+String(v)),v==null?'领星未返回':report.from+' 至 '+report.to);
+      const v=businessMetrics[key],money=['sales','profit','adSpend','adSales'].includes(key);
+      const shown=selected&&num(v)?v.toLocaleString('zh-CN',{maximumFractionDigits:2}):String(v);
+      return kpi(label,v==null?'—':esc((money?businessMetrics.currency||'':'')+shown),v==null?'领星未返回':businessPeriod.from+' 至 '+businessPeriod.to);
     }).join('')}</div>`:window.trackerSourceMode?'':master?`<div class="kpis">
     ${kpi('订单数',selectedShop&&!unavailable?new Set(orders.map(r=>r.orderId)).size:'—',selectedShop?esc(selectedShop.name):'待匹配领星店铺')}
     ${kpi('销售件数',selectedShop&&!unavailable?units:'—',start+' 至 '+end)}
@@ -2367,11 +2862,14 @@ function perfView(l,editorsOnly=false,previewOnly=false){
    </div>`:`<p class="hint">${all.length?'这个时间范围内没有记录，换「全部」看看。':'还没有经营数据。取得周期数据并填好单件成本后，就能算出 CPA、保本 TACoS 和净利润。'}</p>`}</div>`;
 
   if(master?.trackerScoped||readonly&&report){
-    h+='<section class="panel"><div class="ph"><h2>分时表现</h2></div>'+hourlyPerformanceTable(report)+'</section>';
+    const hours=report?hourlyTimeZoneView(l,report):null;
+    h+='<section class="panel" aria-label="经营分时表现"><div class="ph"><div><h2>分时表现</h2>'+
+      (selected?'<span class="hint">按下方标注的完整快照日期统计</span>':'')+'</div>'+
+      (hours?hourlyTimeZonePicker(hours):'')+'</div>'+hourlyPerformanceTable(report,hours)+'</section>';
   }
   const trialPreview=Boolean(window.publishedSnapshotReadonly&&report);
   if(!readonly||trialPreview){
-  const trialEcon=perfPreviewEcon(e),trial=perfTrialContext({...l,econ:trialEcon},c,recs),trialPrice=trial.price,trialUE=unitEcon({...l,econ:trial.values},trialPrice,trial.rate);
+  const trialEcon=perfPreviewEcon(e),trial=perfTrialContext({...l,econ:trialEcon},c,recs,selected),trialPrice=trial.price,trialUE=unitEcon({...l,econ:trial.values},trialPrice,trial.rate);
   const linked=perfLinkedAnalysis(trial.values,trial.c,trialUE,trial.recs);
   let be=editorsOnly?'':perfAnalysisHTML(trial.values,trial.c,trialUE,trial.recs);
   // waterfall
@@ -2397,13 +2895,13 @@ function perfView(l,editorsOnly=false,previewOnly=false){
   if(trialUE&&num(e.targetMargin)&&e.targetMargin/100>trialUE.unit/trialUE.netPrice)wf+='<p class="note" role="status">经营提醒：目标净利率高于当前单件广告前利润率；按当前售价、成本及退货率，即使不投广告也无法达到。请调整售价、成本或目标。此提醒不阻止保存，也不隐藏亏损。</p>';
   if(econIssue)wf='<p class="note" role="alert">'+esc(econIssue)+'；图表继续显示预览，异常比例暂按 0–100% 边界值计算，异常金额暂按 0（售价用实际均价）；异常值未保存。当前图示不可再售比例 '+trialEcon.unsellable+'%。</p>'+wf;
   const productCosts=productEconDefaults(productFor(l));
-  const vatDefault=standardVatRate(l),reportDays=report?days(report.from,report.to)+1:0;
+  const vatDefault=standardVatRate(l),reportDays=businessPeriod?days(businessPeriod.from,businessPeriod.to)+1:0;
   const adMode=trial.byCPA?'cpa':'total';
   const adField=(mode,label,value)=>`<div class="fact" data-trial-ad-field="${mode}"${mode===adMode?'':' hidden'}><span>${label}</span>${value}</div>`;
   h+=`<div class="two"> 
     <div class="panel"><h2>分析</h2><p class="hint">关联右侧单件利润测算；售价、成本与目标调整即时重算。广告花费、销售件数及广告订单均使用右侧可编辑的试算输入。</p><div id="perf-analysis-output" data-perf-break-even>${be}</div></div>
     <div class="panel"><h2>单件利润测算（${esc(currencyLabel().trim()||'¥')}）</h2>
-      ${reportDays>0?`<p class="hint">领星参考周期 ${esc(report.from)} 至 ${esc(report.to)}（${reportDays} 天）</p>`:''}
+      ${reportDays>0?`<p class="hint">领星参考周期 ${esc(businessPeriod.from)} 至 ${esc(businessPeriod.to)}（${reportDays} 天）</p>`:''}
       <p class="hint">${trialPreview?'试算输入仅在当前页面有效。可用的参考值来自已发布领星快照。':window.trackerSourceMode?'手动更新和自动取数都会同步参考值。广告花费用同币种的领星周期报表，单件成本用有费用记录的 FBA 订单均值。手填值优先。':'有周期记录时自动带入参考值，手填值优先。'}缺失的成本请按实际填写。</p>
       <div class="facts" id="perf-econ-inputs">${ECON.map(([k,n])=>{
         if(k==='vatRate'&&vatDefault==null)return '';
@@ -2457,16 +2955,16 @@ function perfView(l,editorsOnly=false,previewOnly=false){
   const fallbackDate=monday(addDays(TODAY,-7)),lastDate=last&&(last.to||last.from);
   const suggested=validPeriodDate(lastDate)?addDays(lastDate,1):fallbackDate;
   const nf=validPeriodDate(suggested)&&validPeriodDate(addDays(suggested,6))?suggested:fallbackDate,nt=addDays(nf,6);
-  const rowsDesc=all.slice().reverse(),auto=!!window.trackerSourceMode;
+  const rowsDesc=(selected?recs:all).slice().reverse(),auto=!!window.trackerSourceMode;
   const costHeads=readonly?'':'<th class="c">保本 TACoS</th><th class="c">净利润</th>';
-  const removeHead=readonly||auto?'':'<th><span hidden>删除</span></th>';
-  h+=`<div class="panel"><div class="ph"><h2>周期数据</h2><span class="hint">${auto?'领星自动更新 · 周一至周日 · 金额为人民币 · 首尾周按所选日期统计':productFor(l)?'按订单日期汇总 · '+esc(productFor(l).currency):'建议每周一录上一周（周一到周日）。周期数据和单件试算均按人民币，经营卡片按领星报表币种。'}</span></div>
-   <div class="scrollx"><table class="tbl ptbl" data-perf-periods><thead><tr><th>起始</th><th>结束</th>${PF.map(k=>`<th>${PF_NAME[k]}</th>`).join('')}<th class="c">CVR</th><th class="c">退货率</th><th class="c">CPA</th><th class="c">TACoS</th>${costHeads}${removeHead}</tr></thead><tbody>
+  const removeHead=readonly||auto?'':'<th data-sort-ignore><span hidden>删除</span></th>';
+  h+=`<div class="panel"><div class="ph"><h2>周期数据</h2><span class="hint">${selected?'领星日报 · '+esc(selected.from+' 至 '+selected.to)+' · 人民币日报覆盖 '+selected.cnyCoverage+' / '+selected.length+' 天':auto?'领星自动更新 · 周一至周日 · 金额为人民币 · 首尾周按所选日期统计':productFor(l)?'按订单日期汇总 · '+esc(productFor(l).currency):'建议每周一录上一周（周一到周日）。周期数据和单件试算均按人民币，经营卡片按领星报表币种。'}</span></div>
+   <div class="scrollx"><table class="tbl ptbl" data-perf-periods aria-label="周期数据"><thead><tr><th>起始</th><th>结束</th>${PF.map(k=>`<th>${PF_NAME[k]}</th>`).join('')}<th class="c">CVR</th><th class="c">退货率</th><th class="c">CPA</th><th class="c">TACoS</th>${costHeads}${removeHead}</tr></thead><tbody>
    ${rowsDesc.length?rowsDesc.map(r=>{const x=perfCalc(l,[r]);return `<tr><td class="d">${esc(r.from)}</td>
      ${auto?`<td class="d">${esc(r.to)}</td>${PF.map(k=>`<td>${num(r[k])?r[k]:'—'}</td>`).join('')}`:`<td><input class="in" type="date" id="pf-${esc(r.id)}-to" ${productFor(l)?'readonly':''} data-pf="${esc(r.id)}" data-field="to" value="${esc(r.to||'')}" aria-label="结束日期"></td>
      ${PF.map(k=>`<td><input class="in" type="number" step="any" inputmode="decimal" id="pf-${esc(r.id)}-${k}" ${productFor(l)?'readonly':''} data-pf="${esc(r.id)}" data-field="${k}" value="${num(r[k])?r[k]:''}" aria-label="${PF_NAME[k]}"></td>`).join('')}`}
-     <td class="c">${pct(x.cvr,2)}</td><td class="c">${pct(x.retRate)}</td><td class="c">${money2(x.cpa)}</td><td class="c ${!readonly&&num(x.tacos)&&num(x.beTacos)&&x.tacos>x.beTacos?'neg':''}">${pct(x.tacos)}</td>
-     ${readonly?'':`<td class="c">${pct(x.beTacos)}</td><td class="c ${num(x.net)?(x.net<0?'neg':'pos'):''}">${moneyS(x.net)}</td>`}
+     <td class="c"${sortAttribute(x.cvr)}>${pct(x.cvr,2)}</td><td class="c"${sortAttribute(x.retRate)}>${pct(x.retRate)}</td><td class="c"${sortAttribute(x.cpa)}>${money2(x.cpa)}</td><td class="c ${!readonly&&num(x.tacos)&&num(x.beTacos)&&x.tacos>x.beTacos?'neg':''}"${sortAttribute(x.tacos)}>${pct(x.tacos)}</td>
+     ${readonly?'':`<td class="c"${sortAttribute(x.beTacos)}>${pct(x.beTacos)}</td><td class="c ${num(x.net)?(x.net<0?'neg':'pos'):''}"${sortAttribute(x.net)}>${moneyS(x.net)}</td>`}
      ${removeHead?`<td><button ${productFor(l)?'hidden disabled':''} class="x" data-act="perf-del" data-id="${esc(r.id)}" aria-label="删除 ${esc(r.from)} 这条记录">×</button></td>`:''}</tr>`;}).join(''):`<tr><td colspan="${PF.length+6+(costHeads?2:0)+(removeHead?1:0)}" class="hint">${auto?esc(syncedReport(l)?.modules?.weekly?.error||'等待领星周报更新'):'还没有记录'}</td></tr>`}
    </tbody></table></div>
    ${readonly||auto?'':`<form ${productFor(l)?'style="display:none"':''} class="rowform perfform" data-form="perf">
@@ -2521,7 +3019,7 @@ function perfReadInputs(link,changedField){
       }
       return {preview:link,error:message};
     }
-    const records=window.trackerSourceMode?perfOf(link.id):rangeRecs(perfOf(link.id),state.range),c=perfCalc(preview,records),trial=perfTrialContext(preview,c,records),unit=unitEcon({...preview,econ:trial.values},trial.price,trial.rate);
+    const selected=perfDateWindow(link,syncedReport(link)),records=perfPeriodRecords(link,selected),c=perfCalc(preview,records),trial=perfTrialContext(preview,c,records,selected),unit=unitEcon({...preview,econ:trial.values},trial.price,trial.rate);
     const values=[c.preAd,c.net,c.margin,trial.values.trialAdSpend,...Object.values(unit||{}).filter(v=>typeof v==='number')];
     if(values.some(v=>v!=null&&(!num(v)||Math.abs(v)>Number.MAX_SAFE_INTEGER)))error='计算超出可靠范围，请核对金额、数量和小数点';
   }
@@ -2548,6 +3046,60 @@ function perfLiveInput(changedField=''){
 
 /* ---------- events ---------- */
 const app=document.getElementById('app');
+const keywordChartDialog=document.getElementById('keyword-chart-dialog');
+const keywordChartCursor=keywordChartDialog.querySelector('[data-keyword-chart-date]');
+const keywordChartPlot=keywordChartDialog.querySelector('[data-keyword-chart-plot]');
+function selectKeywordChartPoint(index,reveal=false){
+  if(!openKeywordChartState||openKeywordChartState.index===index)return;
+  const {rows,field}=openKeywordChartState,row=rows[index];
+  if(!row)return;
+  openKeywordChartState.index=index;
+  const value=keywordNumber(row[field]),point=keywordChartPlot.querySelector('[data-keyword-point="'+index+'"]');
+  keywordChartCursor.value=String(index);
+  keywordChartCursor.setAttribute('aria-valuetext',row.date+' · '+value);
+  keywordChartDialog.querySelector('[data-keyword-chart-day]').textContent=row.date;
+  keywordChartDialog.querySelector('[data-keyword-chart-value]').textContent=value;
+  keywordChartDialog.querySelector('[data-keyword-chart-note]').textContent=[num(row[field])?'':'暂无该日数据',
+    field==='rank'?keywordNaturalRankLabel(row.rankSource):'',row.open?'未结日':''].filter(Boolean).join(' · ');
+  const guide=keywordChartPlot.querySelector('[data-keyword-guide]'),marker=keywordChartPlot.querySelector('[data-keyword-marker]');
+  guide.setAttribute('x1',point.dataset.x);guide.setAttribute('x2',point.dataset.x);guide.setAttribute('visibility','visible');
+  if(point.dataset.y!==undefined){marker.setAttribute('cx',point.dataset.x);marker.setAttribute('cy',point.dataset.y);}
+  marker.setAttribute('visibility',point.dataset.y===undefined?'hidden':'visible');
+  if(reveal&&keywordChartPlot.scrollWidth>keywordChartPlot.clientWidth){
+    keywordChartPlot.scrollLeft=Number(point.dataset.x)/930*keywordChartPlot.scrollWidth-keywordChartPlot.clientWidth/2;
+  }
+}
+function openKeywordChart(button){
+  const chart=keywordCharts.get(button.dataset.v);
+  if(!chart||keywordChartDialog.open)return;
+  openKeywordChartState={...chart,opener:button,index:-1};
+  keywordChartDialog.querySelector('#keyword-chart-title').textContent=chart.label+'趋势';
+  keywordChartDialog.querySelector('#keyword-chart-context').textContent=chart.context;
+  keywordChartPlot.innerHTML=trend360(chart.rows,chart.field,chart.label,chart.ranking,true);
+  keywordChartCursor.max=String(chart.rows.length-1);
+  keywordChartCursor.disabled=chart.rows.length===1;
+  keywordChartDialog.showModal();
+  selectKeywordChartPoint(chart.last,true);
+}
+function pointFromPointer(event){
+  const point=event.target.closest('[data-keyword-point]');
+  if(point)selectKeywordChartPoint(Number(point.dataset.keywordPoint));
+}
+keywordChartPlot.addEventListener('pointermove',pointFromPointer);
+keywordChartPlot.addEventListener('click',pointFromPointer);
+keywordChartCursor.addEventListener('input',()=>selectKeywordChartPoint(Number(keywordChartCursor.value),true));
+keywordChartDialog.querySelector('[data-keyword-chart-close]').addEventListener('click',()=>keywordChartDialog.close());
+keywordChartDialog.addEventListener('click',event=>{
+  if(event.target!==keywordChartDialog)return;
+  const {left,right,top,bottom}=keywordChartDialog.getBoundingClientRect();
+  if(event.clientX<left||event.clientX>right||event.clientY<top||event.clientY>bottom)keywordChartDialog.close();
+});
+keywordChartDialog.addEventListener('close',()=>{
+  const chart=openKeywordChartState;
+  openKeywordChartState=undefined;
+  if(chart?.opener.isConnected)chart.opener.focus({preventScroll:true});
+  else if(chart)app.querySelector('[data-act="keyword-chart"][data-v="'+chart.field+'"]')?.focus({preventScroll:true});
+});
 function navigateTracker(element,focusLink){
   const {v,id,ship,section,field,days,from,to}=element.dataset;
   state.view=v;state.delAsk=null;
@@ -2568,6 +3120,7 @@ function navigateTracker(element,focusLink){
   });
 }
 app.addEventListener('input',event=>{if(event.target.dataset.f?.startsWith('econ.'))perfLiveInput(event.target.dataset.f);else if(event.target.dataset.pf)perfPreviewPeriodInput(event.target);});
+app.addEventListener('mousedown',event=>{if(event.target.closest('.tracker-sort')&&isEditing())event.preventDefault();});
 document.addEventListener('pointerdown',()=>{pointerBusy=true;},true);
 document.addEventListener('pointerup',()=>{setTimeout(()=>{pointerBusy=false;flushPendingRender();},0);},true);
 document.addEventListener('pointercancel',()=>{pointerBusy=false;flushPendingRender();},true);
@@ -2579,6 +3132,8 @@ app.addEventListener('submit',e=>{
   if(l?.sid)selectReport(l,{range:'custom',from:form.get('from'),to:form.get('to')});
 });
 app.addEventListener('click',async e=>{
+  const sortButton=e.target.closest('.tracker-sort');
+  if(sortButton){changeTrackerTableSort(sortButton);return;}
   const t=e.target.closest('[data-act]');if(!t)return;const a=t.dataset.act;
   if(a==='home-metric'){
     homeMetric=t.dataset.v;const chart=t.closest('.track-hero-plot');render(true);
@@ -2587,6 +3142,30 @@ app.addEventListener('click',async e=>{
   }
   if(a==='home-product'){orbitBounds=null;focusProduct(t.dataset.id);render(true);return;}
   if(a==='dashboard-period'){dashboardDays=Number(t.dataset.v);render(true);return;}
+  if(a==='perf-days'){
+    const l=current(filtered());if(!l)return;
+    const length=Number(t.dataset.v);
+    if(length)perfDaySelections.set(syncScope(l),length);else perfDaySelections.delete(syncScope(l));
+    render(true);app.querySelector('.perf-range [aria-pressed="true"]')?.focus({preventScroll:true});return;
+  }
+  if(a==='keyword-chart'){openKeywordChart(t);return;}
+  if(a==='keyword-term'){
+    const link=current(filtered());if(!link)return;
+    const options=keywordOptions(link);
+    options.kind=t.dataset.kind;options.term=t.dataset.v;render(true);
+    const heading=document.getElementById('keyword-daily-heading');
+    heading?.focus({preventScroll:true});heading?.closest('.keyword-daily-panel').scrollIntoView({block:'start'});return;
+  }
+  if(a==='keyword-period'){
+    const link=current(filtered());if(!link)return;
+    keywordPeriodByProduct.set(syncScope(link),t.dataset.v);render(true);
+    app.querySelector('[data-act="keyword-period"][data-v="'+CSS.escape(t.dataset.v)+'"]')?.focus();return;
+  }
+  if(a==='keyword-ai'){await generateKeywordReview();return;}
+  if(a==='keyword-refresh'){
+    const link=current(filtered());if(link?.sid)await syncLink(reportSelection(link),false,link,true);
+    app.querySelector('[data-act="keyword-refresh"]')?.focus();return;
+  }
   if(a==='cycle-pane'){
     cyclePane=t.dataset.v;render(true);app.querySelector('[data-act=cycle-pane][aria-pressed=true]')?.focus();return;
   }
@@ -2618,7 +3197,13 @@ app.addEventListener('click',async e=>{
     state.links=state.links.filter(l=>l.id!==id);state.perf=state.perf.filter(r=>r.linkId!==id);state.ships=state.ships.filter(r=>r.linkId!==id);state.sel=null;render(true);
     if(db)Promise.all([db.doc('links/'+id).delete(),...pr.map(r=>db.doc('perf/'+r.id).delete()),...ss.map(r=>db.doc('ships/'+r.id).delete())]).then(()=>toast('已删除'),writeErr);}
   else if(a==='range'){
-    if(window.trackerSourceMode){const l=current(filtered());if(l?.sid)selectReport(l,{range:t.dataset.v});}
+    if(window.trackerSourceMode){
+      const l=current(filtered());if(!l?.sid)return;
+      const scope=syncScope(l),report=syncedReport(l),next={range:t.dataset.v};
+      if(perfDaySelections.has(scope)&&!reportSelections.has(scope)&&report&&reportKey(l,report)===reportKey(l,next)){
+        perfDaySelections.delete(scope);render(true);app.querySelector('.perf-range [aria-pressed="true"]')?.focus({preventScroll:true});
+      }else selectReport(l,next);
+    }
     else{state.range=t.dataset.v;render(true);}
   }
   else if(a==='metric'){state.metric=t.dataset.v;render(true);}
@@ -2657,8 +3242,26 @@ app.addEventListener('change',e=>{
     save(l.id,{asin,byAsin:true});
     syncLink(undefined,false,state.links.find(x=>x.id===l.id));return;
   }
+  if(e.target.hasAttribute('data-hour-timezone')){
+    const link=current(filtered());if(!link)return;
+    const fields=[...app.querySelectorAll('form[data-form="hour-budget"] .hours-grid input')];
+    budgetClockPreferences.set(syncScope(link),e.target.value);render(true);
+    const next=app.querySelector('form[data-form="hour-budget"]');
+    if(next?.dataset.id===link.id)for(const field of fields){
+      const replacement=next.elements.namedItem(field.name);
+      field.setAttribute('aria-label',replacement.getAttribute('aria-label'));replacement.replaceWith(field);
+    }
+    app.querySelector('[data-hour-timezone]')?.focus({preventScroll:true});return;
+  }
   if(e.target.hasAttribute('data-budget-campaign')){selectedBudgetCampaign=e.target.value;render(true);return;}
   const t=e.target;
+  if(t.dataset.keywordFilter){
+    const link=current(filtered());if(!link)return;
+    const options=keywordOptions(link),key=t.dataset.keywordFilter;
+    if(key==='kind')options.term=null;
+    options[key]=t.value;render(true);
+    app.querySelector('[data-keyword-filter="'+CSS.escape(key)+'"]')?.focus();return;
+  }
   if(t.dataset.import!==undefined&&LOCAL&&t.files&&t.files[0]){const fr=new FileReader();fr.onload=()=>{try{const o=JSON.parse(fr.result);if(!isObj(o))throw 0;db._load(o);toast('已导入 '+Object.keys(o).length+' 条记录');}catch(e){toast('文件格式不对，需要本工具导出的 JSON');}};fr.readAsText(t.files[0]);t.value='';return;}
   if(t.dataset.sharedShop){const shop=window.systemData?.shops.find(s=>s.sid===t.value);if(shop)save(t.dataset.sharedShop,{sid:shop.sid,store:shop.name,site:shop.site});return;}
   if(t.hasAttribute('data-dashboard-currency')){dashboardCurrency=t.value;render(true);app.querySelector('[data-dashboard-currency]')?.focus();return;}

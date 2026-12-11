@@ -11,7 +11,8 @@ const exec=promisify(execFile),origin='https://mcp.xydc.com';
 export const xiyouAbaTool='get_keyword_aba_trends';
 export const xiyouTermsTool='get_asin_keywords_daily';
 export const xiyouTrendTool='get_asin_traffic_trends';
-const allowed=new Set([xiyouAbaTool,xiyouTermsTool,xiyouTrendTool]);
+export const xiyouKeywordRankTool='get_asin_keyword_rank_trends';
+const allowed=new Set([xiyouAbaTool,xiyouTermsTool,xiyouTrendTool,xiyouKeywordRankTool]);
 const configScript="import json,sys,tomllib;s=tomllib.load(open(sys.argv[1],'rb'))['mcp_servers']['xydc-mcp'];print(json.dumps({'url':s['url'],'headers':s.get('http_headers',{})}))";
 
 function directFetch(ip){

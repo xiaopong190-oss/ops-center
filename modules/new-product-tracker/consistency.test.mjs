@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
 import vm from 'node:vm';
 import {loadTrackerWeeks} from '../../ai-data-analysis/shared/tracker-reports.mjs';
+import {trackerKeywordTrend,keywordReviewPrompt,parseKeywordReview} from '../../ai-data-analysis/tracker-trends.mjs';
 
 const html=readFileSync(new URL('./index.html',import.meta.url),'utf8').replaceAll('\r\n','\n');
 const block=(a,b)=>html.slice(html.indexOf(a),html.indexOf(b,html.indexOf(a)));
@@ -21,6 +22,84 @@ function harness(fetch){
 test('当前入口的全部内联脚本可解析',()=>{
   const scripts=[...html.matchAll(/<script[^>]*>([\s\S]*?)<\/script>/g)];
   assert.ok(scripts.length);for(const [,js] of scripts)new vm.Script(js);
+});
+
+test('分时预算按站点小时映射上海时间，并识别跨午夜、半小时时差和夏令时切换',()=>{
+  const {budgetHourDisplay,budgetSiteZone}=vm.runInNewContext(block('const hourlyMinute=','function hourlyReportContext(')+
+    block('const budgetClockPreferences=','function hourlyOverview(')+
+    '\n({budgetHourDisplay,budgetSiteZone})',{shopFor:link=>link.shop,pad:n=>String(n).padStart(2,'0')});
+  const clock=(zone,from,to,hour)=>{
+    const display=budgetHourDisplay(zone,from,to,'shanghai'),slot=display.slots.find(row=>row.hour===hour);
+    return [slot.label,slot.day,display.orderZone];
+  };
+  assert.equal(budgetSiteZone({site:'US',shop:{site:'US',timezone:'America/New_York'}}),'America/Los_Angeles');
+  assert.deepEqual(clock('America/Los_Angeles','2026-12-01','2026-12-09',8),['00:00',1,'上海时间']);
+  assert.deepEqual(clock('America/Los_Angeles','2026-07-01','2026-07-09',8),['23:00',0,'上海时间']);
+  assert.deepEqual(clock('Europe/London','2026-12-01','2026-12-09',8),['16:00',0,'上海时间']);
+  assert.deepEqual(clock('Asia/Kolkata','2026-12-01','2026-12-09',22),['00:30',1,'上海时间']);
+  assert.deepEqual(clock('Asia/Tokyo','2026-12-01','2026-12-09',0),['23:00',-1,'上海时间']);
+  assert.deepEqual(clock('America/Los_Angeles','2026-11-01','2026-11-01',8),['00:00',1,'站点时间']);
+  assert.deepEqual(clock('America/Los_Angeles','2026-03-08','2026-03-08',8),['23:00',0,'站点时间']);
+  assert.deepEqual(clock('America/Los_Angeles','2026-10-20','2026-11-09',8),['00:00',1,'站点时间']);
+  assert.equal(budgetHourDisplay('invalid','2026-12-01','2026-12-09','shanghai').available,false);
+});
+
+test('大量表格行按原始数值双向排序，缺值和占位行保留，零与负数独立比较',()=>{
+  const sort=vm.runInNewContext(block('const trackerTableSorts=','function trackerSortHeaders(')+'\ntrackerSortRows',{esc:String});
+  const row=(text,value,span=1)=>({cells:[{textContent:text,dataset:value===undefined?{}:{sortValue:value},
+    colSpan:span,querySelector:()=>null}],hasAttribute:()=>false});
+  const known=Array.from({length:1024},(_,i)=>row(String(512-i),(512-i).toString()));
+  const na=row('—',''),formatted=row('£−12.75'),placeholder=row('暂无记录',undefined,3);
+  const initial=[na,...known.slice(0,4),placeholder,...known.slice(4),formatted];
+  let result;
+  const parent={append:(...rows)=>{result=rows;}};
+  sort(parent,initial,{column:0,direction:'ascending'});
+  assert.equal(result[0],known.at(-1));
+  assert.equal(result[5],placeholder);
+  assert.equal(result.at(-1),na);
+  assert.equal(result[result.indexOf(formatted)+1].cells[0].dataset.sortValue,'-12');
+  sort(parent,result,{column:0,direction:'descending'});
+  assert.equal(result[0],known[0]);
+  assert.equal(result[5],placeholder);
+  assert.equal(result.at(-1),na);
+  assert.equal(result.findIndex(item=>item.cells[0].dataset.sortValue==='0'),513);
+});
+
+test('关键词复盘只比较连续结束日、同类目与实际排名，可验证模型证据',()=>{
+  const dates=Array.from({length:12},(_,i)=>'2026-12-'+String(i+1).padStart(2,'0'));
+  const data=trackerKeywordTrend({from:dates[0],to:dates.at(-1),modules:{
+    daily:{rows:dates.map((date,i)=>({date,nature_order_items:i%3,bsr:[{level:'major',category:'Home',rank:800-i%3},
+      {level:'minor',category:'Camera',rank:99-i%3}]}))},
+    keywordTracking:{daily:dates.map((date,i)=>({from:date,to:date,exact:[],searches:[
+      {text:'window camera',orders:i%3,clicks:10,naturalRank:20-i%3},
+      {text:'door camera',orders:0,clicks:4}],searchIncomplete:i===1}))}
+  }},'小类 · Camera','2026-12-12');
+  assert.equal(data.days.at(-1).open,true);
+  assert.equal(data.closedDays,11);
+  assert.equal(data.scored.length,1);
+  const [sale]=data.facts.filter(row=>row.topic==='sales');
+  assert.deepEqual([sale.r,sale.n,sale.lag],[1,8,0]);
+  assert.equal(data.series('searches','window camera')[0].orders,0);
+  assert.equal(data.series('searches','unavailable')[0].orders,null);
+  assert.equal(data.series('searches','window camera')[0].bsr,99);
+  const {facts}=keywordReviewPrompt(data);
+  const answer={topic:'sales',insight:'同向变化',action:'核对日期',evidence:[sale.id]};
+  assert.deepEqual(parseKeywordReview(JSON.stringify({findings:[answer]}),facts),[answer]);
+  assert.throws(()=>parseKeywordReview(JSON.stringify({findings:[{...answer,topic:'organic'}]}),facts),/可核查/);
+});
+
+test('相同关键词的搜索词和精确投放日数据分开，旧快照的零自然位作为缺值',()=>{
+  const date='2026-12-08',word='window camera';
+  const snapshot={from:date,to:date,closedThrough:date,modules:{
+    daily:{rows:[{date,nature_order_items:0,sessions_total:3}]},
+    keywordTracking:{version:3,daily:[{from:date,to:date,
+      searches:[{text:word,orders:0,clicks:4,naturalRank:0}],
+      exact:[{text:word,orders:2,clicks:5,naturalRank:17,naturalRankSource:'xiyou'}]}]}
+  }};
+  const data=trackerKeywordTrend(snapshot);
+  const series=kind=>data.series(kind,word).map(({orders,clicks,cvr,rank,rankSource,organic,sessions})=>[orders,clicks,cvr,rank,rankSource,organic,sessions]);
+  assert.deepEqual(series('searches'),[[0,4,0,null,null,0,3]]);
+  assert.deepEqual(series('exact'),[[2,5,40,17,'xiyou',0,3]]);
 });
 
 test('英国和欧洲按站点标准税率估算 VAT，未税售价只计一次',()=>{
@@ -52,7 +131,7 @@ test('英国和欧洲按站点标准税率估算 VAT，未税售价只计一次'
 });
 
 test('英镑试算使用同一快照的英镑费用与广告花费，保留手填和真实零额',()=>{
-  const context=vm.runInNewContext(block('function perfTrialContext(','function perfLinkedAnalysis(')+'\nperfTrialContext',{
+  const context=vm.runInNewContext(block('function perfCurrencyCode(','function perfLinkedAnalysis(')+'\nperfTrialContext',{
     window:{trackerSourceMode:'live'},productFor:link=>link.product,syncedReport:link=>link.report,shipAvgHead:()=>null,
     num:Number.isFinite,perfFieldIssue:()=>'',productReferencePrice:link=>link.product?.price??null,perfCalc:link=>({applied:link.econ})
   });
@@ -74,6 +153,30 @@ test('英镑试算使用同一快照的英镑费用与广告花费，保留手�
   const manual=context({...shared,econ:{price:39.5}},{S:week},[week]);
   assert.equal(manual.price,39.5);
   assert.equal(manual.auto.price,undefined);
+});
+
+test('经营数据按快照截止日取7天和14天，原币与人民币按日期对齐，缺值不套用全期金额',()=>{
+  const dates=Array.from({length:14},(_,i)=>'2026-12-'+String(i+1).padStart(2,'0'));
+  const listing={econ:{}},report={from:'2026-12-01',to:'2026-12-14',metrics:{currency:'£',orders:80,adSpend:999,report:{currency_code:'GBP'}},
+    trialMetrics:{currency:'¥',adSpend:999,units:100},modules:{daily:{rows:dates.map((date,i)=>({date,order_items:i+1,volume:i+1,amount:20,spend:-2,return_goods_count:0}))},
+      dailyCny:{rows:dates.slice(1).map(date=>({date,amount:200,spend:-10}))}}};
+  const ctx=vm.runInNewContext(block('const perfDayRanges=','// Current standard rates')+
+    block('function perfCurrencyCode(','function perfLinkedAnalysis(')+'\n({perfDateWindow,perfDaySelections,perfTrialContext})',{
+      window:{trackerSourceMode:'live'},syncScope:()=> 'listing',num:Number.isFinite,
+      addDays:(s,n)=>new Date(Date.parse(s)+n*86400000).toISOString().slice(0,10),
+      syncedReport:()=>report,productFor:()=>null,perfCalc:()=>({}),perfFieldIssue:()=>'',shipAvgHead:()=>null,productReferencePrice:()=>null
+    });
+  ctx.perfDaySelections.set('listing',7);
+  const short=ctx.perfDateWindow(listing,report);
+  assert.deepEqual([short.from,short.to,short.coverage,short.cnyCoverage,short.metrics.orders,short.metrics.adSpend],['2026-12-08','2026-12-14',7,7,77,14]);
+  const calc={S:{sales:1400,adSpend:70,units:77},retRate:0};
+  assert.equal(ctx.perfTrialContext(listing,calc,short.records,short).values.trialAdSpend,70);
+  assert.equal(ctx.perfTrialContext({econ:{trialAdSpend:125}},calc,short.records,short).values.trialAdSpend,125);
+  delete report.modules.dailyCny;
+  const legacy=ctx.perfDateWindow(listing,report);
+  assert.equal(ctx.perfTrialContext(listing,calc,legacy.records,legacy).values.trialAdSpend,null);
+  ctx.perfDaySelections.set('listing',14);
+  assert.equal(ctx.perfDateWindow(listing,report).metrics.orders,105);
 });
 
 test('线上与本机显示所选商品领星取数时间，汇总时不显示单品时间',()=>{

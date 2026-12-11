@@ -6,11 +6,12 @@ const ORIGIN = 'https://openapi.lingxing.com';
 const shopsPath='/erp/sc/data/seller/lists';
 const listingPath='/erp/sc/data/mws/listing';
 export const abaTermsPath='/pb/openapi/newad/asinRankReportData';
+export const keywordRankPath='/erp/sc/routing/tool/toolKeywordRank/getKeywordList';
 const FBA_LIST_PATH='/erp/sc/data/fba_report/shipmentList';
 const FBA_DISPATCH_LIST_PATH='/erp/sc/routing/storage/shipment/getInboundShipmentList';
 const FBA_DETAIL_PATH='/erp/sc/routing/storage/shipment/getInboundShipmentListMwsDetail';
 const LOGISTICS_PATHS = new Set([FBA_LIST_PATH, FBA_DISPATCH_LIST_PATH, FBA_DETAIL_PATH]);
-const READ_PATHS = new Set([hourlyPath, performancePath, abaTermsPath, listingPath,
+const READ_PATHS = new Set([hourlyPath, performancePath, abaTermsPath, keywordRankPath, listingPath,
   '/erp/sc/data/mws/orderDetail',
   '/erp/sc/data/mws/orders',
   shopsPath,

@@ -11,11 +11,13 @@ import {localXiyouMarket} from './xiyou-market-mcp.mjs';
 import {advertisingAbaKeywords} from './advertising-aba-keywords.mjs';
 import {createAbaSchedule} from './advertising-aba-schedule.mjs';
 import {loadTrackerModules,loadTrackerShipments} from './tracker-modules.mjs';
-import {createTrackerSchedule,scheduledTrackerLinks} from './tracker-schedule.mjs';
+import {createTrackerSchedule,scheduledTrackerLinks,trackerMarket} from './tracker-schedule.mjs';
+import {callSellerSpriteRanks} from './sellersprite-keyword-rank.mjs';
 import {readTrackerMutation,trackerSelection,trackerSnapshot} from './tracker-documents.mjs';
 import {projectTrackerDashboard} from './tracker-dashboard-source.mjs';
 import {addTrackerModelSummary,summarizeTrackerCycle} from '../tracker-intelligence.mjs';
-import {hourlyPath,loadTrackerPerformance,loadTrackerDays,loadTrackerWeeks,readTrackerReport,trackerReads,trackerWeeks} from './tracker-reports.mjs';
+import {hourlyPath,loadTrackerPerformance,loadTrackerDays,readTrackerReport,trackerReads,trackerWeeks} from './tracker-reports.mjs';
+import {trackerKeywordWindowStart} from './tracker-keyword-tracking.mjs';
 import {orderIntegration,orderFee} from './order-monitor-integration.mjs';
 import http from 'node:http';
 import {warehouseProjection} from './warehouse-projection.mjs';
@@ -280,9 +282,10 @@ export function service({directory,providers=connections(),client=providers.sour
     }
     return {scope,lines,orderCount:new Set(lines.map(r=>r.orderId)).size,orderFees,mode:master.mode,syncedAt:master.syncedAt,error:master.error};
   }
-  async function trackerReport({sid,sku,asin,range,fresh,from,end,cutoff,refresh,scheduled=false}){
+  async function trackerReport({sid,sku,asin,range,fresh,from,end,cutoff,refresh,scheduled=false,prior}){
     const start=from||(fresh?(range==='all'?published.from:cutoff):range==='all'||cutoff<published.from?published.from:cutoff);
-    const currency=published.shops.find(shop=>String(shop.sid)===sid)?.currency;
+    const shop=published.shops.find(shop=>String(shop.sid)===sid);
+    const currency=shop?.currency;
     const key=JSON.stringify([sid,sku,asin||'',start,end,currency,fresh]);
     return readTrackerOnce(key,refresh,async()=>{
       const args={sids:sid,date_start:start,date_end:end,summary_field:asin?'asin':'msku',summary_field_value:asin||sku};
@@ -301,15 +304,32 @@ export function service({directory,providers=connections(),client=providers.sour
           if(!candidates.length)throw error;
           return {status:409,body:{error:'请为本地 SKU 选择要跟踪的 ASIN',candidates}};
         }
-        const scope={sid,asin:metrics.asin,msku:metrics.resolvedSku,byAsin:!!asin,start,end,currency};
-        const days=loadTrackerDays(read,{...scope,requireCny:currency==='CNY'});
+        const stored=sharedData.tracker.snapshotFor(sid,metrics.asin,sku);
+        const previous=prior?.metrics?.asin===metrics.asin&&Date.parse(prior.syncedAt)>(Date.parse(stored?.syncedAt)||0)?prior:stored;
+        const keywordHistory=previous?.modules?.keywordTracking;
+        const ranksEnabled=trackerMarket({sku,asin:metrics.asin},shop);
+        const keywordStart=range==='4w'&&!from?trackerKeywordWindowStart(end):start;
+        const scope={sid,asin:metrics.asin,msku:metrics.resolvedSku,byAsin:!!asin,start,end,keywordStart,currency,site:shop?.site,country:shop?.country,
+          keywordHistory,keywordPacing:true,sellerRank:ranksEnabled?callSellerSpriteRanks:undefined,xiyou:ranksEnabled?xiyou:null};
+        const dayScope={...scope,requireCny:currency==='CNY'};
+        const days=loadTrackerDays(read,{...dayScope,start:keywordStart}).catch(error=>{
+          if(keywordStart===start)throw error;
+          return loadTrackerDays(read,dayScope);
+        });
         // Both currency variants call the same Lingxing report tool, which limits concurrent requests.
-        const weeks=currency==='CNY'?days.then(rows=>trackerWeeks(rows,scope)):
-          days.catch(()=>{}).then(()=>loadTrackerWeeks(read,scope));
-        const [details,weekly,daily]=await Promise.all([loadTrackerModules(client.trackerTool,scope),
-          weeks.then(rows=>({rows})).catch(e=>({error:e.message})),
+        const cnyDays=currency==='CNY'?days:days.catch(()=>{}).then(()=>loadTrackerDays(read,{...scope,currency:'CNY',requireCny:true}));
+        const [details,cny,listingDays]=await Promise.all([loadTrackerModules(client.trackerTool,scope,client.read?.bind(client)),
+          cnyDays.then(rows=>({rows})).catch(e=>({error:e.message})),
           days.then(rows=>({rows})).catch(e=>({error:e.message}))]);
+        const daily=listingDays.rows?{rows:listingDays.rows.filter(row=>row.date>=start)}:listingDays;
+        const weekly=cny.rows?{rows:trackerWeeks(cny.rows,scope)}:cny;
+        if(details.keywordTracking?.version===3&&keywordStart<start){
+          details.keywordTracking.windowFrom=keywordStart;
+          details.keywordTracking.listingDays=(listingDays.rows||[]).filter(row=>row.date<start)
+            .map(({date,bsr,nature_order_items,sessions_total})=>({date,bsr,nature_order_items,sessions_total}));
+        }
         modules={...details,daily,weekly};
+        if(currency!=='CNY'&&cny.rows)modules.dailyCny={rows:cny.rows.map(({date,amount,spend,ad_sales_amount})=>({date,amount,spend,ad_sales_amount}))};
         if(!asin)args.summary_field_value=metrics.resolvedSku;
         if(currency==='CNY')trialMetrics=metrics;
         else try{
@@ -339,7 +359,7 @@ export function service({directory,providers=connections(),client=providers.sour
       const model=providers.describe?.()?.providers?.find(p=>p.id==='llm');
       return model?.configured?providers.generate(input):null;
     }),
-    collect:async query=>{
+    collect:async (query,prior)=>{
       await initialize();
       if(!published.syncedAt)throw Error('等待全局领星数据同步');
       if(!published.shops.some(shop=>String(shop.sid)===query.sid))throw Error('该店铺已不在领星连接中');
@@ -347,10 +367,17 @@ export function service({directory,providers=connections(),client=providers.sour
       const days=range==='4w'?28:84,cutoff=new Date(Date.parse(end)-(days-1)*86400000).toISOString().slice(0,10);
       const from=query.from||(range==='all'?published.from:null);
       if(from&&(Date.parse(end)-Date.parse(from)>91*86400000||from>end))throw Error('领星查询范围超过 92 天，请改用近 4 周或近 12 周');
-      const {status,body}=await sharedData.refresh(()=>trackerReport({...query,range,from,end,cutoff,fresh:true,refresh:true,scheduled:true}));
+      const {status,body}=await sharedData.refresh(()=>trackerReport({...query,range,from,end,cutoff,fresh:true,refresh:true,scheduled:true,prior}));
       if(status!==200)throw Object.assign(Error(body.error),{candidates:body.candidates});
       const failures=Object.keys(body.modules||{}).filter(key=>body.modules[key]?.error);
       if(body.warning||failures.length)throw Error([body.warning,failures.length?'模块未更新：'+failures.map(key=>trackerModuleNames[key]||key).join('、'):''].filter(Boolean).join(' · '));
+      if(query.marketDaily){
+        const latest=body.modules?.keywordTracking?.daily?.find(row=>row.from===end&&row.to===end);
+        const productDay=body.modules?.daily?.rows?.find(row=>row.date===end);
+        if(!latest||latest.searchIncomplete||latest.exactIncomplete||!Number.isFinite(productDay?.nature_order_items))
+          throw Error('站点 '+query.marketDaily+' '+end+' 领星日报待完整发布');
+        body.closedThrough=end;
+      }
       return body;
     }
   });
@@ -367,6 +394,8 @@ export function service({directory,providers=connections(),client=providers.sour
     const previous=new Map(scheduledTrackerLinks(saved).map(link=>[link.id,link]));
     const links=Object.entries(docs).filter(([path])=>path.startsWith('links/')).map(([path,link])=>{
       const id=path.slice(6),{sid,sku,asin}=link;
+      const marketDaily=trackerMarket(link,master.shops.find(shop=>String(shop.sid)===sid));
+      if(marketDaily)return {id,sid,sku,asin,range:'4w',marketDaily};
       const old=previous.get(id);
       const selection=trackerSelection(trackerSnapshot(link))??
         (old?.sid===sid&&old.sku===sku&&old.asin===asin?trackerSelection(old):null)??{range:'4w'};

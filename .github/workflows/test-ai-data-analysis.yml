@@ -4,6 +4,7 @@ on:
     branches: [main, feature/ai-data-analysis-system]
     paths:
       - 'ai-data-analysis/**'
+      - 'modules/new-product-tracker/**'
       - '.github/workflows/test-ai-data-analysis.yml'
   workflow_dispatch:
 permissions:
@@ -33,3 +34,7 @@ jobs:
         run: |
           PLAYWRIGHT_PATH="$RUNNER_TEMP/system-browser/node_modules/playwright" BROWSER_CHANNEL=chromium \
             node ai-data-analysis/browser-smoke.mjs
+      - name: Verify tracker tables, date ranges, time zones and draft interactions
+        run: |
+          PLAYWRIGHT_PATH="$RUNNER_TEMP/system-browser/node_modules/playwright" BROWSER_CHANNEL=chromium \
+            node modules/new-product-tracker/browser-smoke.mjs

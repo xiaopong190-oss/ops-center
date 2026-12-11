@@ -1,5 +1,6 @@
 import {createHash,createHmac} from 'node:crypto';
 import {publishedTrackerStages} from './published-tracker-stages.mjs';
+import {trackerKeywordWindowStart} from './tracker-keyword-tracking.mjs';
 
 const pick=(object,keys)=>Object.fromEntries(keys.split(' ')
   .filter(key=>object?.[key]!==undefined).map(key=>[key,object[key]]));
@@ -17,6 +18,36 @@ function publishedTrialCosts(value){
     ['cogs','head','fba'].includes(row[0])&&currencyCode(row[2])&&Number.isFinite(row[1])&&row[1]>=0&&
     Number.isSafeInteger(row[3])&&row[3]>0&&Number.isSafeInteger(row[4])&&row[4]>=row[3]);
   return {rows,...(value.error?{error:'本次领星试算成本未完整更新'}:{})};
+}
+function publishedKeywordPeriods(value,source){
+  const count=n=>Number.isSafeInteger(n)&&n>=0?n:0;
+  const date=day=>typeof day==='string'&&/^\d{4}-\d{2}-\d{2}$/.test(day);
+  const terms=(rows,period)=>cap(rows,10000).filter(row=>typeof row?.text==='string'&&row.text.trim()).map(row=>{
+    const result={text:row.text.slice(0,500),...Object.fromEntries(['orders','clicks','spend','sales'].map(key=>
+      [key,Number.isFinite(row[key])&&row[key]>=0?row[key]:null]))};
+    if(![2,3].includes(value.version))return result;
+    const rankDate=date(row.rankDate)&&row.rankDate>=period.from&&row.rankDate<=period.to?row.rankDate:null;
+    return {...result,impressions:Number.isSafeInteger(row.impressions)&&row.impressions>=0?row.impressions:null,
+      abaRank:count(row.abaRank)||null,naturalRank:rankDate?count(row.naturalRank)||null:null,rankDate,
+      ...(rankDate&&['sellersprite','xiyou'].includes(row.naturalRankSource)?{naturalRankSource:row.naturalRankSource}:{})};
+  });
+  const windowStart=Number.isFinite(Date.parse(source.to))?trackerKeywordWindowStart(source.to):source.from;
+  const extended=value.version===3&&value.windowFrom===windowStart&&windowStart<source.from;
+  const bounds=extended?windowStart:source.from;
+  const dailyStart=bounds<windowStart?windowStart:bounds;
+  const periods=(rows,max,daily=false)=>cap(rows,max).filter(row=>date(row?.from)&&date(row?.to)&&row.from>=(daily?dailyStart:bounds)&&row.to<=source.to&&row.from<=row.to&&(!daily||row.from===row.to))
+    .map(row=>({from:row.from,to:row.to,searches:terms(row.searches,row),exact:terms(row.exact,row),
+      searchIncomplete:row.searchIncomplete===true,exactIncomplete:row.exactIncomplete===true}));
+  const listingDays=cap(value.listingDays,30).filter(row=>extended&&date(row?.date)&&row.date>=windowStart&&row.date<source.from)
+    .map(row=>({...safeKeys(row,'date nature_order_items sessions_total'),bsr:cap(row.bsr,40).map(item=>safeKeys(item,'level category rank'))}));
+  return {...(['range','unavailable','unlinked'].includes(value.status)?{status:value.status}:{}),
+    ...(['ok','empty','unavailable','quota','unsupported','not_used','not_needed'].includes(value.rankSupplement)?{rankSupplement:value.rankSupplement}:{}),
+    ...(['ok','empty','partial','waiting','unavailable'].includes(value.xiyouRankStatus)?{xiyouRankStatus:value.xiyouRankStatus,
+      xiyouRankThrough:date(value.xiyouRankThrough)?value.xiyouRankThrough:null,
+      xiyouUpdatedAt:Number.isFinite(Date.parse(value.xiyouUpdatedAt))?value.xiyouUpdatedAt:null}:{}),
+    ...([2,3].includes(value.version)?{version:value.version,naturalRankStatus:['ok','empty','unavailable'].includes(value.naturalRankStatus)?value.naturalRankStatus:'unavailable'}:{}),
+    currency:currencyCode(value.currency)?value.currency:null,excludedGroups:count(value.excludedGroups),unavailableProfiles:count(value.unavailableProfiles),
+    rows:periods(value.rows,14),...(value.version===3?{daily:periods(value.daily,30,true),...(extended?{windowFrom:windowStart,listingDays}:{})}:{})};
 }
 function imageUrl(value){
   try{
@@ -47,11 +78,12 @@ export function projectPublishedTrackerReports(docs,roster,allowed,key){
       .map(row=>safeKeys(row,'sid asin amazon_url'));
     const modules={};
     for(const [name,entry] of Object.entries(source.modules??{})){
-      if(!entry||!['daily','weekly','listingOwners',...Object.keys(columns)].includes(name))continue;
+      if(!entry||!['daily','dailyCny','weekly','listingOwners',...Object.keys(columns)].includes(name))continue;
       if(entry.error){modules[name]={error:'本次领星数据未更新'};continue;}
       if(!Array.isArray(entry.rows))continue;
       const rows=cap(entry.rows,2000).map(row=>{
         if(name==='daily')return {...safeKeys(row,dailyFields),bsr:cap(row?.bsr,40).map(item=>safeKeys(item,'level category rank'))};
+        if(name==='dailyCny')return safeKeys(row,'date amount spend ad_sales_amount');
         if(name==='weekly')return safeKeys(row,'from to '+numericFields);
         if(name==='listingOwners')return scalar(row);
         const values=cap(row,columns[name]).map(scalar);
@@ -62,9 +94,10 @@ export function projectPublishedTrackerReports(docs,roster,allowed,key){
       modules[name]={rows};
     }
     if(source.modules?.trialCosts)modules.trialCosts=publishedTrialCosts(source.modules.trialCosts);
+    if(source.modules?.keywordTracking)modules.keywordTracking=publishedKeywordPeriods(source.modules.keywordTracking,source);
     const trialMetrics=source.trialMetrics?{...safeKeys(source.trialMetrics,numericFields+' currency'),
       report:currencyCode(source.trialMetrics.report?.currency_code)?{currency_code:source.trialMetrics.report.currency_code}:{}}:undefined;
-    return [{...safeKeys(source,'from to range scope syncedAt currency'),metrics,modules,stages:publishedTrackerStages(link),
+    return [{...safeKeys(source,'from to range scope syncedAt currency closedThrough'),metrics,modules,stages:publishedTrackerStages(link),
       ...(trialMetrics?{trialMetrics}:{}),
       warning:source.warning?'部分领星报表未更新':'',hours:cap(source.hours,24).map(row=>safeKeys(row,'hour orders units sales'))}];
   });

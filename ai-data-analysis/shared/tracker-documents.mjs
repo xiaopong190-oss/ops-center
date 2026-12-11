@@ -35,6 +35,8 @@ export function trackerDocuments(db){
   db.exec('CREATE TABLE IF NOT EXISTS tracker_documents(path TEXT PRIMARY KEY, payload TEXT, seeded INTEGER NOT NULL DEFAULT 0)');
   const all=db.prepare('SELECT path,payload,seeded FROM tracker_documents');
   const find=db.prepare('SELECT payload,seeded FROM tracker_documents WHERE path=?');
+  const findProduct=db.prepare(`SELECT payload FROM tracker_documents WHERE path LIKE 'links/%'
+    AND json_extract(payload,'$.sid')=? AND json_extract(payload,'$.asin')=? AND json_extract(payload,'$.sku')=? LIMIT 1`);
   const put=db.prepare('INSERT OR REPLACE INTO tracker_documents(path,payload,seeded) VALUES(?,?,?)');
   const insert=db.prepare('INSERT OR IGNORE INTO tracker_documents(path,payload,seeded) VALUES(?,?,1)');
   function transaction(fn){
@@ -95,7 +97,11 @@ export function trackerDocuments(db){
       }
     });
   }
-  return {seed,list,mutate,initialized:()=>Boolean(find.get('@initialized'))};
+  function snapshotFor(sid,asin,sku){
+    const match=findProduct.get(sid,asin,sku);
+    return match?.payload?trackerSnapshot(JSON.parse(match.payload)):null;
+  }
+  return {seed,list,mutate,snapshotFor,initialized:()=>Boolean(find.get('@initialized'))};
 }
 
 export async function readTrackerMutation(req){

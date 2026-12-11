@@ -5,6 +5,26 @@ export const scheduledTrackerLinks=(schedule,excludedBoard)=>Object.entries(sche
 
 const minute=60_000,day=24*60*minute,beijing=8*60*minute;
 const retryDelay=10*minute;
+const trackedMarkets={WSC01:{asin:'B0HHNCKGZW',market:'UK',timeZone:'Europe/London'},
+  FB100:{asin:'B0GH78L65N',market:'US',timeZone:'America/Los_Angeles'}};
+
+export function trackerMarket(link,shop){
+  const plan=trackedMarkets[link.sku];
+  return plan?.asin===link.asin&&plan.market===String(shop?.site??'').toUpperCase()?plan.market:null;
+}
+
+export function trackerMarketDay(time,market){
+  const plan=Object.values(trackedMarkets).find(entry=>entry.market===market);
+  if(!plan)return null;
+  const formatter=new Intl.DateTimeFormat('en-CA',{timeZone:plan.timeZone,year:'numeric',month:'2-digit',day:'2-digit'});
+  const parts=Object.fromEntries(formatter.formatToParts(time).map(({type,value})=>[type,value]));
+  return new Date(Date.UTC(Number(parts.year),Number(parts.month)-1,Number(parts.day))-day).toISOString().slice(0,10);
+}
+
+export function trackerDailyWindow(now){
+  const boundary=Math.floor((now+beijing)/day)*day-beijing+990*minute;
+  return now<boundary?{latest:boundary-day,next:boundary}:{latest:boundary,next:boundary+day};
+}
 
 export function trackerWindows(now){
   const midnight=Math.floor((now+beijing)/day)*day-beijing;
@@ -14,9 +34,9 @@ export function trackerWindows(now){
 }
 
 const date=t=>t?new Date(t).toISOString():null;
-const jobKey=({sid,sku,asin,range,from,to})=>JSON.stringify([sid,sku,asin,range,from,to]);
+const jobKey=({sid,sku,asin,range,from,to,marketDaily})=>JSON.stringify(marketDaily?[sid,sku,asin,marketDaily,'daily']:[sid,sku,asin,range,from,to]);
 const learningKey=({sid,sku,asin})=>JSON.stringify([sid,sku,asin]);
-const automatic=(query,now)=>query.range!=='custom'||query.to>=new Date(now).toISOString().slice(0,10);
+const automatic=(query,now)=>Boolean(query.marketDaily)||query.range!=='custom'||query.to>=new Date(now).toISOString().slice(0,10);
 
 export function createTrackerSchedule({load,save,collect,summarize,enrich,now=Date.now}){
   let state={boards:{},jobs:{},learning:{}},writes=Promise.resolve(),running,analyzing,ready;
@@ -40,7 +60,8 @@ export function createTrackerSchedule({load,save,collect,summarize,enrich,now=Da
       if(!links.length)delete boards[board];
       for(const list of Object.values(boards))for(const query of list){
         const key=jobKey(query);
-        jobs[key]??=current.jobs[key]||current.archive?.[key]||{query,next:trackerWindows(now()).next};
+        jobs[key]??=current.jobs[key]||current.archive?.[key]||{query,
+          next:query.marketDaily?trackerDailyWindow(now()).latest:trackerWindows(now()).next};
         const product=learningKey(query);
         if(current.learning?.[product])learning[product]=current.learning[product];
       }
@@ -53,6 +74,7 @@ export function createTrackerSchedule({load,save,collect,summarize,enrich,now=Da
       if(!job)return {id};
       const next=date(enabled?job.next:null);
       return {id,next,running:active.has(key),lastAttempt:date(job.lastAttempt),
+        ...(job.query.marketDaily?{market:job.query.marketDaily,closedThrough:job.report?.closedThrough??null}:{}),
         error:job.error||'',candidates:job.candidates,report:Date.parse(job.report?.syncedAt)>(Date.parse(since)||0)?job.report:null,
         diagnosis:publicTrackerDiagnosis(job.diagnosis)};
     });
@@ -65,10 +87,12 @@ export function createTrackerSchedule({load,save,collect,summarize,enrich,now=Da
       active.add(key);
       try{
         let report,candidates,error='';
-        try{report=await collect(job.query);}
+        const cadence=job.query.marketDaily?trackerDailyWindow(started):trackerWindows(started);
+        const marketDay=job.query.marketDaily&&trackerMarketDay(cadence.latest,job.query.marketDaily);
+        try{report=await collect(marketDay?{...job.query,range:'4w',to:marketDay,from:undefined}:job.query,job.report);}
         catch(e){error=e.message||'领星取数失败';candidates=e.candidates;}
         const result={...job,lastAttempt:started,error,candidates,
-          next:error?now()+retryDelay:trackerWindows(started).next};
+          next:error?now()+retryDelay:cadence.next};
         if(!error)result.report=report;
         try{
           await change(current=>current.jobs[key]===job?{...current,jobs:{...current.jobs,[key]:result}}:current);

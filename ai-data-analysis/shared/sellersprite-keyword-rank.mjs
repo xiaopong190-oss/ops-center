@@ -2,8 +2,6 @@ import {execFile} from 'node:child_process';
 import {homedir} from 'node:os';
 import {join} from 'node:path';
 import {promisify} from 'node:util';
-import {Client} from '@modelcontextprotocol/sdk/client/index.js';
-import {StreamableHTTPClientTransport} from '@modelcontextprotocol/sdk/client/streamableHttp.js';
 
 const run=promisify(execFile);
 const endpoint='https://mcp.sellersprite.com/v2/mcp';
@@ -24,9 +22,11 @@ export async function callSellerSpriteRanks({asin,marketplace,cursor=0},getKey=c
   if(!/^B[A-Z0-9]{9}$/.test(asin)||!allowed.has(marketplace))throw Error('卖家精灵商品或站点无效');
   const secret=await getKey();
   if(!secret)throw Error('卖家精灵 MCP 未配置');
-  const client=new Client({name:'tracker-keyword-rank',version:'1.0.0'});
-  let phase='connect';
+  let client,phase='connect';
   try{
+    const [{Client},{StreamableHTTPClientTransport}]=await Promise.all([
+      import('@modelcontextprotocol/sdk/client/index.js'),import('@modelcontextprotocol/sdk/client/streamableHttp.js')]);
+    client=new Client({name:'tracker-keyword-rank',version:'1.0.0'});
     await client.connect(new StreamableHTTPClientTransport(new URL(endpoint),{requestInit:{headers:{'secret-key':secret}},
       fetch:(url,options)=>fetch(url,{...options,redirect:'error'}),reconnectionOptions:{maxRetries:0}}),{timeout:15000});
     phase='query';
@@ -48,7 +48,7 @@ export async function callSellerSpriteRanks({asin,marketplace,cursor=0},getKey=c
     const quota=/NO_REMAINING_QUOTA|QUOTA_EXHAUSTED|quota.{0,22}(?:exhausted|insufficient)|额度.{0,4}(?:不足|用尽)|余额不足/i.test(error.message);
     throw Object.assign(Error(quota?'卖家精灵额度不足':'卖家精灵 MCP '+(phase==='connect'?'连接或授权失败':'排名查询失败')),
       {code:quota?'NO_QUOTA':/^[A-Z_0-9-]+$/.test(String(code))?code:undefined,phase});
-  }finally{await client.close().catch(()=>{});}
+  }finally{if(client)await client.close().catch(()=>{});}
 }
 
 export async function loadSellerSpriteRanks(call,{asin,site},terms){

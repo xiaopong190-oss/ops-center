@@ -1,8 +1,24 @@
 {
-  "updatedAt": "2026-12-10T13:03:58.383Z",
+  "updatedAt": "2026-12-11T13:45:04.050Z",
   "source": "aboutamazon.com/news/feed",
   "sourceLabel": "Amazon 官方新闻",
   "items": [
+    {
+      "title": "Amazon’s 2027 reading predictions: 6 trends that may shape the year in books",
+      "link": "https://www.aboutamazon.com/news/books-and-authors/amazon-2027-book-trends?utm_source=rss",
+      "pubDate": "Thu, 10 Dec 2026 15:59:00 GMT",
+      "date": "12/10",
+      "summary": "From record-breaking reading habits to the darker side of romance, insights from Amazon Editors, Kindle, and Audible reveal how reading cult",
+      "category": "Books and authors"
+    },
+    {
+      "title": "Amazon Leo adds Relativity Space to its launch lineup with 70+ Terran R launches",
+      "link": "https://www.aboutamazon.com/news/amazon-leo/amazon-leo-relativity-space-terran-r-launches?utm_source=rss",
+      "pubDate": "Thu, 10 Dec 2026 15:00:31 GMT",
+      "date": "12/10",
+      "summary": "The agreement adds reusable, heavy-lift capacity to help Amazon Leo deploy future generations of its satellite network.",
+      "category": "Amazon Leo"
+    },
     {
       "title": "Creator Kai Cenat signs groundbreaking multiyear deal with Amazon",
       "link": "https://www.aboutamazon.com/news/entertainment/kai-cenat-amazon-prime-video-twitch-wondery?utm_source=rss",
@@ -10,22 +26,6 @@
       "date": "12/8",
       "summary": "The deal with the top streamer spans Twitch, Wondery, Prime Video, and Amazon MGM Studios, from livestreamed events to original series.",
       "category": "Entertainment"
-    },
-    {
-      "title": "Amazon Same-Day fresh grocery delivery now reaches 3,000+ cities and towns, adds new shopping and delivery features",
-      "link": "https://www.aboutamazon.com/news/retail/amazon-same-day-grocery-delivery-expansion?utm_source=rss",
-      "pubDate": "Tue, 08 Dec 2026 10:50:27 GMT",
-      "date": "12/8",
-      "summary": "Prime members can shop a wide selection of fresh groceries and household essentials at everyday low prices alongside everything else on Amaz",
-      "category": "Retail"
-    },
-    {
-      "title": "How to get a behind-the-scenes look at your favorite Kindle books",
-      "link": "https://www.aboutamazon.com/news/books-and-authors/kindle-author-notes?utm_source=rss",
-      "pubDate": "Mon, 07 Dec 2026 15:59:58 GMT",
-      "date": "12/7",
-      "summary": "Author Notes, a new Kindle feature now in beta, lets U.S. readers discover behind-the-scenes commentary from their favorite authors directly",
-      "category": "Books and authors"
     }
   ]
 }

@@ -27,6 +27,7 @@ try {
   const select=page.locator('#filter-account'),siteSelect=page.locator('#filter-account-site');
   const amounts=page.locator('#hero-expense a');
   const anomalyCategories=[
+    ['已录入未分摊',row=>row.expense.dispatchStatus==='已录入未分摊'],
     ['到仓时效异常',row=>row.anomaly||['delayed','overdue'].includes(row.arrivalStatus)],
     ['收货数量差异',row=>['超收','SKU 收货差异'].includes(row.receipt)||(row.status==='CLOSED'&&row.short>0)]
   ];
@@ -43,6 +44,10 @@ try {
     if(!expected.length)assert.equal(await page.locator('#hero-expense').innerText(),'暂无已核算金额');
     assert.equal(await page.locator('#hero-anomaly-total').innerText(),rows.filter(anyAnomaly).length+' 票异常货件');
     assert.equal(await page.locator('#anomaly-scope').innerText(),scope);
+    for(const label of ['未关联发货单','未录入运费','已录入未分摊']){
+      const count=page.locator('#dispatch-breakdown a').filter({hasText:label}).locator('strong');
+      assert.equal(await count.innerText(),rows.filter(row=>row.expense.dispatchStatus===label).length+' 票');
+    }
     for(const [label,matches] of anomalyCategories){
       const count=page.locator('#hero-anomaly-breakdown a').filter({hasText:label}).locator('strong');
       assert.equal(await count.innerText(),rows.filter(matches).length+' 票');
@@ -69,6 +74,20 @@ try {
     await page.locator('#panel-ledger').waitFor({state:'visible'});
     assert.match(await page.locator('#ledger-title').innerText(),new RegExp(title));
     assert.equal(parseInt(await page.locator('#ledger-total').innerText()),all.rows.filter(matches).length);
+    await page.locator('#ledger-return').click();
+  }
+  for(const label of ['未关联发货单','未录入运费','已录入未分摊']){
+    const rows=all.rows.filter(row=>row.expense.dispatchStatus===label);
+    await page.locator('#dispatch-breakdown a').filter({hasText:label}).click();
+    await page.locator('#panel-ledger').waitFor({state:'visible'});
+    assert.equal(await page.locator('#ledger-group').inputValue(),'expense');
+    const total=await page.locator('#ledger-total').innerText();
+    assert.equal(parseInt(total),rows.length);
+    if(rows.length)assert.equal(await page.locator('#ledger-body tr td:nth-child(3)').first().innerText(),label);
+    if(label==='已录入未分摊' && rows.length===1){
+      assert.ok(total.includes(rows[0].currency+' '+rows[0].total));
+      assert.equal(await page.locator('#ledger-body tr td:nth-child(6)').first().innerText(),rows[0].expense.dispatchRefs);
+    }
     await page.locator('#ledger-return').click();
   }
   const sitesTab=page.getByRole('tab',{name:'站点概览',exact:true});
@@ -135,6 +154,21 @@ try {
     await page.locator('#panel-fulfillment').waitFor({state:'visible'});
     assert.equal(await homeMonth.inputValue(),shipmentMonth);
     assert.equal(Number(await page.locator('#kpi-shipments').innerText()),monthRows.filter(r=>String(r.sid)===sid).length);
+    const scopedRows=monthRows.filter(r=>String(r.sid)===sid);
+    const scopedExpenses=monthExpenses(scopedRows);
+    assert.deepEqual((await amounts.allTextContents()).sort(),scopedExpenses.sort());
+    if(scopedExpenses.length){
+      const value=await amounts.first().innerText();
+      await amounts.first().click();
+      await page.locator('#panel-ledger').waitFor({state:'visible'});
+      assert.ok((await page.locator('#ledger-total').innerText()).includes(value));
+      assert.equal(await homeMonth.inputValue(),shipmentMonth);
+      assert.equal(await select.inputValue(),scopedRows[0].accountId);
+      // For an account with a single site the selector is hidden. Check the actual ledger rows.
+      const listed=await page.locator('#ledger-body [data-id]').evaluateAll(buttons=>buttons.map(b=>[b.dataset.sid,b.dataset.id]));
+      assert.ok(listed.length>0 && listed.every(([site,id])=>site===sid && scopedRows.some(r=>r.id===id)));
+      await page.locator('#ledger-return').click();
+    }
     await sitesTab.click();
     assert.equal(await monthSelect.inputValue(),shipmentMonth);
     assert.match(await page.locator('#sites-scope').innerText(),new RegExp(monthRows.filter(r=>String(r.sid)===sid).length+' 票货件$'));
@@ -161,6 +195,7 @@ try {
   assert.equal(await page.getByRole('tab').count(),7);
   const card=name=>page.locator('#command-cards .command-card').filter({has:page.getByRole('heading',{name,exact:true})});
   for(const [title,holds] of [
+    ['支出待补录',r=>r.total==null],
     ['已确认到港',r=>r.portArrivedAt],
     ['迟到 ≥30 天',r=>r.arrivalStatus==='delayed'&&r.deviationDays>=30],
     ['时效待核',r=>!r.arrivalStatus||r.arrivalStatus==='unknown']
@@ -239,6 +274,8 @@ try {
   await page.evaluate(()=>{location.hash='ledger?group=expense&view=all&account=all';});
   const pendingRows=all.rows.filter(r=>r.missing.length);
   assert.equal(pendingRows.length,all.rows.filter(r=>r.total==null).length);
+  await page.locator('#ledger-pending').waitFor();
+  for(const sum of all.expenses)assert.ok((await page.locator('#ledger-total').innerText()).includes(sum));
   await page.locator('#ledger-pending').check();
   const count=()=>page.locator('#ledger-total').innerText();
   assert.ok((await count()).includes('匹配 '+pendingRows.length+' 票'));

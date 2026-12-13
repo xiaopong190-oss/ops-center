@@ -30,7 +30,7 @@ export function fulfillmentBoard(store, account) {
       arrivalStatus:s.arrival.status,deviationDays:s.arrival.deviationDays,arrivalDay:s.arrival.actualLocalDay,
       promisedEnd:s.arrival.promisedEnd,fc:s.destFc,updated:s.sourceUpdatedAt,anomaly:['delayed','overdue'].includes(s.arrival?.status),blocked:s.settlementBlocked,receipt:s.receipt?.status||'数量待核',
       declared:s.receipt?.declared,received:s.receipt?.received,shipped:s.receipt?.shipped,short:s.receipt?.short,excess:s.receipt?.excess,
-      expense:s.expense,currency:s.expense.currency,total:s.expense.total,missing:s.expense.missing,
+      expense:s.expense,currency:s.expense.dispatchCurrency,total:s.expense.total,missing:s.expense.missing,
       legs:s.legs.map(l=>({id:l.id,shipmentSn:l.shipmentSn,source:l.sourceCarrierName||l.sourceCarrierId,
         carrier:l.carrierName,tracking:l.trackingNo,binding:l.carrierBinding && {
           carrierId:l.carrierBinding.carrierId,manualTrackingNo:l.carrierBinding.manualTrackingNo,note:l.carrierBinding.note
@@ -39,7 +39,7 @@ export function fulfillmentBoard(store, account) {
       tracking:[...new Set(s.legs.map(l=>l.trackingNo).filter(Boolean))].join(' / '),
       location:s.followup.location||'',eventAt:s.followup.eventAt||'',locationSource:s.followup.source,response:note?.response||'未登记',memo:note?.memo||'',version:note?.version||0};
   });
-  return {rows,freightSyncedAt:store.getCursor('all','source-freight')?.updated_at||null,expenses:amounts(rows.filter(r=>r.total!=null),r=>r.currency,r=>r.total),defects:amounts(fees,r=>r.currency,r=>r.amount,-1n)};
+  return {rows,dispatchSyncedAt:store.getCursor('all','dispatch-freight')?.updated_at||null,freightSyncedAt:store.getCursor('all','source-freight')?.updated_at||null,expenses:amounts(rows.filter(r=>r.total!=null),r=>r.currency,r=>r.total),defects:amounts(fees,r=>r.currency,r=>r.amount,-1n)};
 }
 export function saveFollowup(store,body) {
   const {sid,id,location='',eventAt='',response,memo='',version}=body;

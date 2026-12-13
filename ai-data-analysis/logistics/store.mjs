@@ -1,5 +1,5 @@
 import {isCancelledShipment} from './retention.mjs';
-import {customsScope, expenseValues, shipmentExpense} from './expense.mjs';
+import {expenseValues, shipmentExpense} from './expense.mjs';
 import { DatabaseSync } from 'node:sqlite';
 import { mkdirSync } from 'node:fs';
 import { dirname, join } from 'node:path';
@@ -29,7 +29,6 @@ export class LogisticsStore {
     this.db.exec('PRAGMA journal_mode = WAL;');
     this.db.exec('PRAGMA foreign_keys = ON;');
     this.db.exec('PRAGMA busy_timeout = 5000;');
-    this.db.function('customs_scope', {deterministic:true}, customsScope);
     this.db.function('arrival_status', (promisedStart, promisedEnd, destTimezone, signedAt, firstReceivedAt, putawayAt, actualDeliveredAt, actualEventSource, now) =>
       evaluateArrival({promisedStart, promisedEnd, destTimezone, signedAt, firstReceivedAt, putawayAt, actualDeliveredAt, actualEventSource, now}).status);
     this.migrate();
@@ -474,21 +473,17 @@ export class LogisticsStore {
     const values = expenseValues(input);
     const sid = String(input.sid), id = String(input.fbaShipmentId);
     return this.transaction(() => {
-      const destination = this.db.prepare('SELECT dest_country FROM shipments WHERE sid=? AND fba_shipment_id=?').get(sid,id);
-      if (!destination) throw Error('货件不存在');
-      if (customsScope(destination.dest_country) === 'other') {
-        if (BigInt(values[4] || 0) !== 0n) throw Error('非欧洲货件无需代报关费');
-        values[4] = null;
-      }
+      const shipment = this.db.prepare('SELECT 1 FROM shipments WHERE sid=? AND fba_shipment_id=?').get(sid,id);
+      if (!shipment) throw Error('货件不存在');
       const existing = this.db.prepare('SELECT version FROM shipment_expenses WHERE sid=? AND fba_shipment_id=?').get(sid,id);
       if ((existing?.version || 0) !== input.expectedVersion) {
         const error = Error('本票费用已被其他人更新，请重新打开核对后保存');
         error.statusCode = 409;
         throw error;
       }
-      this.db.prepare(`INSERT INTO shipment_expenses (sid,fba_shipment_id,currency,unit,rate,manual_weight,customs_minor,other_minor,direct_minor,version) VALUES (?,?,?,?,?,?,?,?,?,1)
+      this.db.prepare(`INSERT INTO shipment_expenses (sid,fba_shipment_id,currency,unit,rate,manual_weight,other_minor,direct_minor,version) VALUES (?,?,?,?,?,?,?,?,1)
         ON CONFLICT(sid,fba_shipment_id) DO UPDATE SET currency=excluded.currency,unit=excluded.unit,
-        rate=excluded.rate,manual_weight=excluded.manual_weight,customs_minor=excluded.customs_minor,
+        rate=excluded.rate,manual_weight=excluded.manual_weight,
         other_minor=excluded.other_minor,direct_minor=excluded.direct_minor,version=shipment_expenses.version+1`).run(sid,id,...values);
       return {version:input.expectedVersion+1};
     });
@@ -1812,12 +1807,12 @@ export class LogisticsStore {
     const where = conds.length ? 'WHERE ' + conds.join(' AND ') : '';
     const from = 'FROM shipments s LEFT JOIN shipment_expenses e USING(sid,fba_shipment_id) LEFT JOIN source_tracking tr USING(sid,fba_shipment_id) LEFT JOIN shipment_followups f USING(sid,fba_shipment_id) LEFT JOIN (SELECT sid,fba_shipment_id,SUM(minor) source_minor,GROUP_CONCAT(DISTINCT shipment_sn) source_refs FROM source_freight_lines GROUP BY sid,fba_shipment_id) sf USING(sid,fba_shipment_id)';
     const needsFreight = "(coalesce(sf.source_minor,0)<=0 OR coalesce(e.currency,'CNY')<>'CNY')";
-    const missing = `((${needsFreight} AND e.direct_minor IS NULL AND e.rate IS NULL) OR customs_scope(s.dest_country)='unknown' OR (customs_scope(s.dest_country)='europe' AND e.customs_minor IS NULL) OR (${needsFreight} AND e.direct_minor IS NULL AND e.manual_weight IS NULL AND (s.settlement_blocked=1 OR coalesce(s.weight_unit,'')<>e.unit OR coalesce(cast(s.weight_scaled AS INTEGER),0)<=0)))`;
+    const missing = `((${needsFreight} AND e.direct_minor IS NULL AND e.rate IS NULL) OR (${needsFreight} AND e.direct_minor IS NULL AND e.manual_weight IS NULL AND (s.settlement_blocked=1 OR coalesce(s.weight_unit,'')<>e.unit OR coalesce(cast(s.weight_scaled AS INTEGER),0)<=0)))`;
     const totalRow = this.db.prepare(`SELECT COUNT(*) AS cnt, COUNT(CASE WHEN ${missing} THEN 1 END) AS pending ${from} ${where}`).get(...params);
     const scopedWhere = pendingExpense ? where + (where ? ' AND ' : ' WHERE ') + missing : where;
     const counts = {total:Number(pendingExpense ? totalRow.pending : totalRow.cnt), pendingExpenseCount:Number(totalRow.pending)};
     const rows = this.db.prepare(
-      `SELECT s.*,f.response AS follow_response,f.memo AS follow_memo,f.location AS follow_location,f.event_at AS follow_event_at,tr.location AS tracking_location,tr.event_at AS tracking_at,tr.order_no AS tracking_order,sf.source_minor,sf.source_refs,e.currency AS exp_currency,e.unit AS exp_unit,e.rate AS exp_rate,e.manual_weight,e.direct_minor,e.customs_minor,e.other_minor,e.version AS exp_version ${from} ${scopedWhere} ORDER BY s.source_updated_at DESC, s.fba_shipment_id ASC, s.sid ASC LIMIT ? OFFSET ?`
+      `SELECT s.*,f.response AS follow_response,f.memo AS follow_memo,f.location AS follow_location,f.event_at AS follow_event_at,tr.location AS tracking_location,tr.event_at AS tracking_at,tr.order_no AS tracking_order,sf.source_minor,sf.source_refs,e.currency AS exp_currency,e.unit AS exp_unit,e.rate AS exp_rate,e.manual_weight,e.direct_minor,e.other_minor,e.version AS exp_version ${from} ${scopedWhere} ORDER BY s.source_updated_at DESC, s.fba_shipment_id ASC, s.sid ASC LIMIT ? OFFSET ?`
     ).all(...params, Number(limit), Number(offset));
 
     if (!rows.length) {

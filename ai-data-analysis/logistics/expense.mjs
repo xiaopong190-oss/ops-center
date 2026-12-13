@@ -17,13 +17,19 @@ export function shipmentExpense(row) {
   const rate = row.exp_rate == null ? null : BigInt(row.exp_rate);
   const money = n => n == null ? null : formatMinor(BigInt(n), currencyDecimals(currency));
   const decimal = n => n == null ? null : formatScaled(BigInt(n),6,true);
-  const sourceFreight=row.source_minor>0 && currency==='CNY' ? BigInt(row.source_minor) : null;
-  const freight = row.direct_minor != null ? BigInt(row.direct_minor) : weight != null && rate != null ? multiplyToCurrency(weight,rate,currency).minor : sourceFreight;
-  const missing = [];
-  if (freight==null && rate == null) missing.push('头程单价');
-  if (freight==null && !weight) missing.push('计费重量');
-  return {currency,unit,sourceFreight:row.source_minor==null?null:formatMinor(BigInt(row.source_minor),2),sourceRefs:row.source_refs||'',directFreight:money(row.direct_minor),unitPrice:decimal(rate),manualWeight:decimal(row.manual_weight),weight:decimal(weight),
-    otherFee:money(row.other_minor),freight:money(freight),
-    total:missing.length ? null : money(freight + BigInt(row.other_minor || 0)),
-    missing,version:row.exp_version || 0};
+  // Manual values are drafts for write-back. Only confirmed dispatch freight counts as spend.
+  const freight = row.direct_minor != null ? BigInt(row.direct_minor)
+    : weight != null && rate != null ? multiplyToCurrency(weight,rate,currency).minor : null;
+  const dispatchCurrency = row.dispatch_currency || 'CNY';
+  const total = row.dispatch_minor == null ? null : formatMinor(BigInt(row.dispatch_minor),currencyDecimals(dispatchCurrency));
+  const dispatchStatus = row.dispatch_issue || (total == null ? '发货单待同步'
+    : row.source_minor > 0 ? '已录入已分摊' : '已录入未分摊');
+  return {
+    currency, unit, dispatchCurrency, dispatchStatus, dispatchRefs:row.dispatch_refs || '',
+    sourceFreight:row.source_minor == null ? null : formatMinor(BigInt(row.source_minor),2),
+    sourceRefs:row.source_refs || '', directFreight:money(row.direct_minor), unitPrice:decimal(rate),
+    manualWeight:decimal(row.manual_weight), weight:decimal(weight), otherFee:money(row.other_minor),
+    freight:money(freight), localTotal:freight == null ? null : money(freight + BigInt(row.other_minor || 0)),
+    total, missing:total == null ? [dispatchStatus] : [], version:row.exp_version || 0
+  };
 }

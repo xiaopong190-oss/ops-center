@@ -1,7 +1,17 @@
+import {readDispatchFreight, replaceDispatchFreight} from './dispatch-freight.mjs';
 import {retentionWindow} from './retention.mjs';
 import {parseCurrencyToMinor} from './decimal.mjs';
 
-export async function collectSourceFreight(client,store,now=Date.now()){
+const activeReads = new WeakMap();
+export function collectSourceFreight(client,store,now=Date.now()){
+  if (!activeReads.has(store)) {
+    const read = refreshFreight(client,store,now).finally(() => activeReads.delete(store));
+    activeReads.set(store,read);
+  }
+  return activeReads.get(store);
+}
+
+async function refreshFreight(client,store,now){
   const window=retentionWindow(now),lines=new Map();
   let offset=0,expected;
   do{
@@ -20,7 +30,9 @@ export async function collectSourceFreight(client,store,now=Date.now()){
     offset+=page.list.length;
   }while(offset<expected);
   if(lines.size!==expected)throw Error('头程分摊数量不一致');
+  const dispatch = await readDispatchFreight(client,store,window);
   store.transaction(()=>{
+    replaceDispatchFreight(store,dispatch);
     store.db.exec('DELETE FROM source_freight_lines');
     const insert=store.db.prepare('INSERT INTO source_freight_lines SELECT ?,?,?,?,?,? WHERE EXISTS(SELECT 1 FROM shipments WHERE sid=? AND fba_shipment_id=? AND created_day BETWEEN ? AND ?)');
     for(const [id,r] of lines){
@@ -28,6 +40,7 @@ export async function collectSourceFreight(client,store,now=Date.now()){
       const minor=parseCurrencyToMinor(r.calculate_transportation_cost,'CNY',{allowNegative:true});
       insert.run(id,String(r.sid),r.shipment_id,r.shipment_sn||'',minor.toString(),r.shipment_time,String(r.sid),r.shipment_id,window.start,window.end);
     }
+    store.saveCursor('all','dispatch-freight',{lastOffset:dispatch.length,completed:true});
     store.saveCursor('all','source-freight',{lastOffset:offset,completed:true});
   });
 }

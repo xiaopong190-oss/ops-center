@@ -1,8 +1,16 @@
 {
-  "updatedAt": "2026-12-13T11:45:08.775Z",
+  "updatedAt": "2026-12-14T12:31:32.380Z",
   "source": "aboutamazon.com/news/feed",
   "sourceLabel": "Amazon 官方新闻",
   "items": [
+    {
+      "title": "How to watch the ROSALÍA LUX TOUR concert film, coming to Amazon Music and Prime Video December 24",
+      "link": "https://www.aboutamazon.com/news/entertainment/rosalia-lux-tour-film-amazon-music-prime-video?utm_source=rss",
+      "pubDate": "Mon, 14 Dec 2026 11:55:29 GMT",
+      "date": "12/14",
+      "summary": "The concert film, captured at her sold-out Miami show, arrives this holiday season on Amazon Music, Prime Video, and Twitch.",
+      "category": "Entertainment"
+    },
     {
       "title": "Amazon’s 2027 reading predictions: 6 trends that may shape the year in books",
       "link": "https://www.aboutamazon.com/news/books-and-authors/amazon-2027-book-trends?utm_source=rss",
@@ -18,14 +26,6 @@
       "date": "12/10",
       "summary": "The agreement adds reusable, heavy-lift capacity to help Amazon Leo deploy future generations of its satellite network.",
       "category": "Amazon Leo"
-    },
-    {
-      "title": "Creator Kai Cenat signs groundbreaking multiyear deal with Amazon",
-      "link": "https://www.aboutamazon.com/news/entertainment/kai-cenat-amazon-prime-video-twitch-wondery?utm_source=rss",
-      "pubDate": "Tue, 08 Dec 2026 14:44:38 GMT",
-      "date": "12/8",
-      "summary": "The deal with the top streamer spans Twitch, Wondery, Prime Video, and Amazon MGM Studios, from livestreamed events to original series.",
-      "category": "Entertainment"
     }
   ]
 }

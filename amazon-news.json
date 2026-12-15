@@ -1,31 +1,31 @@
 {
-  "updatedAt": "2026-12-14T12:31:32.380Z",
+  "updatedAt": "2026-12-15T18:23:26.330Z",
   "source": "aboutamazon.com/news/feed",
   "sourceLabel": "Amazon 官方新闻",
   "items": [
     {
-      "title": "How to watch the ROSALÍA LUX TOUR concert film, coming to Amazon Music and Prime Video December 24",
-      "link": "https://www.aboutamazon.com/news/entertainment/rosalia-lux-tour-film-amazon-music-prime-video?utm_source=rss",
-      "pubDate": "Mon, 14 Dec 2026 11:55:29 GMT",
+      "title": "Amazon data center communities: Here’s what’s happening near data centers across the US in 2026",
+      "link": "https://www.aboutamazon.com/news/aws/amazon-data-centers-locations-news?utm_source=rss",
+      "pubDate": "Tue, 15 Dec 2026 17:10:00 GMT",
+      "date": "12/15",
+      "summary": "Get the latest updates on how Amazon supports small businesses, creates jobs, sets up sustainability initiatives, and develops educational p",
+      "category": "AWS"
+    },
+    {
+      "title": "Amazon Now 30-minute delivery expands to more than 300 cities and towns, reaching millions more customers just in time for the holidays",
+      "link": "https://www.aboutamazon.com/news/retail/amazon-now-expansion-300-cities-30-minute-delivery?utm_source=rss",
+      "pubDate": "Tue, 15 Dec 2026 13:00:07 GMT",
+      "date": "12/15",
+      "summary": "With thousands of items across groceries, household essentials, wine and spirits, electronics, beauty, toys, and more, Amazon Now helps cust",
+      "category": "Retail"
+    },
+    {
+      "title": "A first look at romantic comedy 'Postcards from Italy,' coming to Prime Video March 2027",
+      "link": "https://www.aboutamazon.com/news/entertainment/postcards-from-italy-prime-video?utm_source=rss",
+      "pubDate": "Mon, 14 Dec 2026 14:25:27 GMT",
       "date": "12/14",
-      "summary": "The concert film, captured at her sold-out Miami show, arrives this holiday season on Amazon Music, Prime Video, and Twitch.",
+      "summary": "The upcoming series stars Nicole Wallace—from the Culpables franchise—as a spoiled New York heiress who is shipped off to Italy.",
       "category": "Entertainment"
-    },
-    {
-      "title": "Amazon’s 2027 reading predictions: 6 trends that may shape the year in books",
-      "link": "https://www.aboutamazon.com/news/books-and-authors/amazon-2027-book-trends?utm_source=rss",
-      "pubDate": "Thu, 10 Dec 2026 15:59:00 GMT",
-      "date": "12/10",
-      "summary": "From record-breaking reading habits to the darker side of romance, insights from Amazon Editors, Kindle, and Audible reveal how reading cult",
-      "category": "Books and authors"
-    },
-    {
-      "title": "Amazon Leo adds Relativity Space to its launch lineup with 70+ Terran R launches",
-      "link": "https://www.aboutamazon.com/news/amazon-leo/amazon-leo-relativity-space-terran-r-launches?utm_source=rss",
-      "pubDate": "Thu, 10 Dec 2026 15:00:31 GMT",
-      "date": "12/10",
-      "summary": "The agreement adds reusable, heavy-lift capacity to help Amazon Leo deploy future generations of its satellite network.",
-      "category": "Amazon Leo"
     }
   ]
 }

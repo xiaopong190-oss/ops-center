@@ -94,7 +94,11 @@ export function service({directory,providers=connections(),client=providers.sour
     async function readOrders(){
       if(!client)throw Error('领星凭据待配置');
       const {data}=await client.read('/erp/sc/data/seller/lists',{});
-      const shops=data.map(s=>({sid:String(s.sid),name:s.name||String(s.sid),site:s.country||s.region||''}));
+      const shops=data.map(s=>{
+        const currency=String(s.currency||s.currency_code||'').trim().toUpperCase();
+        return {sid:String(s.sid),name:s.name||String(s.sid),site:s.country||s.region||'',
+          ...(/^[A-Z]{3}$/.test(currency)?{currency}:{})};
+      });
       const rows=[];
       for(const shop of shops){
         if(!/^\d+$/.test(shop.sid))throw Error('领星店铺标识无效');

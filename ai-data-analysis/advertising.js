@@ -7,15 +7,17 @@ import {alertOverview,mountAlerts,scopedReportAlerts} from './advertising-alert-
 import {mountDiagnosis} from './advertising-diagnosis-ui.mjs';
 import {abaForReview,abaShareEvidence,mountAbaPanel,readAbaEvidence} from './advertising-aba-ui.mjs';
 import {createAdvertisingRefresh,recentAdvertisingRange} from './advertising-refresh.mjs';
+import {createBidPlanner} from './advertising-bid-ui.mjs';
 import {mountAdvertisingOverview} from './advertising-overview.mjs';
 import {generateModelReview,modelReviewProgress,readModelDiagnosis,reviewSteps} from './advertising-review-model.mjs';
 const $=id=>document.getElementById(id);
 const escape=s=>String(s??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+const mountBidPlanner=createBidPlanner();
 const names={home:'投放大盘',alerts:'预警中心',campaign:'广告活动',group:'广告组',keyword:'关键词',diagnosis:'商品与类目诊断',review:'AI 复盘',write:'接口说明'};
 const source=window.systemData||{}, shops=source.shops||[], params=new URLSearchParams(location.search);
 const filters={campaign:'',group:'',keyword:''};
 const isSp=row=>['sp','sponsoredproducts'].includes(String(row.type).toLowerCase().replace(/[^a-z]/g,''));
-const linkableViews=['alerts','campaign','group','keyword','diagnosis','review','write'];
+const linkableViews=['bid','alerts','campaign','group','keyword','diagnosis','review','write'];
 let tab=linkableViews.includes(params.get('view'))?params.get('view'):'home';
 let writeLevel=Object.hasOwn(writeLevels,params.get('writeLevel'))?params.get('writeLevel'):'all';
 let data=null, scope=null, reviewVersion=0, reviewText='', working=false, error='', loading=false;
@@ -32,14 +34,15 @@ const money=v=>{
 const pct=v=>Number.isFinite(v)?number(v,2)+'%':'—';
 const readingTime=new Intl.DateTimeFormat('zh-CN',{year:'numeric',month:'2-digit',day:'2-digit',
   hour:'2-digit',minute:'2-digit',second:'2-digit',timeZoneName:'short',hourCycle:'h23'});
-const refreshReport=createAdvertisingRefresh(async (next,{force=false}={})=>{
+async function readReport(next,{force=false,signal}={}){
   const query=new URLSearchParams(next);
   if(force)query.set('refresh','1');
-  const response=await fetch('/api/advertising/report?'+query);
+  const response=await fetch('/api/advertising/report?'+query,{signal});
   const body=await response.json().catch(()=>null);
   if(!response.ok)throw Object.assign(Error(body?.error||'广告报表读取失败'),{status:response.status});
   return body;
-},state=>{
+}
+const refreshReport=createAdvertisingRefresh(readReport,state=>{
   if(state.data?.retrievedAt&&state.data.retrievedAt!==data?.retrievedAt)resetReview({keepBiddingInput:true});
   ({data,loading,error}=state);
   render();
@@ -73,7 +76,7 @@ $('basis').value=params.get('basis')==='product'||source.mode==='demo'&&params.g
 function tabButtons(){
   $('tabs').replaceChildren();
   for(const [id,label] of Object.entries(names)){
-    const b=document.createElement('button');b.textContent=label;b.setAttribute('aria-current',id===tab?'page':'false');
+    const b=document.createElement('button');b.textContent=label;b.setAttribute('aria-current',id===(tab==='bid'?'campaign':tab)?'page':'false');
     b.onclick=()=>openTab(id);$('tabs').append(b);
   }
 }
@@ -129,7 +132,7 @@ const manualRefresh=$('refresh-ad-report');
 if(source.mode==='demo')manualRefresh.hidden=true;
 manualRefresh.onclick=()=>refreshReport(scope,{force:true});
 if(source.mode!=='demo')setInterval(()=>{
-  if(document.hidden||loading||working||document.querySelector('dialog[open], #bid-scenario :focus'))return;
+  if(document.hidden||loading||working||document.querySelector('dialog[open], #bid-scenario :focus, .bp input:focus, .bp select:focus, .bp [aria-busy="true"]'))return;
   if(!data?.retrievedAt||Date.now()-Date.parse(data.retrievedAt)>=15*60_000)refreshReport(scope);
 },60_000);
 function filterControls(){
@@ -152,7 +155,8 @@ function detail(rows,t){
   const cells=r=>[money(r.spend),money(r.sales),pct(ratio(r.spend,r.sales,100)),number(r.clicks),number(r.orders)].map(v=>'<td>'+v+'</td>').join('');
   const actions=(row,i)=>{
     const aba=tab==='keyword'?'<button type="button" data-aba-row="'+i+'">ABA 周报</button>':'';
-    if(!isSp(row))return '<td><div class="manage-row-actions">'+aba+'<small>SP 投放可操作</small></div></td>';
+    const planner=campaignView?'<button type="button" data-plan-row="'+i+'">AI 竞价方案</button>':'';
+    if(!isSp(row))return '<td><div class="manage-row-actions">'+planner+aba+'<small>SP 投放可操作</small></div></td>';
     const diagnosis='<button type="button" data-diagnose-row="'+i+'">商品诊断</button>';
     if(tab==='keyword')return '<td><div class="manage-row-actions keyword-actions">'+
       '<button type="button" data-negative-suggestions="'+i+'" aria-expanded="false" aria-controls="keyword-negatives-'+i+'">否词建议</button>'+
@@ -167,7 +171,7 @@ function detail(rows,t){
         ['business','企业购','Amazon Business · 仅修改这一广告位']];
       const settings=[['budget','预算'],['state','状态'],['strategy','竞价策略'],['history','历史与 AI']];
       return '<td class="campaign-actions"><div class="manage-row-actions" aria-label="广告位加价">'+
-        placements.map(button).join('')+'</div><div class="manage-row-actions" aria-label="活动设置">'+
+        planner+placements.map(button).join('')+'</div><div class="manage-row-actions" aria-label="活动设置">'+
         settings.map(button).join('')+'<button type="button" class="campaign-group-toggle" data-inline-groups="'+i+
         '" aria-controls="campaign-group-'+i+'" aria-expanded="false">广告组调整</button>'+diagnosis+'</div></td>';
     }
@@ -326,6 +330,7 @@ function writePage(rows,shop){
     '<a href="https://apidoc.lingxing.com/new/api-docs/newAd/apiLogStandard/" target="_blank" rel="noopener">查看操作日志接口 ↗</a></article></div></section>';
 }
 function render(){
+  mountBidPlanner.cancel();
   tabButtons();filterControls();
   const shop=shops.find(s=>String(s.sid)===scope?.sid);
   const readFailure=error||data?.sync?.error;
@@ -351,6 +356,19 @@ function render(){
   if(!data){panel.textContent='';return;}
   const rows=scoped(data.rows,filters), t=totals(rows);
   const reviewScope={scope,filters,shop:shop?.name,currency:data.currency,rows,metrics:t,retrievedAt:data.retrievedAt};
+  if(tab==='bid'){
+    mountBidPlanner(panel,{...reviewScope,filters:{...filters},money,readReport,report:data,source,
+      blocked:Boolean(loading||readFailure||data.sync?.stale||data.sync?.pending),
+      back:()=>openTab('campaign'),
+      changeRange:({start,end})=>{
+        $('start').value=start;
+        $('end').value=end;
+        load({...scope,start,end});
+      },
+      review:()=>openTab('review'),
+      select:(item,level='campaign')=>{selectLevel(level,item.key,item.row);render();}});
+    return;
+  }
   if(tab==='home'){
     mountAdvertisingOverview(panel,{...reviewScope,basisLabel:labels[data.basis],money,alerts:alertOverview(reviewScope),
       onDrill(level,item,destination){
@@ -390,6 +408,12 @@ function render(){
     const target=groups(rows,tab)[Number(button.dataset.diagnoseRow)];
     selectLevel(tab,target.key,target.row);
     openTab('diagnosis');
+  });
+  panel.querySelectorAll('[data-plan-row]').forEach(button=>button.onclick=()=>{
+    const item=groups(rows,'campaign')[Number(button.dataset.planRow)];
+    if(filters.campaign!==item.key)selectLevel('campaign',item.key,item.row);
+    openTab('bid');
+    panel.querySelector('h2')?.focus();
   });
   panel.querySelectorAll('[data-manage-row]').forEach(button=>button.onclick=()=>{
     const row=groups(rows,tab)[Number(button.dataset.manageRow)].row;

@@ -10,6 +10,7 @@ function project(row, profile, keyword) {
   const amounts = Object.fromEntries(Object.entries(metrics).map(([key, field]) => [key, number(row[field])]));
   return {...amounts, profile, campaign:String(row.campaign_id), campaignName:row.campaign_name,
     group:String(row.ad_group_id), groupName:row.ad_group_name, type:row.sponsored_type,
+    ...(!keyword?{asin:String(row.asin??'').trim().toUpperCase(),sku:String(row.sku??'').trim()}:{}),
     keyword:keyword ? String(row.keyword_id) : '', keywordName:row.keyword_text || row.targeting_text,
     match:row.match_type};
 }
@@ -54,7 +55,9 @@ export async function readAdvertising(master,client,{sid,start,end,basis},now=Da
       return {...result,notice:'当前演示快照未提供此范围的明细'};
     for (const ad of Object.values(w.inventory.ads)) {
       const g=w.inventory.groups[ad.groupId], c=w.inventory.campaigns[g.campaignId], m=ad.metrics, scale=10**w.profile.minorUnits;
+      const product=w.inventory.products?.[ad.productId];
       result.rows.push({profile:w.profile.id,campaign:c.id,campaignName:c.name,group:g.id,groupName:g.name,type:c.adProduct,keyword:'',
+        asin:product?.asin??'',sku:product?.sku??'',
         spend:m.spendMinor/scale,sales:m.salesMinor/scale,orders:m.orders,clicks:m.clicks,impressions:m.impressions});
     }
     return {...result,retrievedAt:new Date(now()).toISOString()};

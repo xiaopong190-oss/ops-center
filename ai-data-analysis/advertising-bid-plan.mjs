@@ -13,7 +13,7 @@ export function planKey({scope,filters,currency,retrievedAt}){
   return JSON.stringify([scope.sid,scope.start,scope.end,scope.basis,filters.campaign,filters.group,filters.keyword,currency,retrievedAt]);
 }
 
-function value(input){
+export function value(input){
   if(typeof input!=='number'&&typeof input!=='string'||String(input).trim()==='')return null;
   const n=Number(input);
   return Number.isFinite(n)&&n>=0?n:null;
@@ -31,12 +31,19 @@ export function economics(metrics,target){
   return {roas,cpc,limit,ready};
 }
 
+function testPrice(current,limit,scale){
+  const next=Math.max(Math.ceil(current*.9*scale-1e-8),Math.floor(Math.min(current*1.05,limit)*scale+1e-8))/scale;
+  return next<=0||next===current||next>current*1.05+1e-9?null:next;
+}
+
 // One independent experiment per row. Never infer a segment from the campaign total.
 export function bidPlan(metrics,draft,blocked=false,digits=2){
   const target=value(draft.target),base=value(draft.base);
   const scale=10**digits;
   const priceOK=n=>n>0&&Number.isSafeInteger(Math.round(n*scale))&&Math.abs(n*scale-Math.round(n*scale))<1e-6;
   const summary=economics(metrics,target);
+  const baseNext=!blocked&&summary.ready&&priceOK(base)
+    ?testPrice(base,summary.roas<target?Math.min(base,summary.limit):summary.limit,scale):null;
   const rows=segments.map(([id,label,hint])=>{
     const input=draft[id]||{};
     const uplift=value(input.uplift);
@@ -46,7 +53,7 @@ export function bidPlan(metrics,draft,blocked=false,digits=2){
     const stats=economics(sample,target);
     const row={id,label,hint,current,uplift,sample,...stats,next:null};
     if(blocked)return {...row,action:'报表待核对'};
-    if(!(target>0))return {...row,action:'请设目标'};
+    if(!(target>0))return {...row,action:'待定成本线'};
     if(Object.values(sample).some(x=>x===null))return {...row,action:'待补明细'};
     if(!(sample.spend>0&&sample.clicks>0&&Number.isSafeInteger(sample.clicks)&&Number.isSafeInteger(sample.orders))
       ||(sample.sales>0)!==(sample.orders>0))return {...row,action:'核对输入'};
@@ -57,8 +64,8 @@ export function bidPlan(metrics,draft,blocked=false,digits=2){
     const upper=stats.roas<target?Math.min(current,stats.limit):stats.limit;
     // Test one small change, using the static bid as a conservative cost proxy.
     if(id==='video'){
-      const next=Math.max(Math.ceil(current*.9*scale-1e-8),Math.floor(Math.min(current*1.05,upper)*scale+1e-8))/scale;
-      if(next<=0||next===current||next>current*1.05+1e-9)return {...row,action:'维持观察'};
+      const next=testPrice(current,upper,scale);
+      if(next===null)return {...row,action:'维持观察'};
       return {...row,next,action:next>current?'小幅试投':'下调试投'};
     }
     const cap=Math.floor((upper/base-1)*100+1e-8);
@@ -66,7 +73,10 @@ export function bidPlan(metrics,draft,blocked=false,digits=2){
     if(next===uplift)return {...row,action:cap<0?'先降基础价':'维持观察'};
     return {...row,next,action:next>uplift?'试提高':'试下调'};
   });
-  const first=rows.filter(row=>row.next!==null).sort((a,b)=>
+  return {target,base,baseNext,summary,rows,first:firstExperiment(rows)};
+}
+
+export function firstExperiment(rows){
+  return rows.filter(row=>row.next!==null).sort((a,b)=>
     (b.current>b.limit)-(a.current>a.limit)||b.sample.spend-a.sample.spend)[0];
-  return {target,base,summary,rows,first};
 }

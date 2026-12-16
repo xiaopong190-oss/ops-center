@@ -7,15 +7,17 @@ import {alertOverview,mountAlerts,scopedReportAlerts} from './advertising-alert-
 import {mountDiagnosis} from './advertising-diagnosis-ui.mjs';
 import {abaForReview,abaShareEvidence,mountAbaPanel,readAbaEvidence} from './advertising-aba-ui.mjs';
 import {createAdvertisingRefresh,recentAdvertisingRange} from './advertising-refresh.mjs';
+import {createBidPlanner} from './advertising-bid-ui.mjs';
 import {mountAdvertisingOverview} from './advertising-overview.mjs';
 import {generateModelReview,modelReviewProgress,readModelDiagnosis,reviewSteps} from './advertising-review-model.mjs';
 const $=id=>document.getElementById(id);
 const escape=s=>String(s??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
-const names={home:'投放大盘',alerts:'预警中心',campaign:'广告活动',group:'广告组',keyword:'关键词',diagnosis:'商品与类目诊断',review:'AI 复盘',write:'接口说明'};
+const mountBidPlanner=createBidPlanner();
+const names={home:'投放大盘',bid:'竞价方案',alerts:'预警中心',campaign:'广告活动',group:'广告组',keyword:'关键词',diagnosis:'商品与类目诊断',review:'AI 复盘',write:'接口说明'};
 const source=window.systemData||{}, shops=source.shops||[], params=new URLSearchParams(location.search);
 const filters={campaign:'',group:'',keyword:''};
 const isSp=row=>['sp','sponsoredproducts'].includes(String(row.type).toLowerCase().replace(/[^a-z]/g,''));
-const linkableViews=['alerts','campaign','group','keyword','diagnosis','review','write'];
+const linkableViews=['bid','alerts','campaign','group','keyword','diagnosis','review','write'];
 let tab=linkableViews.includes(params.get('view'))?params.get('view'):'home';
 let writeLevel=Object.hasOwn(writeLevels,params.get('writeLevel'))?params.get('writeLevel'):'all';
 let data=null, scope=null, reviewVersion=0, reviewText='', working=false, error='', loading=false;
@@ -129,7 +131,7 @@ const manualRefresh=$('refresh-ad-report');
 if(source.mode==='demo')manualRefresh.hidden=true;
 manualRefresh.onclick=()=>refreshReport(scope,{force:true});
 if(source.mode!=='demo')setInterval(()=>{
-  if(document.hidden||loading||working||document.querySelector('dialog[open], #bid-scenario :focus'))return;
+  if(document.hidden||loading||working||document.querySelector('dialog[open], #bid-scenario :focus, .bp input:focus'))return;
   if(!data?.retrievedAt||Date.now()-Date.parse(data.retrievedAt)>=15*60_000)refreshReport(scope);
 },60_000);
 function filterControls(){
@@ -351,6 +353,12 @@ function render(){
   if(!data){panel.textContent='';return;}
   const rows=scoped(data.rows,filters), t=totals(rows);
   const reviewScope={scope,filters,shop:shop?.name,currency:data.currency,rows,metrics:t,retrievedAt:data.retrievedAt};
+  if(tab==='bid'){
+    mountBidPlanner(panel,{...reviewScope,money,blocked:Boolean(loading||readFailure||data.sync?.stale||data.sync?.pending),
+      review:()=>openTab('review'),
+      select:(item,level='campaign')=>{selectLevel(level,item.key,item.row);render();}});
+    return;
+  }
   if(tab==='home'){
     mountAdvertisingOverview(panel,{...reviewScope,basisLabel:labels[data.basis],money,alerts:alertOverview(reviewScope),
       onDrill(level,item,destination){

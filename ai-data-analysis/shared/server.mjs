@@ -38,6 +38,8 @@ for (const asset of ['advertising.css','advertising.js','advertising-metrics.mjs
   'advertising-management-ui.mjs','advertising-keyword-ui.mjs','advertising-keyword-analysis.mjs','advertising-negative-ui.mjs','advertising-refresh.mjs',
   'advertising-alert-rules.mjs','advertising-alert-ui.mjs','advertising-diagnosis.mjs','advertising-diagnosis-ui.mjs','advertising-aba-ui.mjs']) systemFiles.add(asset);
 systemFiles.add('advertising-overview.mjs');
+systemFiles.add('advertising-bid-plan.mjs');
+systemFiles.add('advertising-bid-ui.mjs');
 systemFiles.add('advertising-review-model.mjs');
 systemFiles.add('tracker-trends.mjs');
 systemFiles.add('tracker-intelligence.mjs');

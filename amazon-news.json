@@ -1,8 +1,24 @@
 {
-  "updatedAt": "2026-12-16T11:01:22.768Z",
+  "updatedAt": "2026-12-17T04:42:48.087Z",
   "source": "aboutamazon.com/news/feed",
   "sourceLabel": "Amazon 官方新闻",
   "items": [
+    {
+      "title": "Amazon in the community: Service, community, and commitment at HQ2",
+      "link": "https://www.aboutamazon.com/news/community/amazon-arlington-virginia-news?utm_source=rss",
+      "pubDate": "Wed, 16 Dec 2026 17:44:00 GMT",
+      "date": "12/16",
+      "summary": "Learn how we invest in the community, help power the local economy, and support our employees in the National Capital Region.",
+      "category": "Community"
+    },
+    {
+      "title": "Echo Show 16 starts shipping today. Here’s how to make it yours.",
+      "link": "https://www.aboutamazon.com/news/devices/echo-show-16-setup-features?utm_source=rss",
+      "pubDate": "Wed, 16 Dec 2026 14:07:44 GMT",
+      "date": "12/16",
+      "summary": "From setup to a home screen built around your family, here’s how to get the most out of our most advanced, versatile smart display yet.",
+      "category": "Devices"
+    },
     {
       "title": "New York City and the Delivery Protection Act",
       "link": "https://www.aboutamazon.com/news/policy-news-views/nyc-delivery-protection-act-amazon?utm_source=rss",
@@ -10,22 +26,6 @@
       "date": "12/15",
       "summary": "",
       "category": "Policy news &amp; views"
-    },
-    {
-      "title": "Amazon data center communities: Here’s what’s happening near data centers across the US in 2026",
-      "link": "https://www.aboutamazon.com/news/aws/amazon-data-centers-locations-news?utm_source=rss",
-      "pubDate": "Tue, 15 Dec 2026 17:10:00 GMT",
-      "date": "12/15",
-      "summary": "Get the latest updates on how Amazon supports small businesses, creates jobs, sets up sustainability initiatives, and develops educational p",
-      "category": "AWS"
-    },
-    {
-      "title": "Amazon Now 30-minute delivery expands to more than 300 cities and towns, reaching millions more customers just in time for the holidays",
-      "link": "https://www.aboutamazon.com/news/retail/amazon-now-expansion-300-cities-30-minute-delivery?utm_source=rss",
-      "pubDate": "Tue, 15 Dec 2026 13:00:07 GMT",
-      "date": "12/15",
-      "summary": "With thousands of items across groceries, household essentials, wine and spirits, electronics, beauty, toys, and more, Amazon Now helps cust",
-      "category": "Retail"
     }
   ]
 }

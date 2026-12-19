@@ -164,6 +164,43 @@ async function checkFilterStyle(control) {
   assert.deepEqual(style,['7px','rgb(16, 30, 42)','rgb(52, 75, 90)']);
 }
 
+async function checkFinanceAsinSearch(page) {
+  const select=page.locator('#ledger-asin');
+  const search=page.getByRole('combobox',{name:'搜索 ASIN'});
+  const options=page.getByRole('listbox',{name:'可选 ASIN'}).getByRole('option');
+  const {asin}=demoClient.products.find(p=>p.sid==='102');
+  const query=asin.slice(-2).toLowerCase();
+  await page.selectOption('#filter-shop','ALL');
+  await page.selectOption('#filter-currency','ALL');
+  await page.selectOption('#filter-month','ALL');
+  const scope=page.locator('#fin-scope-summary');
+  const before=await scope.textContent();
+  await select.click();
+  await search.fill(query[0]);
+  assert.ok(await options.count()>2);
+  await search.fill(query);
+  assert.deepEqual(await options.allTextContents(),['全部 ASIN',asin]);
+  assert.equal(await scope.textContent(),before,'输入时不改变财务范围');
+  await search.press('Enter');
+  assert.equal(await select.inputValue(),asin);
+  assert.notEqual(await scope.textContent(),before);
+  await select.click();
+  await search.fill('no-match');
+  await search.press('Enter');
+  await search.press('Escape');
+  assert.equal(await select.inputValue(),asin,'无匹配或取消不清空原筛选');
+  await page.reload();
+  await select.click();
+  assert.equal(await options.nth(1).textContent(),asin+'最近');
+  await options.nth(1).click();
+  await page.selectOption('#filter-shop','101');
+  assert.equal(await select.inputValue(),'');
+  await select.click();
+  assert.equal(await options.filter({hasText:asin}).count(),0,'跨店铺不显示范围外历史');
+  await options.first().click();
+  assert.equal(await select.inputValue(),'');
+}
+
 async function checkWorkspaceControls(page,path) {
   const fields={
     '/system/advertising.html':'#shop',
@@ -178,6 +215,8 @@ async function checkWorkspaceControls(page,path) {
     const tab=board.locator('[data-ui-tabs] [aria-current=page]');
     assert.match((await tab.evaluate(el=>getComputedStyle(el).boxShadow)),/rgb\(112, 229, 196\)/);
   } else if (fields[path]) await checkFilterStyle(page.locator(fields[path]));
+
+  if (path.endsWith('/finance.html')) await checkFinanceAsinSearch(page);
 
   if (path.endsWith('/logistics.html')) {
     await page.locator('#tab-ledger').click();

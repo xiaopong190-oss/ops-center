@@ -326,24 +326,22 @@ function populateFilterOptions() {
   $('filter-sku-input').value = state.filters.sku || '';
 }
 
+// Populate ASIN choices from the same period, shop and currency as the ledger,
+// before narrowing it to any one ASIN or the free-text SKU query.
+function matchesFinanceScope(line, month = state.filters.month) {
+  const {sid,currency} = state.filters;
+  return (!month || month === 'ALL' || String(line.month) === String(month)) &&
+    (sid === 'ALL' || String(line.sid) === String(sid)) &&
+    (currency === 'ALL' || String(line.currency) === String(currency));
+}
+
 function getFilteredLines(overrideMonth = null) {
   const lines = Array.isArray(state.finance?.lines) ? state.finance.lines : [];
   const targetMonth = overrideMonth !== null ? overrideMonth : state.filters.month;
   const skuNeedle = (state.filters.sku || '').trim().toLowerCase();
 
   return lines.filter((line) => {
-    if (targetMonth && targetMonth !== 'ALL' && String(line.month) !== String(targetMonth)) {
-      return false;
-    }
-    if (state.filters.sid !== 'ALL' && String(line.sid) !== String(state.filters.sid)) {
-      return false;
-    }
-    if (
-      state.filters.currency !== 'ALL' &&
-      String(line.currency) !== String(state.filters.currency)
-    ) {
-      return false;
-    }
+    if (!matchesFinanceScope(line,targetMonth)) return false;
     if (state.asin && (line.asin || unresolved) !== state.asin) return false;
     if (skuNeedle) {
       const hay = `${line.sku || ''} ${line.asin || ''} ${line.productName || ''}`.toLowerCase();
@@ -2639,6 +2637,7 @@ function renderAll() {
 function bindEvents() {
   $('filter-month').addEventListener('change', (e) => {
     state.filters.month = e.target.value;
+    state.asin = '';
     state.focusedSkuKey = null;
     state.scenarioOverride = null;
     syncUrlParams();
@@ -2647,6 +2646,7 @@ function bindEvents() {
 
   $('filter-shop').addEventListener('change', (e) => {
     state.filters.sid = e.target.value;
+    state.asin = '';
     // Align currency if a single shop is chosen and currency filter was incompatible
     const shop = (state.finance?.shops || []).find((s) => s.sid === state.filters.sid);
     if (shop?.currency && state.filters.currency !== 'ALL' && state.filters.currency !== shop.currency) {
@@ -2661,6 +2661,7 @@ function bindEvents() {
 
   $('filter-currency').addEventListener('change', (e) => {
     state.filters.currency = e.target.value;
+    state.asin = '';
     state.focusedSkuKey = null;
     state.scenarioOverride = null;
     syncUrlParams();
@@ -3586,6 +3587,113 @@ function renderProfitDetail(summary, balances, amount) {
     losses.slice(0,5).map(({asin,s})=>'<button class="fin-loss-row" data-page="asin" data-product="'+escapeHtml(asin)+'"><span>'+escapeHtml(asin)+'</span><b>'+amount(s.profit)+'</b><small>查看该 ASIN 扣减明细 ↗</small></button>').join('')+'</section>';
 }
 
+// Keep the native select authoritative. Search text never becomes a ledger filter.
+function setupAsinSearch(select) {
+  if (!('showPopover' in HTMLElement.prototype)) return;
+  const key='finance.recentAsins.v1';
+  const popup=document.createElement('div');
+  popup.className='fin-asin-picker';
+  popup.setAttribute('popover','auto');
+  popup.innerHTML=`<input class="fin-control mono" type="search" role="combobox" aria-label="搜索 ASIN"
+    aria-autocomplete="list" aria-expanded="true" aria-controls="fin-asin-options"
+    placeholder="输入至少 2 位搜索" autocomplete="off" spellcheck="false">
+    <div id="fin-asin-options" class="mono" role="listbox" aria-label="可选 ASIN"></div>
+    <small role="status"></small>`;
+  select.after(popup);
+  const input=popup.querySelector('input'), list=$('fin-asin-options'), status=popup.querySelector('small');
+  let recent=[], active=-1;
+  try {
+    const saved=JSON.parse(localStorage.getItem(key));
+    if (Array.isArray(saved)) recent=saved.filter(v=>typeof v==='string').slice(0,8);
+  } catch { /* Storage is optional. */ }
+
+  function highlight(index) {
+    list.children[active]?.classList.remove('active');
+    active=index;
+    const item=list.children[index];
+    if (!item) return input.removeAttribute('aria-activedescendant');
+    item.classList.add('active');
+    input.setAttribute('aria-activedescendant',item.id);
+    item.scrollIntoView({block:'nearest'});
+  }
+  function suggest() {
+    const q=input.value.trim().toUpperCase();
+    const values=Array.from(select.options,o=>o.value).filter(v=>v && (q.length<2 || v.toUpperCase().includes(q)));
+    const rank=v=>v===q ? -1 : recent.includes(v) ? recent.indexOf(v) : v.toUpperCase().startsWith(q) ? 8 : 9;
+    values.sort((a,b)=>rank(a)-rank(b));
+    list.replaceChildren(...['',...values].map((value,i)=>{
+      const item=document.createElement('div');
+      item.id='fin-asin-option-'+i;
+      item.setAttribute('role','option');
+      item.setAttribute('aria-selected',String(value===select.value));
+      item.dataset.value=value;
+      item.textContent=value || '全部 ASIN';
+      if (recent.includes(value)) {
+        const badge=document.createElement('small');
+        badge.textContent='最近';
+        item.append(badge);
+      }
+      return item;
+    }));
+    status.textContent=q.length===1 ? '再输入 1 位开始搜索' : !values.length ? '当前范围无匹配 ASIN' : '';
+    list.scrollTop=0;
+    highlight(q ? (q.length>=2 && values.length ? 1 : -1) : 0);
+  }
+  function open(text='') {
+    const rect=select.getBoundingClientRect();
+    const width=Math.min(innerWidth-16,Math.max(208,rect.width));
+    popup.style.width=width+'px';
+    popup.style.left=Math.max(8,Math.min(rect.left,innerWidth-width-8))+'px';
+    const above=innerHeight-rect.bottom<240 && rect.top>innerHeight-rect.bottom;
+    popup.style.top=above?'auto':rect.bottom+5+'px';
+    popup.style.bottom=above?innerHeight-rect.top+5+'px':'auto';
+    popup.style.maxHeight=Math.max(110,(above?rect.top:innerHeight-rect.bottom)-13)+'px';
+    input.value=text;
+    popup.showPopover();
+    suggest();
+    input.focus({preventScroll:true});
+  }
+  function choose(item) {
+    if (!item) return;
+    const value=item.dataset.value;
+    if (value && value!==unresolved) {
+      recent=[value,...recent.filter(v=>v!==value)].slice(0,8);
+      try { localStorage.setItem(key,JSON.stringify(recent)); } catch { /* Session only. */ }
+    }
+    popup.hidePopover();
+    select.focus({preventScroll:true});
+    select.value=value;
+    select.dispatchEvent(new Event('change',{bubbles:true}));
+  }
+  select.addEventListener('mousedown',e=>{ if (e.button===0) e.preventDefault(); });
+  select.addEventListener('click',e=>{ e.preventDefault(); open(); });
+  select.addEventListener('keydown',e=>{
+    if (e.ctrlKey || e.metaKey || e.isComposing) return;
+    const type=/^[a-z0-9]$/i.test(e.key);
+    if (!type && !['ArrowDown','ArrowUp','Enter',' '].includes(e.key)) return;
+    e.preventDefault();
+    open(type?e.key:'');
+  });
+  input.oninput=suggest;
+  input.onkeydown=e=>{
+    if (e.isComposing) return;
+    if (e.key==='Tab') { popup.hidePopover(); return; }
+    if (!['ArrowDown','ArrowUp','Enter','Escape'].includes(e.key)) return;
+    e.preventDefault();
+    e.stopPropagation();
+    if (e.key==='Escape') { popup.hidePopover(); select.focus({preventScroll:true}); }
+    else if (e.key==='Enter') choose(list.children[active]);
+    else highlight(Math.max(0,Math.min(list.children.length-1,active+(e.key==='ArrowDown'?1:-1))));
+  };
+  list.onmousedown=e=>e.preventDefault();
+  list.onclick=e=>choose(e.target.closest('[role="option"]'));
+  const close=()=>{ if (popup.matches(':popover-open')) popup.hidePopover(); };
+  window.addEventListener('scroll',close);
+  window.addEventListener('resize',close);
+  return close;
+}
+
+let closeAsinSearch;
 function setupLedger() {
   $('finance-tabs').innerHTML = Object.entries(pages).map(([key,label]) =>
     '<button type="button" data-page="'+key+'">'+label+'</button>').join('');
@@ -3594,6 +3702,7 @@ function setupLedger() {
   filter.innerHTML = '<label for="ledger-asin">ASIN 归属</label><select class="fin-control mono" id="ledger-asin"></select>';
   document.querySelector('.fin-filter-sku').before(filter);
   $('ledger-asin').onchange = e => changeAsin(e.target.value);
+  closeAsinSearch=setupAsinSearch($('ledger-asin'));
   document.querySelector('#fin-app').addEventListener('click', event => {
     const btn = event.target.closest('button');
     if (!btn) return;
@@ -3665,8 +3774,10 @@ function selectWorkspace(page, redraw = true) {
 }
 
 function renderLedger(lines, summary, currency) {
-  const options = [...new Set((state.finance?.lines || []).map(l => l.asin || unresolved))].sort();
+  const scoped = (state.finance?.lines || []).filter(line=>matchesFinanceScope(line));
+  const options = [...new Set(scoped.map(l => l.asin || unresolved))].sort();
   const select = $('ledger-asin');
+  closeAsinSearch?.();
   select.innerHTML = '<option value="">全部 ASIN</option>'+options.map(a => '<option>'+escapeHtml(a)+'</option>').join('');
   select.value = state.asin || '';
   const amount = value => escapeHtml(formatCurrency(value != null && Math.abs(value) < 0.000001 ? 0 : value,currency));

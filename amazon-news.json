@@ -1,8 +1,24 @@
 {
-  "updatedAt": "2026-12-18T03:58:45.927Z",
+  "updatedAt": "2026-12-19T03:54:57.877Z",
   "source": "aboutamazon.com/news/feed",
   "sourceLabel": "Amazon 官方新闻",
   "items": [
+    {
+      "title": "Amazon and Zipline sign agreement to bring Amazon’s ultrafast delivery to more customers",
+      "link": "https://www.aboutamazon.com/news/company-news/amazon-zipline-drone-delivery-agreement?utm_source=rss",
+      "pubDate": "Fri, 18 Dec 2026 17:03:08 GMT",
+      "date": "12/18",
+      "summary": "Zipline will enable drone delivery from smaller Amazon Now quick commerce sites, complementing Prime Air drone delivery from Amazon’s larger",
+      "category": "Company news"
+    },
+    {
+      "title": "Watch the teaser trailer for romantic comedy 'Blame it on Rome,' coming to Prime Video February 26",
+      "link": "https://www.aboutamazon.com/news/entertainment/blame-it-on-rome-prime-video?utm_source=rss",
+      "pubDate": "Fri, 18 Dec 2026 13:55:18 GMT",
+      "date": "12/18",
+      "summary": "Gabrielle Union stars opposite Michele Morrone as an art executive whose vacation takes an unexpected turn.",
+      "category": "Entertainment"
+    },
     {
       "title": "How to watch the ‘Harry Potter’ TV show and films on Prime Video",
       "link": "https://www.aboutamazon.com/news/entertainment/harry-potter-tv-series-films-audiobooks-prime-video?utm_source=rss",
@@ -10,22 +26,6 @@
       "date": "12/17",
       "summary": "A new era of Hogwarts begins. Watch the new HBO Original Series and explore the world of ‘Harry Potter’ on Prime Video.",
       "category": "Entertainment"
-    },
-    {
-      "title": "Still shopping? Find last-minute gifts on Amazon for everyone on your list",
-      "link": "https://www.aboutamazon.com/news/retail/last-minute-christmas-gifts-amazon-2026?utm_source=rss",
-      "pubDate": "Thu, 17 Dec 2026 15:00:20 GMT",
-      "date": "12/17",
-      "summary": "From gifts for her to stocking stuffers, find something for everyone you’re celebrating, plus Amazon e-gift cards that arrive in minutes.",
-      "category": "Retail"
-    },
-    {
-      "title": "Shop deals up to 45% off December 19 and 20 during Amazon’s Super Saturday and Sunday",
-      "link": "https://www.aboutamazon.com/news/retail/amazon-super-saturday-2026-holiday-deals?utm_source=rss",
-      "pubDate": "Thu, 17 Dec 2026 15:00:08 GMT",
-      "date": "12/17",
-      "summary": "Save up to 50% on electronics and up to 40% on premium items during Super Saturday and Super Sunday, with gifts that arrive in time for Chri",
-      "category": "Retail"
     }
   ]
 }

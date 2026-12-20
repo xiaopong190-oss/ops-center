@@ -196,6 +196,12 @@ export class LogisticsStore {
         FOREIGN KEY(sid,fba_shipment_id) REFERENCES shipments(sid,fba_shipment_id) ON DELETE CASCADE
       );
       CREATE INDEX IF NOT EXISTS source_freight_shipment ON source_freight_lines(sid,fba_shipment_id);
+      CREATE TABLE IF NOT EXISTS dispatch_freight (
+        sid TEXT NOT NULL, fba_shipment_id TEXT NOT NULL, refs TEXT NOT NULL,
+        minor INTEGER, currency TEXT, issue TEXT,
+        PRIMARY KEY(sid, fba_shipment_id),
+        FOREIGN KEY(sid, fba_shipment_id) REFERENCES shipments(sid, fba_shipment_id) ON DELETE CASCADE
+      );
       CREATE TABLE IF NOT EXISTS shipment_expenses (
         sid TEXT NOT NULL, fba_shipment_id TEXT NOT NULL, currency TEXT NOT NULL, unit TEXT NOT NULL,
         rate TEXT, manual_weight TEXT, customs_minor TEXT, other_minor TEXT, version INTEGER NOT NULL,
@@ -1787,7 +1793,7 @@ export class LogisticsStore {
       params.push(now, status);
     }
     if (search) {
-      conds.push(`(instr(lower(concat_ws(' ',s.fba_shipment_id,coalesce(nullif(s.plan_id,''),'无计划'),s.shipment_sn,s.dest_fc)),?) > 0 OR EXISTS (
+      conds.push(`(instr(lower(concat_ws(' ',s.fba_shipment_id,coalesce(nullif(s.plan_id,''),'无计划'),s.shipment_sn,df.refs,s.dest_fc)),?) > 0 OR EXISTS (
         SELECT 1 FROM shipment_legs l LEFT JOIN leg_carrier_bindings b ON b.leg_id=l.id
         WHERE l.sid=s.sid AND l.fba_shipment_id=s.fba_shipment_id AND
         instr(lower(concat_ws(' ',coalesce(b.carrier_name,l.carrier_name),coalesce(b.carrier_id,l.carrier_id),coalesce(b.manual_tracking_no,l.tracking_no))),?) > 0))`);
@@ -1805,14 +1811,21 @@ export class LogisticsStore {
       params.push(String(carrierId));
     }
     const where = conds.length ? 'WHERE ' + conds.join(' AND ') : '';
-    const from = 'FROM shipments s LEFT JOIN shipment_expenses e USING(sid,fba_shipment_id) LEFT JOIN source_tracking tr USING(sid,fba_shipment_id) LEFT JOIN shipment_followups f USING(sid,fba_shipment_id) LEFT JOIN (SELECT sid,fba_shipment_id,SUM(minor) source_minor,GROUP_CONCAT(DISTINCT shipment_sn) source_refs FROM source_freight_lines GROUP BY sid,fba_shipment_id) sf USING(sid,fba_shipment_id)';
-    const needsFreight = "(coalesce(sf.source_minor,0)<=0 OR coalesce(e.currency,'CNY')<>'CNY')";
-    const missing = `((${needsFreight} AND e.direct_minor IS NULL AND e.rate IS NULL) OR (${needsFreight} AND e.direct_minor IS NULL AND e.manual_weight IS NULL AND (s.settlement_blocked=1 OR coalesce(s.weight_unit,'')<>e.unit OR coalesce(cast(s.weight_scaled AS INTEGER),0)<=0)))`;
+    const from = `FROM shipments s
+      LEFT JOIN shipment_expenses e USING(sid,fba_shipment_id)
+      LEFT JOIN dispatch_freight df USING(sid,fba_shipment_id)
+      LEFT JOIN source_tracking tr USING(sid,fba_shipment_id)
+      LEFT JOIN shipment_followups f USING(sid,fba_shipment_id)
+      LEFT JOIN (SELECT sid,fba_shipment_id,SUM(minor) source_minor,GROUP_CONCAT(DISTINCT shipment_sn) source_refs
+        FROM source_freight_lines GROUP BY sid,fba_shipment_id) sf USING(sid,fba_shipment_id)`;
+    const missing = 'df.minor IS NULL';
     const totalRow = this.db.prepare(`SELECT COUNT(*) AS cnt, COUNT(CASE WHEN ${missing} THEN 1 END) AS pending ${from} ${where}`).get(...params);
     const scopedWhere = pendingExpense ? where + (where ? ' AND ' : ' WHERE ') + missing : where;
     const counts = {total:Number(pendingExpense ? totalRow.pending : totalRow.cnt), pendingExpenseCount:Number(totalRow.pending)};
     const rows = this.db.prepare(
-      `SELECT s.*,f.response AS follow_response,f.memo AS follow_memo,f.location AS follow_location,f.event_at AS follow_event_at,tr.location AS tracking_location,tr.event_at AS tracking_at,tr.order_no AS tracking_order,sf.source_minor,sf.source_refs,e.currency AS exp_currency,e.unit AS exp_unit,e.rate AS exp_rate,e.manual_weight,e.direct_minor,e.other_minor,e.version AS exp_version ${from} ${scopedWhere} ORDER BY s.source_updated_at DESC, s.fba_shipment_id ASC, s.sid ASC LIMIT ? OFFSET ?`
+      `SELECT s.*,f.response AS follow_response,f.memo AS follow_memo,f.location AS follow_location,f.event_at AS follow_event_at,tr.location AS tracking_location,tr.event_at AS tracking_at,tr.order_no AS tracking_order,sf.source_minor,sf.source_refs,
+         df.minor AS dispatch_minor,df.currency AS dispatch_currency,df.refs AS dispatch_refs,df.issue AS dispatch_issue,
+         e.currency AS exp_currency,e.unit AS exp_unit,e.rate AS exp_rate,e.manual_weight,e.direct_minor,e.other_minor,e.version AS exp_version ${from} ${scopedWhere} ORDER BY s.source_updated_at DESC, s.fba_shipment_id ASC, s.sid ASC LIMIT ? OFFSET ?`
     ).all(...params, Number(limit), Number(offset));
 
     if (!rows.length) {

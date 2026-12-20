@@ -105,7 +105,7 @@ export function startShipmentUpdates({client, store, busy, syncApi, configured =
     }],
     ['shipments', progressKey, 'error', () => applyDueUpdates({client, store, stopped:() => stopping.value})],
     ['tracking', 'source-tracking', 'trackingError', () => collectTracking(client,store)],
-    ['freight', 'source-freight', 'freightError', () => collectSourceFreight(client,store)],
+    ['dispatch-freight', 'dispatch-freight', 'freightError', () => collectSourceFreight(client,store)],
     ['fees', 'inbound-defect-transactions', 'feeError', () => collectInboundFees(client,store)],
     ['placement', 'inbound-placement-transactions', 'placementError', () => collectPlacementFees(client,store)]
   ] : [['shipments', 'gateway-success', 'error', syncApi]];

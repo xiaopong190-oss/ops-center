@@ -563,7 +563,7 @@ function startIsoAnimation() {
 }
 
 const drill={focused:false,group:'receipt',filter:'',page:0};
-const detailHeads={anomaly:['货件号','店铺名称','异常原因','领星运输状态','时效结果','偏差天数','收货结果','少收 / 超收'],timing:['货件号','店铺名称','领星运输状态','实际出库','实际到港','承诺最晚到仓','实际到仓','时效结果','偏差天数'],freight:['货件号','店铺名称','分摊状态','实际分摊运费（CNY）','领星发货单','领星货件状态','收货结果'],receipt:['货件号','店铺名称','收货结果','申报','实发','已收','少收 / 超收'],transport:['货件号','店铺名称','领星运输状态','FBA 收货','已收件数','最近确认地点','目的仓','指定物流商'],expense:['货件号','店铺名称','费用状态','实际支出','待补项目','头程单价','计费重量 / 体积','实际物流费','其他附加费','操作'],defect:['原始货件号','店铺','入账日期','账单金额','结算编号','交易行 ID'],partner:['货件号','店铺名称','物流商','配合情况','跟进记录']};
+const detailHeads={anomaly:['货件号','店铺名称','异常原因','领星运输状态','时效结果','偏差天数','收货结果','少收 / 超收'],timing:['货件号','店铺名称','领星运输状态','实际出库','实际到港','承诺最晚到仓','实际到仓','时效结果','偏差天数'],freight:['货件号','店铺名称','分摊状态','实际分摊运费（CNY）','领星发货单','领星货件状态','收货结果'],receipt:['货件号','店铺名称','收货结果','申报','实发','已收','少收 / 超收'],transport:['货件号','店铺名称','领星运输状态','FBA 收货','已收件数','最近确认地点','目的仓','指定物流商'],expense:['货件号','店铺名称','费用状态','发货单实际运费','待补项目','领星发货单','商品分摊（CNY）','头程单价','计费重量 / 体积','本机运费','本机附加费','操作'],defect:['原始货件号','店铺','入账日期','账单金额','结算编号','交易行 ID'],partner:['货件号','店铺名称','物流商','配合情况','跟进记录']};
 function drillHref(group,filter='',account=document.getElementById('filter-account').value||'all'){
   const params=new URLSearchParams({group,filter,account});
   if(selectedSite())params.set('site',selectedSite());
@@ -581,7 +581,7 @@ function drillRows(group){
 function sourceFreightStatus(r){
   if(!state.board.freightSyncedAt)return '待同步';
   if(r.expense.sourceFreight==null)return '未见分摊';
-  return Number(r.expense.sourceFreight)>0?'有实际运费':Number(r.expense.sourceFreight)===0?'分摊为零':'负数调整';
+  return Number(r.expense.sourceFreight)>0?'已分摊':Number(r.expense.sourceFreight)===0?'分摊为零':'负数调整';
 }
 function isMoving(r) {
   return r.status==='SHIPPED' || r.status==='IN_TRANSIT';
@@ -601,11 +601,13 @@ function timingKeys(row){
   if(row.arrivalStatus==='delayed' && row.deviationDays>=30)keys.push('迟到 ≥30 天');
   return keys;
 }
-const anomalyReasons=['到仓时效异常','收货数量差异'];
+const dispatchIssues=['未关联发货单','未录入运费','已录入未分摊'];
+const anomalyReasons=['到仓时效异常','收货数量差异','已录入未分摊'];
 function shipmentAnomalyReasons(row){
   const reasons=[];
   if(row.anomaly || ['delayed','overdue'].includes(row.arrivalStatus))reasons.push(anomalyReasons[0]);
   if(['超收','SKU 收货差异'].includes(row.receipt) || (row.status==='CLOSED' && row.short>0))reasons.push(anomalyReasons[1]);
+  if(row.expense.dispatchStatus==='已录入未分摊')reasons.push('已录入未分摊');
   return reasons;
 }
 function detailKeys(g,r){
@@ -616,7 +618,10 @@ function detailKeys(g,r){
     return ['分摊为零','未见分摊'].includes(status)?[status,'待核头程']:[status];
   }
   if(g==='transport')return [r.status,transportReceipt(r),...(isMoving(r)?[r.location?'已确认地点':'地点待确认']:[])].filter(Boolean);
-  if(g==='expense')return r.total==null?['待补录']:['已核算','已核算 '+r.currency];
+  if(g==='expense'){
+    const status=r.expense.dispatchStatus;
+    return r.total==null?[status,'待补录']:[status,'已核算','已核算 '+r.currency];
+  }
   return [g==='receipt'?r.receipt:g==='partner'?r.response:r.currency];
 }
 const ledgerOrder=new Intl.Collator('zh-CN',{numeric:true});
@@ -631,7 +636,7 @@ function ledgerValues(group,r){
   let cells;
   const shop=r.shop && r.shop!==r.sid?r.shop:'店铺名待同步（'+r.sid+'）';
   if(group==='freight'){
-    const refs=new Set([...(r.expense.sourceRefs || '').split(','), ...r.legs.map(l=>l.shipmentSn)]
+    const refs=new Set([...r.expense.dispatchRefs.split(','), ...(r.expense.sourceRefs || '').split(','), ...r.legs.map(l=>l.shipmentSn)]
       .map(sn=>String(sn || '').trim()).filter(sn=>/^SP/i.test(sn)));
     const emptyAmount=state.board.freightSyncedAt ? '未查到分摊' : '待同步';
     cells=[shop,sourceFreightStatus(r),r.expense.sourceFreight ?? emptyAmount,
@@ -643,13 +648,16 @@ function ledgerValues(group,r){
     timingLabels[r.arrivalStatus]||timingLabels.unknown,r.deviationDays,r.receipt,(r.short??'—')+' / '+(r.excess??'—')];
   if(group==='receipt')cells=[shop,r.receipt,r.declared,r.shipped,r.received,(r.short??'—')+' / '+(r.excess??'—')];
   if(group==='transport')cells=[shop,sourceStatusLabels.get(r.status)||r.status,transportReceipt(r),r.received,r.location||'地点待确认',r.fc,r.carriers];
-  if(group==='expense')cells=[shop,r.total==null?'待补录':'已核算',r.total==null?'—':r.currency+' '+r.total,r.missing.join('、'),r.expense?.unitPrice,r.expense?.weight,r.expense?.directFreight,r.expense?.otherFee,''];
+  if(group==='expense')cells=[shop,r.expense.dispatchStatus,r.total==null?'—':r.currency+' '+r.total,
+    r.missing.join('、'),r.expense.dispatchRefs,r.expense.sourceFreight,
+    r.expense.unitPrice,r.expense.weight,r.expense.directFreight,r.expense.otherFee,''];
   if(group==='defect')cells=[r.shop,r.posted_at.slice(0,10),r.currency+' '+r.amount,r.settlement_id,r.line_id];
   if(group==='partner')cells=[shop,r.carriers,r.response,r.memo];
   return [r.source_ref||r.id,...cells].map(v=>v==null||v===''?'—':String(v));
 }
 const expenseFields=['unitPrice','manualWeight','directFreight','otherFee'];
 const expenseActionColumn=detailHeads.expense.length-1;
+const firstExpenseInput=expenseActionColumn-expenseFields.length;
 const expenseDrafts=new Map();
 function freightOrder(legs, id) {
   const orders = [...new Set(legs.map(l => l.shipmentSn).filter(n => n && n !== id))];
@@ -665,12 +673,12 @@ function expenseCell(row,index){
   if(index===expenseActionColumn)return '<button type="button" class="btn btn-secondary btn-sm" data-save-expense '+(!draft?'disabled':'')+'>保存</button>'+
     '<button type="button" class="btn btn-secondary btn-sm" data-discard-expense '+(!draft?'hidden':'')+'>撤销编辑</button>'+
     '<span class="freight-tip" tabindex="0" aria-label="'+escHtml(hintText)+'"><button type="button" class="btn btn-secondary btn-sm" data-write-freight="'+escHtml(target)+'" '+(ready?'':'disabled')+'>写回领星</button><span role="tooltip">'+escHtml(hintText)+'</span></span>';
-  const field=expenseFields[index-5];
+  const field=expenseFields[index-firstExpenseInput];
   const value=(draft||exp)[field]??'';
   const hint=field==='manualWeight'?(exp.manualWeight==null && exp.weight!=null?'领星 '+exp.weight:'待录入'):
-    field==='directFreight'?(Number(exp.sourceFreight)>0&&exp.currency==='CNY'?'领星 '+exp.sourceFreight:'留空按单价计算'):field==='otherFee'?'选填':'待录入';
+    field==='directFreight'?'留空按单价计算':field==='otherFee'?'选填':'待录入';
   const unit=field==='unitPrice'?exp.currency+'/'+exp.unit:field==='manualWeight'?exp.unit:exp.currency;
-  const missing=(field==='manualWeight' && exp.missing.includes('计费重量')) || (field==='unitPrice' && exp.missing.includes('头程单价'));
+  const missing=field==='directFreight' && exp.dispatchStatus==='未录入运费' && !exp.freight;
   const tip=['directFreight','unitPrice','manualWeight'].includes(field)?'保存后可在本行将实际物流费写回关联的领星发货单':'';
   return '<label class="ledger-money" title="'+escHtml(tip)+'"><input data-expense="'+field+'" aria-label="'+escHtml(detailHeads.expense[index]+' '+row.id)+'" class="'+(missing?'is-missing':'')+'" inputmode="decimal" value="'+escHtml(value)+'" placeholder="'+escHtml(hint)+'"><small>'+escHtml(unit)+'</small></label>';
 }
@@ -693,7 +701,7 @@ function ledgerFilterValues(group,item,col){
   return [item.values[col]];
 }
 function compareLedger(group,a,b,col){
-  if(group==='freight' && col===3 && a.r.expense.sourceFreight!=null && b.r.expense.sourceFreight!=null)return Number(a.r.expense.sourceFreight)-Number(b.r.expense.sourceFreight);
+  if(((group==='freight' && col===3)||(group==='expense' && col===6)) && a.r.expense.sourceFreight!=null && b.r.expense.sourceFreight!=null)return Number(a.r.expense.sourceFreight)-Number(b.r.expense.sourceFreight);
   if((group==='expense'||group==='defect') && col===3){
     const field=group==='expense'?'total':'amount';
     if(a.r[field]!=null && b.r[field]!=null)return ledgerOrder.compare(a.r.currency,b.r.currency)||Number(a.r[field])-Number(b.r[field]);
@@ -735,11 +743,15 @@ function renderLedger(){
     return 0;
   });
   const pages=Math.max(1,Math.ceil(result.length/50));drill.page=Math.min(drill.page,pages-1);
-  document.getElementById('ledger-scope').textContent=scopePeriod()+(group==='freight' && state.board.freightSyncedAt ? ' · 分摊同步于 '+new Date(state.board.freightSyncedAt).toLocaleString('zh-CN',{timeZone:'Asia/Shanghai',hour12:false})+'（北京时间）' : '');
+  const syncedAt=group==='freight'?state.board.freightSyncedAt:group==='expense'?state.board.dispatchSyncedAt:null;
+  document.getElementById('ledger-scope').textContent=scopePeriod()+(syncedAt ? ' · 同步于 '+
+    new Date(syncedAt).toLocaleString('zh-CN',{timeZone:'Asia/Shanghai',hour12:false})+'（北京时间）' : '');
   const unit=group==='defect'?' 条账单':' 票货件';
-  const freightTotal=group==='freight'?result.reduce((n,item)=>n+Math.round(Number(item.r.expense.sourceFreight||0)*100),0):0;
+  const freightRows=group==='freight'?result.filter(item=>item.r.expense.sourceFreight!=null):[];
   document.getElementById('ledger-total').textContent=scoped.length+unit
-    +(group==='freight'&&result.some(item=>item.r.expense.sourceFreight!=null)?' · 领星实际运费 CNY '+(freightTotal/100).toFixed(2):'')
+    +(group==='expense'&&result.some(item=>item.r.total!=null)?' · 发货单实际运费 '+
+      currencyTotals(result.map(item=>item.r).filter(row=>row.total!=null),row=>row.total,1n).map(parts=>parts.join(' ')).join(' / '):'')
+    +(freightRows.length?' · 商品头程分摊 CNY '+currencyTotals(freightRows.map(item=>({currency:'CNY',value:item.r.expense.sourceFreight})),r=>r.value,1n)[0][1]:'')
     +(group==='defect'&&result.length?' · 净扣费 '+inboundFeeNet(result.map(item=>item.r)):'')
     +(search||ledgerFilters.size||pendingOnly?' · 匹配 '+result.length+unit:'');
   document.querySelector('.ledger-pages').hidden=pages<=1;
@@ -759,7 +771,7 @@ function renderLedger(){
     const first=group!=='defect'||r.matched?'<button type="button" class="btn btn-secondary btn-sm" data-sid="'+escHtml(r.sid)+'" data-id="'+escHtml(id)+'">'+escHtml(id)+'</button>':escHtml(id);
     return '<tr data-exp-key="'+escHtml(JSON.stringify([r.sid,r.id]))+'"><td>'+first+'</td>'+values.slice(1).map((v,i)=>{
       if(hideLocation && i===4)return '';
-      if(group==='expense' && i>=4)return '<td>'+expenseCell(r,i+1)+'</td>';
+      if(group==='expense' && i+1>=firstExpenseInput)return '<td>'+expenseCell(r,i+1)+'</td>';
       if(group==='transport' && i===6)return '<td>'+carrierControls(r)+'</td>';
       if(group==='transport' && i===4 && r.location)return '<td>'+escHtml(r.location)+'<div class="section-hint">'+escHtml([r.locationSource,r.eventAt && '地点确认时间 '+r.eventAt].filter(Boolean).join(' · '))+'</div></td>';
       if(group==='transport' && i===2 && r.received>0)return '<td>'+escHtml(transportReceipt(r))+'<div class="section-hint">'+escHtml(r.receipt)+'</div></td>';
@@ -902,7 +914,7 @@ function bindLedger(){
       write.disabled=true;
       try{
         const result=await api('/api/logistics/write-freight',{method:'POST',body:JSON.stringify({sid,id,sn,version:exp.version,amount:exp.freight,currency:exp.currency})});
-        showBanner('领星已回读确认：'+result.sn+' · '+result.currency+' '+result.amount);
+        showBanner('领星已回读确认：'+result.sn+' · '+result.currency+' '+result.amount+'，大盘将在下次运费同步后更新');
       }catch(err){showBanner('写回未确认：'+err.message,true);}
       finally{renderLedger();}
       return;
@@ -946,9 +958,11 @@ function renderTransportDistribution(rows) {
 function showScopeStatus(message) {
   const scope=scopePeriod();
   document.getElementById('expense-scope').textContent=scope;
+  document.getElementById('expense-source').textContent='';
   document.getElementById('receipt-scope').textContent=scope;
   document.getElementById('anomaly-scope').textContent=scope;
   document.getElementById('hero-anomaly-breakdown').replaceChildren();
+  document.getElementById('dispatch-breakdown').replaceChildren();
   document.getElementById('operations-scope').textContent=scope;
   document.getElementById('sites-scope').textContent=scope+' · '+message;
   document.getElementById('operations-sites').replaceChildren();
@@ -1019,7 +1033,7 @@ function renderOperationsOverview(rows,period){
     const note=[!synced&&!charges[i].length?'账单数据待同步':'',unlinked?unlinked+' 条账单未关联货件':''].filter(Boolean).join(' · ');
     return '<button type="button" class="command-card" data-home-tab="'+tab+'" data-charges>'+metric(title,count,note)+'</button>';
   }).join('')+['freight','expense'].map((group,i)=>{
-    const title=['头程待核','支出待补录'][i], key=['待核头程','待补录'][i];
+    const title=['商品分摊待核','支出待补录'][i], key=['待核头程','待补录'][i];
     return '<a class="result-link command-card" href="'+escHtml(drillHref(group,key))+'">'+metric(title,rows.filter(r=>detailKeys(group,r).includes(key)).length)+'</a>';
   }).join('');
 }
@@ -1107,6 +1121,10 @@ function renderAccountResults() {
   const period=scopePeriod();
   document.getElementById('receipt-scope').textContent=period+' · '+rows.length+' 票货件';
   document.getElementById('expense-scope').textContent=period+' · '+rows.filter(r=>r.total!=null).length+' / '+rows.length+' 票已核算';
+  const source=board.dispatchSyncedAt
+    ? '领星发货单实际运费 · '+new Date(board.dispatchSyncedAt).toLocaleString('zh-CN',{timeZone:'Asia/Shanghai',hour12:false})+'（北京时间）'
+    : '等待领星发货单运费首次同步';
+  document.getElementById('expense-source').textContent=(state.overview?.automaticUpdates?.freightError?'运费更新失败 · ':'')+source;
   renderOperationsOverview(rows,period);
   renderShipmentAnomalies(rows,period);
   const counts=new Map();
@@ -1115,6 +1133,12 @@ function renderAccountResults() {
   document.getElementById('receipt-bars').innerHTML=series.map(([label,count])=>
     '<a class="result-link receipt-bar" href="'+escHtml(drillHref('receipt',label))+'"><span>'+escHtml(label)+'</span><i><b style="width:'+100*count/series[0][1]+'%"></b></i><strong>'+count+'</strong></a>'
   ).join('')||'暂无货件';
+  const issues=new Set(dispatchIssues);
+  for(const row of rows)if(row.total==null)issues.add(row.expense.dispatchStatus);
+  document.getElementById('dispatch-breakdown').innerHTML=[...issues].map(status=>{
+    const count=rows.filter(row=>row.expense.dispatchStatus===status).length;
+    return '<a class="result-link" href="'+escHtml(drillHref('expense',status))+'"><span>'+escHtml(status)+'</span><strong>'+count+' 票</strong></a>';
+  }).join('');
   document.getElementById('hero-expense').innerHTML=board.expenses.map(v=>resultLink(v,'expense','已核算 '+v.split(' ')[0])).join(' · ')||'暂无已核算金额';
   document.getElementById('hero-defect-summary').innerHTML=board.defects.map(v=>resultLink(v,'defect',v.split(' ')[0])).join(' · ')||resultLink('暂无入账记录','defect');
   const selected=getSelectedShipment();
@@ -1288,8 +1312,8 @@ function renderSelectedDetail() {
 
 function expenseSummary(expense) {
   if (!expense) return '待录入支出';
-  if (expense.missing.length) return '待补录：' + expense.missing.join('、');
-  return '实际支出 ' + expense.currency + ' ' + expense.total;
+  if (expense.total==null) return expense.dispatchStatus;
+  return '发货单运费 ' + expense.dispatchCurrency + ' ' + expense.total + ' · ' + expense.dispatchStatus;
 }
 
 function openShipmentExpense(shipment) {
@@ -1301,7 +1325,7 @@ function openShipmentExpense(shipment) {
   const source = shipment.weightFormatted && !shipment.settlementBlocked
     ? shipment.weightFormatted + ' ' + shipment.weightUnit : '待补录';
   document.getElementById('expense-context').textContent = shipment.fbaShipmentId + ' · 目的国 ' + (shipment.destCountry || '待补录') + ' · 领星计费量 ' + source;
-  document.getElementById('expense-message').textContent = expenseSummary(expense);
+  document.getElementById('expense-message').textContent = expenseSummary(expense) + ' · 大盘按领星发货单实际运费核算';
   const sn = freightOrder(shipment.legs, shipment.fbaShipmentId);
   const writeButton = document.getElementById('expense-save-write');
   const tip = document.getElementById('expense-write-tip');
@@ -1348,7 +1372,7 @@ function openShipmentExpense(shipment) {
         const verified = await api('/api/logistics/write-freight',{method:'POST',body:JSON.stringify({
           sid,id,sn,version,amount:current.freight,currency:current.currency
         })});
-        notice = '领星已回读确认：'+verified.sn+' · 实际物流费 '+verified.currency+' '+verified.amount;
+        notice = '领星已回读确认：'+verified.sn+' · 实际物流费 '+verified.currency+' '+verified.amount+'，大盘将在下次运费同步后更新';
       }
       dialog.close();
       await refreshAll();
@@ -1391,15 +1415,16 @@ function renderSelectedLegs(s) {
   metaEl.textContent = `共 ${s.legs.length} 个承运段 · 发货单 ${s.shipmentSn || '缺失'} · 映射 ${s.mappingVersion}`;
 
   const expense = s.expense;
-  const amount = (value, unit) => value == null ? '待补录' : value + ' ' + unit;
+  const amount = (value, unit) => value == null ? '—' : value + ' ' + unit;
   const shipmentCosts = expense ? `<div class="expense-status">
-    <strong>整票计费</strong> · 头程单价 ${escHtml(amount(expense.unitPrice, expense.currency + '/' + expense.unit))}
+    <strong>领星发货单</strong> ${escHtml(expense.dispatchRefs || '—')} · ${escHtml(expenseSummary(expense))}
+    · 商品头程分摊 ${escHtml(expense.sourceFreight==null?'暂无':'CNY '+expense.sourceFreight)}
+    <div class="leg-sub">本机录入 · 头程单价 ${escHtml(amount(expense.unitPrice, expense.currency + '/' + expense.unit))}
     · 计费重量 ${escHtml(amount(expense.weight, expense.unit))}
     ${expense.weight != null ? (expense.manualWeight != null ? '（手工）' : '（领星）') : ''}
-    · 实际物流费 ${escHtml(amount(expense.freight, expense.currency))}
-    ${expense.freight != null ? (expense.directFreight != null ? '（直接录入）' : expense.weight != null && expense.unitPrice != null ? '（单价 × 重量）' : '（领星分摊）') : ''}
+    · 本机运费 ${escHtml(amount(expense.freight, expense.currency))}
+    ${expense.freight != null ? (expense.directFreight != null ? '（直接录入）' : '（单价 × 重量）') : ''}
     <span class="freight-tip" tabindex="0"><button type="button" class="btn btn-secondary btn-sm" data-edit-shipment-cost aria-describedby="leg-expense-tip">录入单价 / 重量</button><span id="leg-expense-tip" role="tooltip">${freightOrder(s.legs,s.fbaShipmentId) ? '可将单价 × 计费重量得出的实际物流费写回领星发货单 '+escHtml(freightOrder(s.legs,s.fbaShipmentId)) : '可录入本机，写回需关联唯一领星 SP 发货单。'}</span></span>
-    <div class="leg-sub">${escHtml(expenseSummary(expense))}
       ${expense.otherFee != null ? ' · 其他费用 ' + escHtml(amount(expense.otherFee, expense.currency)) : ''}</div>
   </div>` : '';
   root.innerHTML = shipmentCosts + s.legs.map(leg => {

@@ -7,6 +7,7 @@ import {fulfillmentBoard,saveFollowup} from './board.mjs';
 import { listInboundFees,listPlacementFees } from './inbound-fees.mjs';
 import { retentionWindow } from './retention.mjs';
 import { startShipmentUpdates } from './updates.mjs';
+import {collectSourceFreight} from './source-freight.mjs';
 import { syncAllShops } from './sync.mjs';
 import { createDemoLogisticsClient, seedDemoPricingAndFees } from './demo-data.mjs';
 import {
@@ -114,7 +115,8 @@ export function createLogisticsRouter({ directory, client = null, providers = nu
           endDate,
           pageSize: pageSize,
           dataMode
-        }).then(result => {
+        }).then(async result => {
+          if (dataMode === 'live' && effectiveClient.report) await collectSourceFreight(effectiveClient,store);
           store.saveCursor('all','full-sync-success',{lastOffset:result.shopCount,completed:true});
           if (dataMode === 'demo' && seedDemoPricing) {
             seedDemoPricingAndFees(store);

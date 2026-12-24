@@ -1,8 +1,16 @@
 {
-  "updatedAt": "2026-12-23T04:51:07.473Z",
+  "updatedAt": "2026-12-24T04:56:02.050Z",
   "source": "aboutamazon.com/news/feed",
   "sourceLabel": "Amazon 官方新闻",
   "items": [
+    {
+      "title": "6 stats that show how Amazon’s data center investments strengthen the US economy and support communities",
+      "link": "https://www.aboutamazon.com/news/company-news/amazon-data-center-investment-us-economy?utm_source=rss",
+      "pubDate": "Wed, 23 Dec 2026 17:11:35 GMT",
+      "date": "12/23",
+      "summary": "From jobs and manufacturing to expanding the local tax base, Amazon’s data center investments are delivering tangible economic benefits to c",
+      "category": "Company news"
+    },
     {
       "title": "Amazon’s response to NLRB complaint that Teamsters unlawfully blocked and endangered workers at Amazon facilities",
       "link": "https://www.aboutamazon.com/news/workplace/nlrb-complaint-teamsters-blocking-amazon-facilities?utm_source=rss",
@@ -18,14 +26,6 @@
       "date": "12/21",
       "summary": "Here's how AI makes it easier to find, watch, and enjoy what's on screen, and gives storytellers new tools to bring their ideas to life.",
       "category": "Entertainment"
-    },
-    {
-      "title": "Amazon and Instinct partner to make agentic shopping easier",
-      "link": "https://www.aboutamazon.com/news/retail/amazon-instinct-alexa-for-shopping?utm_source=rss",
-      "pubDate": "Mon, 21 Dec 2026 13:30:16 GMT",
-      "date": "12/21",
-      "summary": "Alexa for Shopping brings relevant items from Amazon’s broad selection of products at everyday low prices with fast delivery to Instinct, he",
-      "category": "Retail"
     }
   ]
 }

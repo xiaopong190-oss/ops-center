@@ -1,31 +1,31 @@
 {
-  "updatedAt": "2026-12-30T04:59:36.161Z",
+  "updatedAt": "2026-12-31T05:03:04.877Z",
   "source": "aboutamazon.com/news/feed",
   "sourceLabel": "Amazon 官方新闻",
   "items": [
     {
-      "title": "6 stats that show how Amazon’s data center investments strengthen the US economy and support communities",
-      "link": "https://www.aboutamazon.com/news/company-news/amazon-data-center-investment-us-economy?utm_source=rss",
-      "pubDate": "Wed, 23 Dec 2026 17:11:35 GMT",
-      "date": "12/23",
-      "summary": "From jobs and manufacturing to expanding the local tax base, Amazon’s data center investments are delivering tangible economic benefits to c",
-      "category": "Company news"
+      "title": "Amazon data center communities: Here’s what’s happening near data centers across the US in 2026",
+      "link": "https://www.aboutamazon.com/news/aws/amazon-data-centers-locations-news?utm_source=rss",
+      "pubDate": "Wed, 30 Dec 2026 22:50:00 GMT",
+      "date": "12/30",
+      "summary": "Get the latest updates on how Amazon supports small businesses, creates jobs, sets up sustainability initiatives, and develops educational p",
+      "category": "AWS"
     },
     {
-      "title": "Amazon’s response to NLRB complaint that Teamsters unlawfully blocked and endangered workers at Amazon facilities",
-      "link": "https://www.aboutamazon.com/news/workplace/nlrb-complaint-teamsters-blocking-amazon-facilities?utm_source=rss",
-      "pubDate": "Mon, 21 Dec 2026 18:39:02 GMT",
-      "date": "12/21",
-      "summary": "The National Labor Relations Board is prosecuting the Teamsters for illegally blocking entrances and exits at 10 Southern California sites; ",
-      "category": "Workplace"
+      "title": "5 ways Amazon is investing in Wyoming",
+      "link": "https://www.aboutamazon.com/news/community/amazon-investment-wyoming-jobs-infrastructure-small-business?utm_source=rss",
+      "pubDate": "Wed, 30 Dec 2026 21:29:47 GMT",
+      "date": "12/30",
+      "summary": "Amazon’s investments are boosting the Cowboy State’s economy while creating opportunities for those who call Wyoming home.",
+      "category": "Community"
     },
     {
-      "title": "How Prime Video and Amazon MGM Studios use AI, from what you watch to how it's made",
-      "link": "https://www.aboutamazon.com/news/entertainment/prime-video-amazon-mgm-studios-ai?utm_source=rss",
-      "pubDate": "Mon, 21 Dec 2026 14:01:11 GMT",
-      "date": "12/21",
-      "summary": "Here's how AI makes it easier to find, watch, and enjoy what's on screen, and gives storytellers new tools to bring their ideas to life.",
-      "category": "Entertainment"
+      "title": "5 Ways Amazon is investing in Indiana",
+      "link": "https://www.aboutamazon.com/news/community/amazon-investment-alabama-jobs-infrastructure-small-business?utm_source=rss",
+      "pubDate": "Wed, 30 Dec 2026 21:23:05 GMT",
+      "date": "12/30",
+      "summary": "Amazon’s investments are boosting the Yellowhammer State’s economy while creating opportunities for those who call Alabama home.",
+      "category": "Community"
     }
   ]
 }

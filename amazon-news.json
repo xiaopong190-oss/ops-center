@@ -1,8 +1,16 @@
 {
-  "updatedAt": "2026-12-31T05:03:04.877Z",
+  "updatedAt": "2027-01-01T05:27:01.671Z",
   "source": "aboutamazon.com/news/feed",
   "sourceLabel": "Amazon 官方新闻",
   "items": [
+    {
+      "title": "What’s new on Prime Video in January 2027, including romantic comedy ‘You Deserve Each Other’ and Viking drama ‘Bloodaxe’",
+      "link": "https://www.aboutamazon.com/news/entertainment/new-prime-video-january-films-shows-sports-2027?utm_source=rss",
+      "pubDate": "Thu, 31 Dec 2026 10:13:18 GMT",
+      "date": "12/31",
+      "summary": "From Penn Badgley and Meghann Fahy’s new movie ‘You Deserve Each Other’ to Norse saga ‘Bloodaxe,’ here is everything coming to Prime Video i",
+      "category": "Entertainment"
+    },
     {
       "title": "Amazon data center communities: Here’s what’s happening near data centers across the US in 2026",
       "link": "https://www.aboutamazon.com/news/aws/amazon-data-centers-locations-news?utm_source=rss",
@@ -17,14 +25,6 @@
       "pubDate": "Wed, 30 Dec 2026 21:29:47 GMT",
       "date": "12/30",
       "summary": "Amazon’s investments are boosting the Cowboy State’s economy while creating opportunities for those who call Wyoming home.",
-      "category": "Community"
-    },
-    {
-      "title": "5 Ways Amazon is investing in Indiana",
-      "link": "https://www.aboutamazon.com/news/community/amazon-investment-alabama-jobs-infrastructure-small-business?utm_source=rss",
-      "pubDate": "Wed, 30 Dec 2026 21:23:05 GMT",
-      "date": "12/30",
-      "summary": "Amazon’s investments are boosting the Yellowhammer State’s economy while creating opportunities for those who call Alabama home.",
       "category": "Community"
     }
   ]
